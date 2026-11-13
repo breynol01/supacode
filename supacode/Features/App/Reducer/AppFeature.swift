@@ -379,6 +379,7 @@ struct AppFeature {
   @Dependency(RepositoryPersistenceClient.self) private var repositoryPersistence
   @Dependency(WorkspaceClient.self) private var workspaceClient
   @Dependency(\.openActionAvailability) private var openActionAvailability
+  @Dependency(\.obsidianVaultClient) private var obsidianVaultClient
   @Dependency(NotificationSoundClient.self) private var notificationSoundClient
   @Dependency(SystemNotificationClient.self) private var systemNotificationClient
   @Dependency(TerminalClient.self) private var terminalClient
@@ -976,10 +977,19 @@ struct AppFeature {
 
       case .openFileFromExplorer(let fileURL):
         return openFileWithHook(
-          fileURL, line: nil, worktree: state.repositories.worktree(for: state.repositories.selectedWorktreeID))
+          fileURL,
+          line: nil,
+          worktree: state.repositories.worktree(for: state.repositories.selectedWorktreeID),
+          installedOpenActions: state.installedOpenActions
+        )
 
       case .openFileFromTerminal(let fileURL, let line, let worktreeID):
-        return openFileWithHook(fileURL, line: line, worktree: state.repositories.worktree(for: worktreeID))
+        return openFileWithHook(
+          fileURL,
+          line: line,
+          worktree: state.repositories.worktree(for: worktreeID),
+          installedOpenActions: state.installedOpenActions
+        )
 
       case .openWorktreeFailed(let error):
         state.alert = AlertState {
@@ -3297,35 +3307,66 @@ struct AppFeature {
     mergedScripts(in: worktree).first(where: { $0.id == scriptID })
   }
 
-  /// The repo open-file script, else the global one; repo wins. Reads the repo via
-  /// `currentSettings()` (fresh from disk) so a double-click uses today's script. A blank
-  /// value counts as unset; "" means "use the system default app".
-  private func resolveOpenFileScript(in worktree: Worktree) -> String {
+  /// The script, or `nil` when it is blank (blank means unset).
+  static func nonBlankScript(_ script: String) -> String? {
+    script.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : script
+  }
+
+  /// Runs a file open, surfacing any launch error as an alert.
+  private static func openFileEffect(_ open: @escaping @Sendable () async -> OpenActionError?) -> Effect<Action> {
+    .run { send in
+      guard let error = await open() else { return }
+      await send(.openWorktreeFailed(error))
+    }
+  }
+
+  /// Opens a file from the explorer or a terminal cmd-click. Precedence: the repository
+  /// open-file script, then Obsidian for a note in a vault Obsidian has registered (when the
+  /// repo opts in), then the global script, then the system default app. No or remote
+  /// worktree goes straight to the default app. The repo is read via `currentSettings()`
+  /// (fresh from disk) so an open uses today's script.
+  private func openFileWithHook(
+    _ fileURL: URL,
+    line: Int?,
+    worktree: Worktree?,
+    installedOpenActions: [OpenWorktreeAction]
+  ) -> Effect<Action> {
+    let workspaceClient = workspaceClient
+    let terminalClient = terminalClient
+    let openWithDefaultApp: @Sendable () async -> OpenActionError? = {
+      await workspaceClient.openFile(fileURL, nil)
+    }
+    // Local-only; the host guard keeps a script off a remote path defensively.
+    guard let worktree, worktree.host == nil else { return Self.openFileEffect(openWithDefaultApp) }
     let repositorySettings = RepositorySettingsKey(
       rootURL: worktree.repositoryRootURL,
       host: worktree.host
     ).currentSettings()
-    if !repositorySettings.openFileScript.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-      return repositorySettings.openFileScript
+    let runScript: @Sendable (String) async -> OpenActionError? = { input in
+      await terminalClient.send(.openFileWithScript(worktree, input: input))
+      return nil
+    }
+    if let repositoryScript = Self.nonBlankScript(repositorySettings.openFileScript) {
+      let input = Self.openFileCommandInput(script: repositoryScript, fileURL: fileURL, line: line)
+      return Self.openFileEffect { await runScript(input) }
     }
     @SharedReader(.settingsFile) var settingsFile
-    let global = settingsFile.global.openFileScript
-    return global.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "" : global
-  }
-
-  /// Runs the open-file script in `worktree`, else opens with the system default app
-  /// (no script, or no or remote worktree).
-  private func openFileWithHook(_ fileURL: URL, line: Int?, worktree: Worktree?) -> Effect<Action> {
-    let openWithDefaultApp = Effect<Action>.run { @MainActor send in
-      guard let error = await workspaceClient.openFile(fileURL, nil) else { return }
-      send(.openWorktreeFailed(error))
+    let globalInput = Self.nonBlankScript(settingsFile.global.openFileScript).map {
+      Self.openFileCommandInput(script: $0, fileURL: fileURL, line: line)
     }
-    // Local-only; the host guard keeps a script off a remote path defensively.
-    guard let worktree, worktree.host == nil else { return openWithDefaultApp }
-    let script = resolveOpenFileScript(in: worktree)
-    guard !script.isEmpty else { return openWithDefaultApp }
-    let input = Self.openFileCommandInput(script: script, fileURL: fileURL, line: line)
-    return .run { _ in await terminalClient.send(.openFileWithScript(worktree, input: input)) }
+    let fallback: @Sendable () async -> OpenActionError? = {
+      guard let globalInput else { return await openWithDefaultApp() }
+      return await runScript(globalInput)
+    }
+    guard ObsidianVaults.isNote(fileURL),
+      repositorySettings.opensNotesInObsidian,
+      installedOpenActions.contains(.obsidian)
+    else { return Self.openFileEffect(fallback) }
+    let obsidianVaultClient = obsidianVaultClient
+    return Self.openFileEffect {
+      guard await obsidianVaultClient.vaultRoot(fileURL) != nil else { return await fallback() }
+      return await workspaceClient.openFile(fileURL, .obsidian)
+    }
   }
 
   /// The script with the file's path exported as `SUPACODE_FILE_PATH`, quoted so it stays literal,
