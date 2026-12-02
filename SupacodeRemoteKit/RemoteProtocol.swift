@@ -1,0 +1,297 @@
+import Foundation
+
+/// Wire contract between the Mac app and the Supacode Remote iOS companion.
+///
+/// The companion reaches the Mac over SSH and runs the bundled `supacode` CLI,
+/// which forwards these payloads verbatim from the app socket. The CLI links no
+/// shared module (it stays dependency-light), so this module is the single
+/// source of truth for the JSON shape on both ends that decode it.
+public enum RemoteProtocol {
+  /// Bumped on any breaking change to the DTOs below. The companion refuses to
+  /// drive a Mac that reports a higher major version than it understands.
+  public static let version = 1
+
+  /// Socket query resource names (`{"query": "<name>"}`).
+  public enum Query {
+    public static let snapshot = "remoteSnapshot"
+    public static let attachInfo = "remoteAttachInfo"
+    public static let registerDevice = "remoteRegisterDevice"
+    public static let pushTest = "remotePushTest"
+  }
+
+  /// Socket query parameter keys.
+  public enum Param {
+    public static let surfaceID = "surfaceID"
+    public static let token = "token"
+    public static let environment = "environment"
+    public static let deviceName = "deviceName"
+  }
+
+  /// Key under which the push payload carries `RemotePushPayload`.
+  public static let pushPayloadKey = "supacode"
+}
+
+// MARK: - Snapshot.
+
+/// Everything the companion's dashboard shows, in one poll.
+public struct RemoteSnapshot: Codable, Equatable, Sendable {
+  public var protocolVersion: Int
+  public var hostName: String
+  public var generatedAt: Date
+  public var repositories: [RemoteRepository]
+
+  public init(
+    protocolVersion: Int = RemoteProtocol.version,
+    hostName: String,
+    generatedAt: Date,
+    repositories: [RemoteRepository]
+  ) {
+    self.protocolVersion = protocolVersion
+    self.hostName = hostName
+    self.generatedAt = generatedAt
+    self.repositories = repositories
+  }
+}
+
+public struct RemoteRepository: Codable, Equatable, Identifiable, Sendable {
+  /// Percent-encoded repository ID, exactly as `supacode repo list` prints it
+  /// and `supacode repo worktree-new -r` accepts it.
+  public var id: String
+  public var name: String
+  /// Display path (remote repos: the path on their SSH host).
+  public var path: String
+  /// SSH host label for a repository that itself lives on a remote host.
+  public var remoteHost: String?
+  public var isGitRepository: Bool
+  public var worktrees: [RemoteWorktree]
+
+  public init(
+    id: String,
+    name: String,
+    path: String,
+    remoteHost: String?,
+    isGitRepository: Bool,
+    worktrees: [RemoteWorktree]
+  ) {
+    self.id = id
+    self.name = name
+    self.path = path
+    self.remoteHost = remoteHost
+    self.isGitRepository = isGitRepository
+    self.worktrees = worktrees
+  }
+}
+
+public struct RemoteWorktree: Codable, Equatable, Identifiable, Sendable {
+  public enum Status: String, Codable, Sendable, CaseIterable {
+    case main
+    case pinned
+    case unpinned
+    case archived
+  }
+
+  /// Percent-encoded worktree ID, exactly as `supacode worktree list` prints it
+  /// and `-w` accepts it.
+  public var id: String
+  public var name: String
+  public var detail: String
+  public var status: Status
+  public var isFocused: Bool
+  public var isMissing: Bool
+  public var agents: [RemoteAgent]
+  /// Any agent on this worktree is working (busy or compacting).
+  public var isWorking: Bool
+  public var hasError: Bool
+  /// Commands an idle agent left running (the sidebar hourglass).
+  public var backgroundCommands: [String]
+  /// Open tabs. Empty when the worktree has never been opened on the Mac this launch.
+  public var tabs: [RemoteTab]
+
+  public init(
+    id: String,
+    name: String,
+    detail: String,
+    status: Status,
+    isFocused: Bool,
+    isMissing: Bool,
+    agents: [RemoteAgent],
+    isWorking: Bool,
+    hasError: Bool,
+    backgroundCommands: [String],
+    tabs: [RemoteTab]
+  ) {
+    self.id = id
+    self.name = name
+    self.detail = detail
+    self.status = status
+    self.isFocused = isFocused
+    self.isMissing = isMissing
+    self.agents = agents
+    self.isWorking = isWorking
+    self.hasError = hasError
+    self.backgroundCommands = backgroundCommands
+    self.tabs = tabs
+  }
+
+  /// The most urgent agent activity on the worktree, for a single row badge.
+  public var headlineActivity: RemoteAgent.Activity? {
+    let order: [RemoteAgent.Activity] = [.awaitingInput, .error, .busy, .compacting, .idle]
+    let present = Set(agents.map(\.activity))
+    return order.first { present.contains($0) }
+  }
+
+  /// True when any agent is parked on the user.
+  public var needsAttention: Bool {
+    agents.contains { $0.activity == .awaitingInput || $0.activity == .error }
+  }
+}
+
+public struct RemoteTab: Codable, Equatable, Identifiable, Sendable {
+  public enum Kind: String, Codable, Sendable {
+    case terminal
+    case browser
+    case other
+  }
+
+  /// Tab UUID string, as `supacode tab list` prints it.
+  public var id: String
+  public var title: String
+  public var kind: Kind
+  public var isFocused: Bool
+  /// The content (surface) UUID hosted by the tab; the zmx session is `supa-<surfaceID>`.
+  public var surfaceID: String
+  public var agents: [RemoteAgent]
+
+  public init(
+    id: String,
+    title: String,
+    kind: Kind,
+    isFocused: Bool,
+    surfaceID: String,
+    agents: [RemoteAgent]
+  ) {
+    self.id = id
+    self.title = title
+    self.kind = kind
+    self.isFocused = isFocused
+    self.surfaceID = surfaceID
+    self.agents = agents
+  }
+}
+
+public struct RemoteAgent: Codable, Equatable, Hashable, Sendable {
+  /// Mirrors `AgentPresenceFeature.Activity`.
+  public enum Activity: String, Codable, Sendable, CaseIterable {
+    case awaitingInput
+    case busy
+    case idle
+    case error
+    case compacting
+  }
+
+  /// `SkillAgent` raw value (`claude`, `codex`, ...).
+  public var agent: String
+  public var displayName: String
+  public var activity: Activity
+
+  public init(agent: String, displayName: String, activity: Activity) {
+    self.agent = agent
+    self.displayName = displayName
+    self.activity = activity
+  }
+}
+
+// MARK: - Terminal attach.
+
+/// What `supacode remote attach` needs to exec `zmx attach` against the same
+/// session the Mac pane shows.
+public struct RemoteAttachInfo: Codable, Equatable, Sendable {
+  public var zmxPath: String
+  /// The app's resolved zmx socket directory; exported as `ZMX_DIR` because an
+  /// SSH login shell's `$TMPDIR` can differ from the GUI app's.
+  public var zmxDir: String
+  public var sessionName: String
+
+  public init(zmxPath: String, zmxDir: String, sessionName: String) {
+    self.zmxPath = zmxPath
+    self.zmxDir = zmxDir
+    self.sessionName = sessionName
+  }
+}
+
+// MARK: - Push.
+
+public enum RemotePushEnvironment: String, Codable, Sendable, CaseIterable {
+  /// Xcode debug builds.
+  case sandbox
+  /// TestFlight and App Store builds.
+  case production
+
+  public var host: String {
+    switch self {
+    case .sandbox: "api.sandbox.push.apple.com"
+    case .production: "api.push.apple.com"
+    }
+  }
+}
+
+public struct RemoteDevice: Codable, Equatable, Identifiable, Sendable {
+  /// Hex APNs device token.
+  public var token: String
+  public var environment: RemotePushEnvironment
+  public var name: String
+  public var registeredAt: Date
+
+  public var id: String { token }
+
+  public init(token: String, environment: RemotePushEnvironment, name: String, registeredAt: Date) {
+    self.token = token
+    self.environment = environment
+    self.name = name
+    self.registeredAt = registeredAt
+  }
+
+  /// APNs tokens are hex; anything else is rejected before it reaches settings.
+  public static func isValidToken(_ token: String) -> Bool {
+    !token.isEmpty && token.count <= 200 && token.allSatisfy(\.isHexDigit)
+  }
+}
+
+/// Custom data carried in every push under `RemoteProtocol.pushPayloadKey`.
+public struct RemotePushPayload: Codable, Equatable, Sendable {
+  public enum Kind: String, Codable, Sendable {
+    case awaitingInput
+    case finished
+    case error
+    case notification
+    case test
+  }
+
+  public var kind: Kind
+  /// Percent-encoded worktree ID (snapshot form).
+  public var worktreeID: String?
+  public var surfaceID: String?
+
+  public init(kind: Kind, worktreeID: String?, surfaceID: String?) {
+    self.kind = kind
+    self.worktreeID = worktreeID
+    self.surfaceID = surfaceID
+  }
+}
+
+// MARK: - Coding.
+
+public enum RemoteCoding {
+  public static func encoder() -> JSONEncoder {
+    let encoder = JSONEncoder()
+    encoder.dateEncodingStrategy = .iso8601
+    encoder.outputFormatting = [.sortedKeys]
+    return encoder
+  }
+
+  public static func decoder() -> JSONDecoder {
+    let decoder = JSONDecoder()
+    decoder.dateDecodingStrategy = .iso8601
+    return decoder
+  }
+}

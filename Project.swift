@@ -35,6 +35,7 @@ let appBuildableFolders: [BuildableFolder] = [
 ]
 
 let appDependencies: [TargetDependency] = [
+  .target(name: "SupacodeRemoteKit"),
   .target(name: "SupacodeSettingsShared"),
   .target(name: "SupacodeSettingsFeature"),
   .target(name: "GhosttyKit"),
@@ -53,6 +54,7 @@ let appDependencies: [TargetDependency] = [
 
 let testDependencies: [TargetDependency] = [
   .target(name: "GhosttyKit"),
+  .target(name: "SupacodeRemoteKit"),
   .target(name: "SupacodeSettingsShared"),
   .target(name: "SupacodeSettingsFeature"),
   .target(name: "supacode"),
@@ -93,6 +95,7 @@ let gitTestSources: [Path] = [
   "supacodeTests/AgentHook*.swift",
   "supacodeTests/Git*.swift",
   "supacodeTests/RemoteSSHCommandTests.swift",
+  "supacodeTests/RemoteCommandCLITests.swift",
   "supacodeTests/ShellClient*.swift",
   "supacodeTests/SocketLivenessCLITests.swift",
   "supacodeTests/WorktreeEnvironmentTests.swift",
@@ -219,6 +222,26 @@ let project = Project(
         .script(ghosttyFingerprintInputScript),
       ],
       output: .xcframework(path: ghosttyXCFrameworkPath, linking: .static)
+    ),
+    // Fork (remote companion): Foundation-only wire contract shared by the Mac
+    // app and the iOS companion. Default isolation is nonisolated: it is plain
+    // Codable value types with no UI.
+    .target(
+      name: "SupacodeRemoteKit",
+      destinations: [.mac, .iPhone, .iPad],
+      product: .staticFramework,
+      bundleId: "app.supabit.supacode.remote-kit",
+      deploymentTargets: .multiplatform(iOS: "26.0", macOS: "26.0"),
+      infoPlist: .default,
+      buildableFolders: [
+        "SupacodeRemoteKit",
+      ],
+      settings: .settings(
+        base: [
+          "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
+        ],
+        defaultSettings: .essential
+      )
     ),
     .target(
       name: "SupacodeSettingsShared",

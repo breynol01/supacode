@@ -306,6 +306,17 @@ final class AgentHookSocketServer {
     shutdownAndClose(clientFD)
   }
 
+  /// Fork (remote companion): writes `{"ok":true,"data":<payload>}` where
+  /// `payload` is already-encoded JSON of any shape, then closes the FD. The
+  /// string-map `sendQueryResponse` can't carry the nested remote snapshot.
+  nonisolated static func sendJSONResponse(clientFD: Int32, payload: Data) {
+    var data = Data(#"{"ok":true,"data":"#.utf8)
+    data.append(payload)
+    data.append(Data("}".utf8))
+    writeAll(to: clientFD, data: data)
+    shutdownAndClose(clientFD)
+  }
+
   /// Writes a JSON response to a command client and closes the FD. `resourceID`
   /// is echoed as `id` so creation commands can print the created resource.
   nonisolated static func sendCommandResponse(
