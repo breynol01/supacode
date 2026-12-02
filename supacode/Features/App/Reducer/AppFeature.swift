@@ -460,6 +460,8 @@ struct AppFeature {
         return .merge(
           agentPresenceFanOutEffect(surfaces: surfaces, state: state),
           imagePasteAgentFanOutEffect(surfaces: surfaces, state: state),
+          // Fork (remote companion): push agent transitions to the iOS app.
+          remotePushPresenceEffect(surfaces: surfaces, state: state),
           .run { [clock] _ in
             try await clock.sleep(for: .seconds(1))
             await MainActor.run {
@@ -1911,6 +1913,10 @@ struct AppFeature {
         .notificationReceived(let worktreeID, let surfaceID, let title, let body, let isViewed)):
         var effects: [Effect<Action>] = []
         let isMuted = isViewed && state.settings.muteNotificationsForActiveSurface
+        // Fork (remote companion): mirror to the iOS app; its own settings gate it.
+        effects.append(
+          remotePushNotificationEffect(
+            worktreeID: worktreeID, surfaceID: surfaceID, title: title, body: body, state: state))
         if state.settings.systemNotificationsEnabled && !isMuted {
           let deeplinkURL = surfaceDeeplinkURL(worktreeID: worktreeID, surfaceID: surfaceID)
           effects.append(
