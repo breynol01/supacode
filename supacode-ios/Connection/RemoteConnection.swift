@@ -15,7 +15,8 @@ enum RemoteConnectionError: LocalizedError, Equatable {
     case .notConfigured:
       "Add your Mac's address and user name in Settings."
     case .authenticationRejected:
-      "The Mac rejected this device's key. Add the public key from Settings to ~/.ssh/authorized_keys on the Mac."
+      "The Mac rejected this device's key. Add the public key from Settings to ~/.ssh/authorized_keys on the Mac, "
+        + "and make sure your home folder and ~/.ssh aren't writable by others."
     case .commandFailed(let exitCode, let message):
       message.isEmpty ? "The command failed on the Mac (exit \(exitCode))." : message
     case .unsupportedMac(let version):
@@ -42,7 +43,21 @@ actor RemoteConnection {
     try? await client?.close()
     client = nil
     let identity = try SSHIdentity.loadOrCreate()
-    let newClient = try await SSHClient.connect(
+    let newClient: SSHClient
+    do {
+      newClient = try await Self.dial(config: config, identity: identity)
+    } catch SSHClientError.allAuthenticationOptionsFailed {
+      // Also what sshd's StrictModes produces when the home folder or ~/.ssh is
+      // writable by others: the key is listed but sshd won't read the file.
+      throw RemoteConnectionError.authenticationRejected
+    }
+    client = newClient
+    connectedConfig = config
+    return newClient
+  }
+
+  private static func dial(config: HostConfig, identity: SSHIdentity) async throws -> SSHClient {
+    try await SSHClient.connect(
       host: config.hostname.trimmingCharacters(in: .whitespaces),
       port: config.port,
       authenticationMethod: .custom(
@@ -55,9 +70,6 @@ actor RemoteConnection {
       reconnect: .never,
       connectTimeout: .seconds(10)
     )
-    client = newClient
-    connectedConfig = config
-    return newClient
   }
 
   /// Runs a shell command line on the Mac and returns stdout. A non-zero exit
