@@ -17,13 +17,18 @@ final class LiveMacSmokeTests: XCTestCase {
     app = XCUIApplication()
     app.launchArguments = ["-supacode-uitest"]
     app.launch()
+    // A device asks for Local Network access on the first LAN connection.
+    let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+    if allow.waitForExistence(timeout: 5) { allow.tap() }
   }
 
   func testCreateWorktreeSendLineAttachArchive() throws {
     let environment = ProcessInfo.processInfo.environment
     let stamp = Int(Date().timeIntervalSince1970)
     let branch = "uitest-\(stamp)"
-    let marker = "/tmp/sc-uitest-\(stamp)"
+    // The Makefile passes the marker path and checks it on the Mac afterwards,
+    // which also works from a physical device that can't see the Mac's disk.
+    let marker = ProcessInfo.processInfo.environment["SUPACODE_LIVE_MARKER"] ?? "/tmp/sc-uitest-\(stamp)"
 
     // 1. Connect and create a worktree.
     let newWorktree =
@@ -51,10 +56,12 @@ final class LiveMacSmokeTests: XCTestCase {
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.typeText("touch \(marker)")
     app.alerts.buttons["Send"].tap()
-    // Simulator processes share the Mac's filesystem, so the marker is visible here.
-    let created = expectation(for: NSPredicate { _, _ in FileManager.default.fileExists(atPath: marker) }, evaluatedWith: nil)
-    wait(for: [created], timeout: 20)
-    try? FileManager.default.removeItem(atPath: marker)
+    #if targetEnvironment(simulator)
+      // Simulator processes share the Mac's filesystem, so the marker is visible here.
+      let created = expectation(
+        for: NSPredicate { _, _ in FileManager.default.fileExists(atPath: marker) }, evaluatedWith: nil)
+      wait(for: [created], timeout: 20)
+    #endif
 
     // 3. Attach to the tab's live session, then detach.
     firstTab.tap()
