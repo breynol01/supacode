@@ -141,6 +141,16 @@ test-ios-live: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # End-to-end UI smoke test 
 	$(SELECT_DEVELOPER_DIR); \
 	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_REPO="$(SUPACODE_LIVE_REPO)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
 
+# Notification tap routing without APNs: local pushes via simctl while the
+# fake-Mac UI test waits for the banner. Needs IOS_SIMULATOR_ID.
+IOS_BUNDLE_ID ?= com.example.supacode-remote
+test-ios-push: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # UI test: tapping a (local) push opens that tab's terminal
+	@test -n "$(IOS_SIMULATOR_ID)" || { echo "set IOS_SIMULATOR_ID=<udid>"; exit 1; }
+	$(SELECT_DEVELOPER_DIR); \
+	( for i in $$(seq 1 40); do sleep 5; xcrun simctl push "$(IOS_SIMULATOR_ID)" "$(IOS_BUNDLE_ID)" supacode-iosUITests/Fixtures/awaiting-input.apns >/dev/null 2>&1; done ) & pusher=$$!; \
+	TEST_RUNNER_SUPACODE_PUSH=1 bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/PushRoutingUITests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'; status=$$?; \
+	kill $$pusher 2>/dev/null; exit $$status
+
 run-app: build-app # Build then launch (Debug) with log streaming
 	@$(SELECT_DEVELOPER_DIR); \
 	settings="$$(xcodebuild -workspace "$(PROJECT_WORKSPACE)" -scheme "$(APP_SCHEME)" -configuration Debug -derivedDataPath "$(DERIVED_DATA_PATH)" -showBuildSettings -json 2>/dev/null)"; \
