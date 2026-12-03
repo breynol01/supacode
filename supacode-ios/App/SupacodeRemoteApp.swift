@@ -51,6 +51,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     _ application: UIApplication,
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
+    Self.exportPublicKey()
     let center = UNUserNotificationCenter.current()
     center.delegate = self
     // The permission alert would block UI tests.
@@ -86,6 +87,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     let userInfo = response.notification.request.content.userInfo
     guard let payload = Self.payload(from: userInfo) else { return }
     await MainActor.run { _ = store.send(.pushTapped(payload)) }
+  }
+
+  /// Writes this device's public key to `Documents/device-public-key.txt`, so a
+  /// cable-connected Mac can pair without the clipboard:
+  /// `xcrun devicectl device copy from --domain-type appDataContainer …`.
+  /// Public by definition; the private key stays in the keychain or enclave.
+  nonisolated static func exportPublicKey() {
+    guard let key = try? SSHIdentity.loadOrCreate().openSSHPublicKey,
+      let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    else { return }
+    try? Data((key + "\n").utf8).write(to: documents.appending(path: "device-public-key.txt"), options: .atomic)
   }
 
   nonisolated static func payload(from userInfo: [AnyHashable: Any]) -> RemotePushPayload? {
