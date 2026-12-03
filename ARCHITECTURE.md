@@ -41,6 +41,29 @@ How the fork's features plug into upstream Supacode. For upstream's own architec
   - Supacode's Claude hooks were retired upstream (#939).
 - **Known gap:** daemon-hosted sessions (`claude daemon` → `bg-pty-host` → `bg-spare`) don't run under the tab, and their `SUPACODE_SURFACE_ID` goes stale across relaunches. Candidate fix: Claude's session registry, `~/.claude/sessions/<pid>.json` (cwd, status, kind), matched to worktree rows by path.
 
+## Remote companion (`fork/remote-companion`)
+Supacode Remote, an iPhone/iPad app, drives the Mac over SSH. Setup: `docs/remote-setup.md` on that branch.
+- **Transport:** macOS Remote Login, reachable from anywhere through Tailscale. The app runs the bundled CLI (`Contents/Resources/bin/supacode`) by absolute path. No new listener on the Mac: everything goes through the existing app socket (`AgentHookSocketServer`).
+- **Shared contract:** `SupacodeRemoteKit/`, a Foundation-only framework for macOS and iOS.
+  - DTOs (`RemoteSnapshot`, `RemoteAttachInfo`, `RemoteDevice`, `RemotePushPayload`), `RemoteCommandBuilder` (quoted CLI lines), `APNsRequestBuilder` (JWT, headers, body).
+  - The CLI doesn't link it. It passes JSON through, and its query names mirror `RemoteProtocol` by hand.
+- **Mac queries** (`supacode/Features/Remote/RemoteQueryHandler.swift`), hooked in from `supacodeApp.handleQuery`:
+  - `remoteSnapshot`: `RemoteSnapshotBuilder` over `RepositoriesFeature.State`, the layouts, and `AgentPresenceFeature.rowSnapshot`, badges always on.
+  - `remoteAttachInfo`: zmx binary, `ZmxSocketBudget.socketDir()`, session name. Refuses surfaces that aren't open, because `zmx attach` would create one.
+  - `remoteRegisterDevice`, `remotePushTest`.
+  - Replies use `AgentHookSocketServer.sendJSONResponse`; the string-map reply can't carry the nested snapshot.
+- **CLI:** `supacode remote snapshot | attach --surface | register-device | push-test`. `attach` exports the app's `ZMX_DIR` and `execv`s `zmx attach supa-<surface>`, since an SSH shell's `$TMPDIR` differs from the GUI app's.
+- **Terminal:** a Citadel PTY channel (always a shell request), into which the app types `stty -echo; printf <marker>; exec … remote attach`. `MarkerFilter` drops output up to a private `OSC 9999` marker. SwiftTerm renders it. Sizing follows zmx's rule: the client that last typed is the leader (`loop.zig` `handleInput`, `util.isUserInput`). No zmx patch.
+- **Push:** `RemotePushClient` (`supacode/Clients/RemotePush/`), a dependency with a no-op `testValue`.
+  - Fed by two call sites in `AppFeature`: the `agentPresence(.delegate(.surfacesChanged))` merge and `terminalEvent(.notificationReceived)`. Helpers in `AppFeature+RemotePush.swift`.
+  - `RemotePushTracker` turns per-surface edges into pushes (awaiting input, busy→idle, error), deduped per surface within 20s.
+  - ES256 token straight to `api(.sandbox).push.apple.com`; `.p8` in the Keychain (`RemotePushKeychain`). Dead tokens dropped.
+- **Settings:** `~/.config/supacode/remote.json` via `@Shared(.remoteSettings)`, not `GlobalSettings`, so upstream's schema is untouched. UI: Settings → Remote Access.
+- **iOS app** (`supacode-ios/`): TCA `RemoteAppFeature` (3s polling, `pendingOpen` for new tabs and push taps), `NewWorktreeFeature`, `RemoteSettingsFeature`; `RemoteConnection` actor (one SSH session, exec channel per command); `SSHIdentity` (Secure Enclave P-256); `HostKeyStore` (TOFU).
+  - Citadel and NIO are Tuist externals; SwiftTerm uses Xcode's native package integration (`.package.resolved`) because its build plugin generates sources.
+  - Signing from git-ignored `Configurations/RemoteLocal.xcconfig`.
+- **Not on this branch:** the hourglass list. `RowSnapshot.backgroundCommands` exists only on `fork/background-work`, so the snapshot sends `[]`.
+
 ## No auto-update (`fork/no-auto-update`)
 - `UpdaterClient.liveValue` forces Sparkle's automatic checks and downloads off, and makes `checkForUpdates` a no-op.
 
