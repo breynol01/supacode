@@ -362,6 +362,8 @@ let project = Project(
       deploymentTargets: .iOS("26.0"),
       infoPlist: .extendingDefault(with: [
         "CFBundleDisplayName": "Supacode Remote",
+        // SSH to the Mac by LAN name or IP needs the Local Network permission.
+        "NSLocalNetworkUsageDescription": "Supacode Remote connects to your Mac over SSH on your local network.",
         "UILaunchScreen": [:],
         "UIApplicationSceneManifest": ["UIApplicationSupportsMultipleScenes": false],
         "UISupportedInterfaceOrientations": [
