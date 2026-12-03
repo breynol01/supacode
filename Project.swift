@@ -386,7 +386,9 @@ let project = Project(
         "supacode-ios/Terminal",
         "supacode-ios/Views",
       ],
-      entitlements: .file(path: "supacode-ios/SupacodeRemote.entitlements"),
+      // Set in Configurations/Remote.xcconfig; personal (free) teams switch to the
+      // no-push file in RemoteLocal.xcconfig.
+      entitlements: .variable("$(SUPACODE_REMOTE_ENTITLEMENTS)"),
       dependencies: [
         .target(name: "SupacodeRemoteKit"),
         .external(name: "ComposableArchitecture"),
