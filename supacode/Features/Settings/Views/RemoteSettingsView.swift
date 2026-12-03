@@ -173,9 +173,8 @@ struct RemoteSettingsView: View {
           .help("Stop sending pushes to this device")
         } label: {
           Text(device.name)
-          Text(
-            "\(device.environment.rawValue) · registered \(device.registeredAt.formatted(.relative(presentation: .named)))"
-          )
+          let registered = device.registeredAt.formatted(.relative(presentation: .named))
+          Text("\(device.environment.rawValue) · registered \(registered)")
         }
       }
     } header: {

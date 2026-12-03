@@ -95,9 +95,9 @@ struct RemoteCompanionTests {
     #expect(parts.count == 3)
     #expect(parts[0] + "." + parts[1] == APNsRequestBuilder.signingInput(credentials: credentials, issuedAt: issuedAt))
     let header = try #require(Self.decodeBase64URL(parts[0]))
-    #expect(String(decoding: header, as: UTF8.self) == #"{"alg":"ES256","kid":"KEY1234567"}"#)
+    #expect(String(bytes: header, encoding: .utf8) == #"{"alg":"ES256","kid":"KEY1234567"}"#)
     let claims = try #require(Self.decodeBase64URL(parts[1]))
-    #expect(String(decoding: claims, as: UTF8.self) == #"{"iss":"TEAM123456","iat":1700000000}"#)
+    #expect(String(bytes: claims, encoding: .utf8) == #"{"iss":"TEAM123456","iat":1700000000}"#)
     let signature = try P256.Signing.ECDSASignature(rawRepresentation: try #require(Self.decodeBase64URL(parts[2])))
     #expect(key.publicKey.isValidSignature(signature, for: Data((parts[0] + "." + parts[1]).utf8)))
   }
@@ -136,7 +136,8 @@ struct RemoteCompanionTests {
     let builder = RemoteCommandBuilder(cliPath: "/Apps/Supa code.app/bin/supacode")
     #expect(
       builder.sendText(worktreeID: "%2Frepo", tabID: "T", text: "echo 'hi'; rm -rf /")
-        == #"'/Apps/Supa code.app/bin/supacode' 'tab' 'send' '-w' '%2Frepo' '-t' 'T' '-i' 'echo '\''hi'\''; rm -rf /' '--background'"#
+        == #"'/Apps/Supa code.app/bin/supacode' 'tab' 'send' '-w' '%2Frepo' '-t' 'T' "#
+        + #"'-i' 'echo '\''hi'\''; rm -rf /' '--background'"#
     )
     #expect(builder.attach(surfaceID: "S").hasPrefix("exec '/Apps/Supa code.app/bin/supacode' 'remote' 'attach'"))
   }

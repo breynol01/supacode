@@ -18,7 +18,7 @@ struct RemoteCommandCLITests {
 
   private enum Reply {
     case json(Data)
-    case command(ok: Bool, id: String?, error: String?)
+    case command(succeeded: Bool, id: String?, error: String?)
   }
 
   @Test(.timeLimit(.minutes(3)))
@@ -57,7 +57,7 @@ struct RemoteCommandCLITests {
 
   @Test(.timeLimit(.minutes(3)))
   func registerDeviceForwardsTokenEnvironmentAndName() async throws {
-    try await withFixture(reply: .command(ok: true, id: nil, error: nil)) { cli, resources, parameters in
+    try await withFixture(reply: .command(succeeded: true, id: nil, error: nil)) { cli, resources, parameters in
       let run = try await cli([
         "remote", "register-device", "--token", "abcdef0123", "--environment", "sandbox", "--name", "iPad",
       ])
@@ -76,7 +76,7 @@ struct RemoteCommandCLITests {
 
   @Test(.timeLimit(.minutes(3)))
   func invalidArgumentsNeverReachTheApp() async throws {
-    try await withFixture(reply: .command(ok: true, id: nil, error: nil)) { cli, resources, _ in
+    try await withFixture(reply: .command(succeeded: true, id: nil, error: nil)) { cli, resources, _ in
       let badToken = try await cli(["remote", "register-device", "--token", "not-hex"])
       #expect(badToken.exitCode != 0)
       let badEnvironment = try await cli([
@@ -92,7 +92,7 @@ struct RemoteCommandCLITests {
   @Test(.timeLimit(.minutes(3)))
   func attachSurfacesTheAppsRefusal() async throws {
     let error = "That terminal is no longer open on the Mac."
-    try await withFixture(reply: .command(ok: false, id: nil, error: error)) { cli, _, parameters in
+    try await withFixture(reply: .command(succeeded: false, id: nil, error: error)) { cli, _, parameters in
       let surfaceID = UUID().uuidString
       let run = try await cli(["remote", "attach", "--surface", surfaceID])
       #expect(run.exitCode != 0)
@@ -103,7 +103,7 @@ struct RemoteCommandCLITests {
 
   @Test(.timeLimit(.minutes(3)))
   func pushTestReportsDeliveredCount() async throws {
-    try await withFixture(reply: .command(ok: true, id: "2", error: nil)) { cli, _, _ in
+    try await withFixture(reply: .command(succeeded: true, id: "2", error: nil)) { cli, _, _ in
       let run = try await cli(["remote", "push-test"])
       #expect(run.exitCode == 0, "CLI failed: \(run.standardError)")
       #expect(run.standardOutput == "delivered to 2 device(s)\n")
@@ -133,8 +133,8 @@ struct RemoteCommandCLITests {
       switch reply {
       case .json(let data):
         AgentHookSocketServer.sendJSONResponse(clientFD: clientFD, payload: data)
-      case .command(let ok, let id, let error):
-        AgentHookSocketServer.sendCommandResponse(clientFD: clientFD, ok: ok, error: error, resourceID: id)
+      case .command(let succeeded, let id, let error):
+        AgentHookSocketServer.sendCommandResponse(clientFD: clientFD, ok: succeeded, error: error, resourceID: id)
       }
     }
     defer {

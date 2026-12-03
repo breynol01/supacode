@@ -73,7 +73,14 @@ private actor RemotePushService {
   private static let logger = SupaLogger("RemotePush")
 
   private var tracker = RemotePushTracker()
-  private var cachedJWT: (token: String, issuedAt: Date, keyID: String, teamID: String)?
+  private struct CachedJWT {
+    let token: String
+    let issuedAt: Date
+    let keyID: String
+    let teamID: String
+  }
+
+  private var cachedJWT: CachedJWT?
   private let session: URLSession = {
     let configuration = URLSessionConfiguration.ephemeral
     configuration.timeoutIntervalForRequest = 15
@@ -201,14 +208,16 @@ private actor RemotePushService {
       return cachedJWT.token
     }
     let token = try APNsRequestBuilder.jwt(credentials: credentials, pem: pem, issuedAt: now)
-    cachedJWT = (token, now, credentials.keyID, credentials.teamID)
+    cachedJWT = CachedJWT(token: token, issuedAt: now, keyID: credentials.keyID, teamID: credentials.teamID)
     return token
   }
 
   // MARK: Helpers.
 
-  static func alert(for kind: RemotePushPayload.Kind, update: RemotePushClient.SurfaceUpdate) -> APNsRequestBuilder.Alert
-  {
+  static func alert(
+    for kind: RemotePushPayload.Kind,
+    update: RemotePushClient.SurfaceUpdate
+  ) -> APNsRequestBuilder.Alert {
     let agent = update.agentName ?? "Agent"
     let place = [update.repositoryName, update.worktreeName].compactMap { $0 }.joined(separator: " › ")
     let body: String
