@@ -71,6 +71,7 @@ struct RepositoryListView: View {
               Button("New Worktree", systemImage: "plus") { store.send(.newWorktreeTapped(repository)) }
                 .labelStyle(.iconOnly)
                 .help("Create a worktree in \(repository.name)")
+                .accessibilityIdentifier("new-worktree-\(repository.name)")
             }
           }
         }
@@ -130,6 +131,8 @@ struct ConnectionStatusLabel: View {
       if let lastUpdated {
         Text("Updated \(lastUpdated, style: .relative) ago")
           .font(.caption)
+          .lineLimit(1)
+          .fixedSize()
           .foregroundStyle(.secondary)
       }
     case .failed:
