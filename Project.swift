@@ -35,6 +35,7 @@ let appBuildableFolders: [BuildableFolder] = [
 ]
 
 let appDependencies: [TargetDependency] = [
+  .target(name: "SupacodeRemoteKit"),
   .target(name: "SupacodeSettingsShared"),
   .target(name: "SupacodeSettingsFeature"),
   .target(name: "GhosttyKit"),
@@ -53,6 +54,7 @@ let appDependencies: [TargetDependency] = [
 
 let testDependencies: [TargetDependency] = [
   .target(name: "GhosttyKit"),
+  .target(name: "SupacodeRemoteKit"),
   .target(name: "SupacodeSettingsShared"),
   .target(name: "SupacodeSettingsFeature"),
   .target(name: "supacode"),
@@ -93,6 +95,7 @@ let gitTestSources: [Path] = [
   "supacodeTests/AgentHook*.swift",
   "supacodeTests/Git*.swift",
   "supacodeTests/RemoteSSHCommandTests.swift",
+  "supacodeTests/RemoteCommandCLITests.swift",
   "supacodeTests/ShellClient*.swift",
   "supacodeTests/SocketLivenessCLITests.swift",
   "supacodeTests/WorktreeEnvironmentTests.swift",
@@ -165,6 +168,14 @@ let embedRuntimeAssetsOutputPaths: [Path] = [
 
 let project = Project(
   name: "supacode",
+  // Fork (remote companion): SwiftTerm goes through Xcode's native package
+  // integration because its build plugin generates sources Tuist's
+  // XcodeProj-based integration can't run. It has no dependencies on Apple
+  // platforms, so nothing is resolved twice. Citadel and NIO are externals in
+  // `Tuist/Package.swift` so swift-collections stays a single copy.
+  packages: [
+    .remote(url: "https://github.com/migueldeicaza/SwiftTerm", requirement: .exact("1.99.3")),
+  ],
   settings: .settings(
     base: [
       "CLANG_ENABLE_MODULES": "YES",
@@ -219,6 +230,26 @@ let project = Project(
         .script(ghosttyFingerprintInputScript),
       ],
       output: .xcframework(path: ghosttyXCFrameworkPath, linking: .static)
+    ),
+    // Fork (remote companion): Foundation-only wire contract shared by the Mac
+    // app and the iOS companion. Default isolation is nonisolated: it is plain
+    // Codable value types with no UI.
+    .target(
+      name: "SupacodeRemoteKit",
+      destinations: [.mac, .iPhone, .iPad],
+      product: .staticFramework,
+      bundleId: "app.supabit.supacode.remote-kit",
+      deploymentTargets: .multiplatform(iOS: "26.0", macOS: "26.0"),
+      infoPlist: .default,
+      buildableFolders: [
+        "SupacodeRemoteKit",
+      ],
+      settings: .settings(
+        base: [
+          "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
+        ],
+        defaultSettings: .essential
+      )
     ),
     .target(
       name: "SupacodeSettingsShared",
@@ -321,6 +352,93 @@ let project = Project(
         defaultSettings: .essential
       )
     ),
+    // Fork (remote companion): Supacode Remote for iPhone and iPad.
+    .target(
+      name: "supacode-ios",
+      destinations: [.iPhone, .iPad],
+      product: .app,
+      productName: "SupacodeRemote",
+      bundleId: "$(SUPACODE_REMOTE_BUNDLE_ID)",
+      deploymentTargets: .iOS("26.0"),
+      infoPlist: .extendingDefault(with: [
+        "CFBundleDisplayName": "Supacode Remote",
+        "UILaunchScreen": [:],
+        "UIApplicationSceneManifest": ["UIApplicationSupportsMultipleScenes": false],
+        "UISupportedInterfaceOrientations": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight",
+        ],
+        "UISupportedInterfaceOrientations~ipad": [
+          "UIInterfaceOrientationPortrait",
+          "UIInterfaceOrientationPortraitUpsideDown",
+          "UIInterfaceOrientationLandscapeLeft",
+          "UIInterfaceOrientationLandscapeRight",
+        ],
+      ]),
+      resources: [
+        "supacode-ios/Resources/**",
+      ],
+      buildableFolders: [
+        "supacode-ios/App",
+        "supacode-ios/Connection",
+        "supacode-ios/Features",
+        "supacode-ios/Terminal",
+        "supacode-ios/Views",
+      ],
+      entitlements: .file(path: "supacode-ios/SupacodeRemote.entitlements"),
+      dependencies: [
+        .target(name: "SupacodeRemoteKit"),
+        .external(name: "ComposableArchitecture"),
+        .external(name: "Dependencies"),
+        .external(name: "Sharing"),
+        .external(name: "Citadel"),
+        .external(name: "NIOSSH"),
+        .external(name: "NIOCore"),
+        .package(product: "SwiftTerm"),
+      ],
+      settings: .settings(
+        base: [
+          "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+          // Explicit isolation: networking actors and Codable models stay
+          // nonisolated; UI types opt into @MainActor.
+          "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
+          "TARGETED_DEVICE_FAMILY": "1,2",
+        ],
+        configurations: [
+          .debug(name: .debug, xcconfig: "Configurations/Remote.xcconfig"),
+          .release(name: .release, xcconfig: "Configurations/Remote.xcconfig"),
+        ],
+        defaultSettings: .essential
+      )
+    ),
+    .target(
+      name: "supacodeIOSTests",
+      destinations: [.iPhone, .iPad],
+      product: .unitTests,
+      bundleId: "$(SUPACODE_REMOTE_BUNDLE_ID).tests",
+      deploymentTargets: .iOS("26.0"),
+      infoPlist: .default,
+      buildableFolders: [
+        "supacode-iosTests",
+      ],
+      dependencies: [
+        .target(name: "supacode-ios"),
+        .target(name: "SupacodeRemoteKit"),
+        .external(name: "ComposableArchitecture"),
+        .external(name: "DependenciesTestSupport"),
+      ],
+      settings: .settings(
+        base: [
+          "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
+        ],
+        configurations: [
+          .debug(name: .debug, xcconfig: "Configurations/Remote.xcconfig"),
+          .release(name: .release, xcconfig: "Configurations/Remote.xcconfig"),
+        ],
+        defaultSettings: .essential
+      )
+    ),
     testBundle(
       name: "supacodeTests",
       sources: [
@@ -344,6 +462,14 @@ let project = Project(
     ),
   ],
   schemes: [
+    // Fork (remote companion): build, run and test Supacode Remote.
+    .scheme(
+      name: "supacode-ios",
+      buildAction: .buildAction(targets: ["supacode-ios"]),
+      testAction: .targets(["supacodeIOSTests"], configuration: .debug),
+      runAction: .runAction(configuration: .debug, executable: "supacode-ios"),
+      archiveAction: .archiveAction(configuration: .release)
+    ),
     // Explicit all-bundles test scheme: the autogenerated `supacode` scheme
     // only tests supacodeTests, and custom workspace schemes do not generate.
     .scheme(
