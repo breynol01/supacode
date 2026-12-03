@@ -8,3 +8,4 @@ fork/ghostty-renderer-fixes
 fork/sidebar-folders
 fork/sidebar-groups
 fork/hyperlinks-env
+fork/remote-companion

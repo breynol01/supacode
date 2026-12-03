@@ -32,6 +32,10 @@ A local `pre-push` hook (`.git/hooks/pre-push`, not versioned) blocks pushes tha
   - The probe is injected as `BackgroundWorkClient`; its `testValue` is empty, because the test host is the live app.
   - Known gap: daemon-hosted Claude sessions (`claude daemon` / `bg-spare`) aren't under the tab and their surface ID goes stale. The fallback idea is `~/.claude/sessions/*.json`.
 - `fork/ghostty-renderer-fixes`: upstream Ghostty renderer fixes not yet in Supacode's pin; drop once the pin passes ffaaf5d7a and 3e29fcd62.
+- `fork/remote-companion`: Supacode Remote, an iPhone/iPad companion. It reaches the Mac over SSH (Tailscale) and drives the bundled CLI, attaches to a tab's live zmx session, and gets APNs pushes the Mac sends directly with a `.p8` key in the Keychain.
+  - Mac side: `SupacodeRemoteKit/`, `supacode/Features/Remote/`, `supacode/Clients/RemotePush/`, `supacode remote …`. iOS side: `supacode-ios/`.
+  - Conflict-prone hunks are marked `Fork (remote companion)`: the `handleQuery` case, two `AppFeature` call sites, `SettingsSection.remote`, and the target/package blocks in `Project.swift` and `Tuist/Package.swift`.
+  - After a sync, run `make build-ios` and `make test-ios` as well as `make build-app`. Setup: `docs/remote-setup.md`.
 - `fork/sidebar-folders`: user-named folders that group worktrees inside one repository section (`SidebarState.Item.folder`, rendered through `SidebarBranchNesting`). Assigned from "Move to Folder" or the worktree Customize Appearance sheet.
 - `fork/sidebar-groups`: user-named groups that collect repositories under collapsible sidebar headers (`SidebarState.Section.group`, `SidebarState.collapsedGroups`, `SidebarStructure.Section.repositoryGroup`). Assigned from "Move to Group" in the repo "…" menu or a folder row's context menu, or from the Customize Appearance sheet. Drag-reorder stays inside a group. **Stacked on `fork/sidebar-folders`** (it reuses `SidebarFolderName` and the folder header's aggregated indicators), so keep it after that branch in `.fork/branches.txt`; the shared commits rebase to identical patches and merge cleanly.
 
