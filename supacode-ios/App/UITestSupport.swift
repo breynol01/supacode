@@ -21,8 +21,16 @@ enum UITestMode {
     #endif
   }
 
+  /// The push-routing UI test needs the notification permission prompt.
+  static let pushArgument = "-supacode-uitest-push"
+
   static var isUITest: Bool {
     isFake || ProcessInfo.processInfo.arguments.contains(uiTestArgument)
+  }
+
+  /// UI tests skip the permission prompt (it would block them) unless they test pushes.
+  static var skipsNotificationPrompt: Bool {
+    isUITest && !ProcessInfo.processInfo.arguments.contains(pushArgument)
   }
 
   /// Installs fake dependencies before anything reads them.

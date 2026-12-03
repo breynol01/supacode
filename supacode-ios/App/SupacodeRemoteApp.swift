@@ -54,7 +54,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     let center = UNUserNotificationCenter.current()
     center.delegate = self
     // The permission alert would block UI tests.
-    guard !UITestMode.isUITest else { return true }
+    guard !UITestMode.skipsNotificationPrompt else { return true }
     Task {
       let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
       if granted { application.registerForRemoteNotifications() }
