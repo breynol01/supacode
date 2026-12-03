@@ -91,25 +91,24 @@ struct WorktreeDetailView: View {
     } message: {
       Text("Runs in a new tab in \(worktree.name) on the Mac, then opens it here.")
     }
+    // `presenting:` hands the tab to the actions. Reading `sendTarget` inside
+    // them fails: dismissal clears it before the button action runs.
     .alert(
       "Send to \(sendTarget?.title ?? "tab")",
-      isPresented: Binding(get: { sendTarget != nil }, set: { if !$0 { sendTarget = nil } })
-    ) {
+      isPresented: Binding(get: { sendTarget != nil }, set: { if !$0 { sendTarget = nil } }),
+      presenting: sendTarget
+    ) { tab in
       TextField("Text, then Return", text: $sendText)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
       Button("Send") {
-        if let tab = sendTarget {
-          store.send(.sendText(worktreeID: worktree.id, tabID: tab.id, text: sendText))
-        }
+        store.send(.sendText(worktreeID: worktree.id, tabID: tab.id, text: sendText))
         sendText = ""
-        sendTarget = nil
       }
       Button("Cancel", role: .cancel) {
         sendText = ""
-        sendTarget = nil
       }
-    } message: {
+    } message: { _ in
       Text("Types the text into the tab and presses Return, like a prompt for a running agent.")
     }
   }
