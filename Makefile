@@ -124,7 +124,22 @@ build-ios: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Build Supacode Remote for the
 # Parallel testing clones the simulator and the runner hangs before connecting.
 test-ios: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Run Supacode Remote's reducer tests on a simulator
 	$(SELECT_DEVELOPER_DIR); \
-	bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios -destination "platform=iOS Simulator,name=$(IOS_SIMULATOR)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+	bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+
+# Fork (remote companion): XCUITest. test-ios-ui drives the app against an
+# in-memory fake Mac (no SSH, no side effects). test-ios-live is the end-to-end
+# smoke test against this Mac over localhost SSH: it creates and archives a
+# uitest-* worktree, so it runs only when asked. It needs the simulator whose
+# key is in ~/.ssh/authorized_keys: pass IOS_SIMULATOR_ID=<udid>.
+IOS_UI_DESTINATION = $(if $(IOS_SIMULATOR_ID),platform=iOS Simulator$(comma)id=$(IOS_SIMULATOR_ID),platform=iOS Simulator$(comma)name=$(IOS_SIMULATOR))
+comma := ,
+test-ios-ui: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Run Supacode Remote's UI tests against a fake Mac
+	$(SELECT_DEVELOPER_DIR); \
+	bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/FakeMacUITests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+
+test-ios-live: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # End-to-end UI smoke test against this Mac over SSH (creates/archives a worktree)
+	$(SELECT_DEVELOPER_DIR); \
+	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_REPO="$(SUPACODE_LIVE_REPO)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
 
 run-app: build-app # Build then launch (Debug) with log streaming
 	@$(SELECT_DEVELOPER_DIR); \

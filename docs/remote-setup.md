@@ -82,6 +82,14 @@ Remote tab commands (`tab new` with input, `tab send`) arrive as CLI commands. I
 - **Size follows whoever typed last.** zmx makes the client that last sent keyboard input the "leader", and the leader sets the terminal size. Type on the phone and the session reflows to the phone's width, including the Mac pane. Type on the Mac and it takes the size back. Until you type, the phone only watches, and long lines may wrap oddly.
 - Browser tabs can't be opened remotely.
 
+## Testing
+- `make test-ios`: reducer and terminal-filter unit tests.
+- `make test-ios-ui`: XCUITest against an in-memory fake Mac (`-supacode-uitest-fake`, see `supacode-ios/App/UITestSupport.swift`). No SSH and no side effects, so it's safe to run anytime. It covers the list, New Worktree, Send a Line, New Tab with the terminal plus Done, and Archive.
+- `make test-ios-live IOS_SIMULATOR_ID=<udid> SUPACODE_LIVE_REPO=<repo>`: an end-to-end smoke test against this Mac over localhost SSH. It creates a `uitest-*` worktree, sends a line, attaches, detaches, then archives the worktree.
+  - Needs Remote Login, the simulator's key in `authorized_keys`, and the app's host set to `127.0.0.1`.
+  - The archived `uitest-*` worktrees stay in the repository's archive.
+- Both UI suites run headless: they never use the Mac's mouse or keyboard.
+
 ## Troubleshooting
 | Symptom | Check |
 |---|---|
@@ -92,3 +100,4 @@ Remote tab commands (`tab new` with input, `tab send`) arrive as CLI commands. I
 | No pushes | Settings → Remote Access → Send Test Push shows the APNs error. `BadDeviceToken` usually means a sandbox build's token sent to production, or the reverse. Reopen the app to re-register. |
 | "That terminal is no longer open on the Mac" | The tab was closed on the Mac. Pull to refresh. |
 | `make test-ios`: "test runner hung before establishing connection" | Run it again; if it repeats, reboot the simulator (`xcrun simctl shutdown all`). |
+| "The Mac rejected this device's key" with the key present | sshd's StrictModes ignores `authorized_keys` when your home folder or `~/.ssh` is writable by others. `chmod 755 ~`. |

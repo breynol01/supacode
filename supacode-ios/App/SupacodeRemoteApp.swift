@@ -34,8 +34,15 @@ enum PushEnvironment {
 
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
-  let store = Store(initialState: RemoteAppFeature.State()) {
-    RemoteAppFeature()
+  let store: StoreOf<RemoteAppFeature>
+
+  override init() {
+    // UI tests swap in fake dependencies; must run before the store reads any.
+    UITestMode.prepareIfNeeded()
+    store = Store(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    }
+    super.init()
   }
 
   nonisolated deinit {}
@@ -46,6 +53,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   ) -> Bool {
     let center = UNUserNotificationCenter.current()
     center.delegate = self
+    // The permission alert would block UI tests.
+    guard !UITestMode.isUITest else { return true }
     Task {
       let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
       if granted { application.registerForRemoteNotifications() }
