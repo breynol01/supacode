@@ -131,7 +131,8 @@ test-ios: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Run Supacode Remote's reducer 
 # smoke test against this Mac over localhost SSH: it creates and archives a
 # uitest-* worktree, so it runs only when asked. It needs the simulator whose
 # key is in ~/.ssh/authorized_keys: pass IOS_SIMULATOR_ID=<udid>.
-IOS_UI_DESTINATION = $(if $(IOS_SIMULATOR_ID),platform=iOS Simulator$(comma)id=$(IOS_SIMULATOR_ID),platform=iOS Simulator$(comma)name=$(IOS_SIMULATOR))
+# IOS_SIMULATOR_ID also takes a cable-connected device's UDID.
+IOS_UI_DESTINATION = $(if $(IOS_SIMULATOR_ID),id=$(IOS_SIMULATOR_ID),platform=iOS Simulator$(comma)name=$(IOS_SIMULATOR))
 comma := ,
 test-ios-ui: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Run Supacode Remote's UI tests against a fake Mac
 	$(SELECT_DEVELOPER_DIR); \
@@ -139,7 +140,9 @@ test-ios-ui: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Run Supacode Remote's UI te
 
 test-ios-live: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # End-to-end UI smoke test against this Mac over SSH (creates/archives a worktree)
 	$(SELECT_DEVELOPER_DIR); \
-	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_REPO="$(SUPACODE_LIVE_REPO)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+	marker=/tmp/sc-uitest-$$$$; rm -f $$marker; \
+	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_REPO="$(SUPACODE_LIVE_REPO)" TEST_RUNNER_SUPACODE_LIVE_MARKER=$$marker bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }' || exit $$?; \
+	test -e $$marker || { echo "Send a Line never reached the Mac ($$marker missing)"; exit 1; }; rm -f $$marker; echo "Send a Line reached the Mac"
 
 # Notification tap routing without APNs: local pushes via simctl while the
 # fake-Mac UI test waits for the banner. Needs IOS_SIMULATOR_ID.
