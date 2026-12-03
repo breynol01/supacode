@@ -113,6 +113,19 @@ build-app: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Build the macOS app (Debug)
 	bash -o pipefail -c 'xcodebuild -workspace "$(PROJECT_WORKSPACE)" -scheme "$(APP_SCHEME)" -configuration Debug -derivedDataPath "$(DERIVED_DATA_PATH)" build -skipMacroValidation $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }' && \
 	./scripts/check-isolated-deinits.sh "$(DEBUG_APP_BUNDLE)"/Contents/MacOS/* "$(DEBUG_APP_BUNDLE)"/Contents/Resources/bin/supacode
 
+# Fork (remote companion): the Supacode Remote iOS app. Signing comes from
+# Configurations/RemoteLocal.xcconfig (see the .example next to it). SwiftTerm
+# ships a build plugin; Xcode asks once to trust it, the CLI skips the prompt.
+IOS_SIMULATOR ?= iPhone 17
+build-ios: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Build Supacode Remote for the iOS Simulator (Debug)
+	$(SELECT_DEVELOPER_DIR); \
+	bash -o pipefail -c 'xcodebuild -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath "$(DERIVED_DATA_PATH)" build -skipMacroValidation -skipPackagePluginValidation $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+
+# Parallel testing clones the simulator and the runner hangs before connecting.
+test-ios: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Run Supacode Remote's reducer tests on a simulator
+	$(SELECT_DEVELOPER_DIR); \
+	bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios -destination "platform=iOS Simulator,name=$(IOS_SIMULATOR)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+
 run-app: build-app # Build then launch (Debug) with log streaming
 	@$(SELECT_DEVELOPER_DIR); \
 	settings="$$(xcodebuild -workspace "$(PROJECT_WORKSPACE)" -scheme "$(APP_SCHEME)" -configuration Debug -derivedDataPath "$(DERIVED_DATA_PATH)" -showBuildSettings -json 2>/dev/null)"; \
