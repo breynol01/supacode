@@ -1,0 +1,5 @@
+// Copy to Configurations/RemoteLocal.xcconfig (git-ignored) and fill in.
+// Use the same bundle ID as "Companion bundle ID" in the Mac's
+// Settings > Remote Access, since it is the APNs topic.
+SUPACODE_REMOTE_BUNDLE_ID = com.yourname.supacode-remote
+DEVELOPMENT_TEAM = ABCDE12345
