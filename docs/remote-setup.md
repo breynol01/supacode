@@ -1,0 +1,94 @@
+# Supacode Remote: setup
+
+Supacode Remote is the fork's iPhone/iPad companion. It connects to your Mac over SSH and drives the `supacode` CLI that ships inside the app. From the phone you can:
+- see repositories, worktrees, tabs and agent status;
+- create worktrees and open tabs;
+- type into the same live terminal the Mac shows;
+- get a push when an agent needs you.
+
+There is no server of ours and no relay. The phone talks to the Mac's `sshd`, and the Mac talks to Apple's push service directly. How it fits together: `ARCHITECTURE.md` → "Remote companion".
+
+## 1. Reach the Mac from anywhere (Tailscale)
+1. Install Tailscale on the Mac (Mac App Store), the iPhone and the iPad. Sign in to the same tailnet on all three.
+2. Turn on MagicDNS in the Tailscale admin console. The Mac becomes `<machine-name>.<tailnet>.ts.net`.
+3. On iOS, in the Tailscale app, turn on **VPN On Demand** so the tunnel comes up by itself.
+
+Cloudflare works only through **WARP plus a private-network route**. That is raw TCP, so the app connects unchanged. A public hostname behind Access for SSH does **not** work: it needs `cloudflared` as a ProxyCommand, which an iOS app can't run.
+
+## 2. Turn on SSH on the Mac
+1. System Settings → General → Sharing → **Remote Login**: on. Limit it to your user. (Supacode → Settings → Remote Access has a button that opens this pane.)
+2. Allow key auth only. Create `/etc/ssh/sshd_config.d/100-keys-only.conf` (it needs sudo) containing:
+   ```
+   PasswordAuthentication no
+   KbdInteractiveAuthentication no
+   ```
+3. Restart sshd: turn Remote Login off and back on.
+
+## 3. Keep the MacBook awake
+A sleeping Mac can't be reached and can't send pushes. Nothing wakes a MacBook remotely, over Tailscale or anything else.
+- **On power, lid closed:** `sudo pmset -c sleep 0 disablesleep 1`. Undo with `sudo pmset -c disablesleep 0`. An app like Amphetamine does the same on a schedule.
+- **On battery, lid closed:** it sleeps. Plan for that.
+
+## 4. Build and install the iOS app
+1. Copy `Configurations/RemoteLocal.xcconfig.example` to `Configurations/RemoteLocal.xcconfig`. That file is git-ignored, because the repo is public. Set:
+   - `SUPACODE_REMOTE_BUNDLE_ID`: a bundle ID in your own namespace.
+   - `DEVELOPMENT_TEAM`: your Team ID.
+2. In the Apple Developer portal, register that bundle ID with the **Push Notifications** capability.
+3. Build and test from the command line:
+   ```
+   make build-ios
+   make test-ios
+   ```
+4. For a device: open `supacode.xcworkspace`, pick the `supacode-ios` scheme and run it. Xcode asks once to trust SwiftTerm's build plugin; allow it. For TestFlight: Product → Archive, then Distribute App → TestFlight (Internal Only).
+   - Keep it on **internal** testing. FSL-1.1 allows internal use but not a competing product.
+   - App Store Connect asks about export compliance on each upload. The app uses standard SSH encryption only.
+
+## 5. Pair the phone with the Mac
+1. Open Supacode Remote. Settings opens on first launch. Enter:
+   - **Mac address**: the MagicDNS name.
+   - **User name**: your macOS short user name.
+   - **CLI path**: copy it from Supacode → Settings → Remote Access on the Mac.
+2. Under **This Device's SSH Key**, choose **Share Public Key**. It's a P-256 key generated in the Secure Enclave; the private half never leaves the phone.
+3. On the Mac, append that line to `~/.ssh/authorized_keys`.
+4. Tap **Test Connection**. The Mac's host key is pinned on first connect. If it ever changes, the app refuses to connect until you choose **Forget Pinned Host Key**.
+5. Repeat on the iPad. Each device has its own key.
+
+## 6. Push notifications
+1. Apple Developer → Certificates, Identifiers & Profiles → **Keys** → create a key with **Apple Push Notifications service (APNs)** enabled. Download `AuthKey_<KEYID>.p8`. You can only download it once.
+2. In Supacode → Settings → Remote Access, fill in:
+   - **Team ID**.
+   - **Key ID**. It fills itself in when you import a file named `AuthKey_<KEYID>.p8`.
+   - **Companion bundle ID**: the same as `SUPACODE_REMOTE_BUNDLE_ID`.
+3. Import the `.p8`. It goes into the login Keychain, never into a file.
+4. Turn on **Send push notifications**.
+5. Open the app on each device once while it's connected. It registers its push token, and the device appears under **Registered Devices**.
+6. Tap **Send Test Push**.
+
+What triggers a push:
+- an agent waiting for input (time-sensitive);
+- an agent finishing its turn;
+- an agent erroring;
+- terminal notifications.
+
+By default pushes go out only when you're away from the Mac: the screen is locked, or there's been no input for 2 minutes. Each tab gets at most one push every 20 seconds. Tapping a push opens that tab's terminal.
+
+## 7. Let remote commands through
+Remote tab commands (`tab new` with input, `tab send`) arrive as CLI commands. If **Developer → Allow dangerous actions** doesn't cover the CLI, Supacode shows a confirmation dialog on the Mac and the remote command waits until it times out. Choose an option that includes the CLI.
+
+## Using the terminal
+- Tapping a tab attaches to the tab's zmx session, the same one the Mac pane shows.
+- **Done** detaches. The session and the Mac pane keep running.
+- The bar above the keyboard has Esc, Ctrl, Tab and arrow keys. On iPad, a hardware keyboard works directly.
+- **Size follows whoever typed last.** zmx makes the client that last sent keyboard input the "leader", and the leader sets the terminal size. Type on the phone and the session reflows to the phone's width, including the Mac pane. Type on the Mac and it takes the size back. Until you type, the phone only watches, and long lines may wrap oddly.
+- Browser tabs can't be opened remotely.
+
+## Troubleshooting
+| Symptom | Check |
+|---|---|
+| "Can't Reach Your Mac" | Mac awake? Tailscale connected on both ends? Does `ssh <user>@<mac>.ts.net` work from another machine? |
+| "The Mac rejected this device's key" | Public key in `~/.ssh/authorized_keys`, file mode 600, `~/.ssh` 700. |
+| "Host key changed" | Expected after reinstalling macOS; otherwise investigate before forgetting the pin. |
+| Commands hang, then time out | A confirmation dialog is open on the Mac. See step 7. |
+| No pushes | Settings → Remote Access → Send Test Push shows the APNs error. `BadDeviceToken` usually means a sandbox build's token sent to production, or the reverse. Reopen the app to re-register. |
+| "That terminal is no longer open on the Mac" | The tab was closed on the Mac. Pull to refresh. |
+| `make test-ios`: "test runner hung before establishing connection" | Run it again; if it repeats, reboot the simulator (`xcrun simctl shutdown all`). |
