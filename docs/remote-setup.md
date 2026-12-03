@@ -88,7 +88,8 @@ Remote tab commands (`tab new` with input, `tab send`) arrive as CLI commands. I
 - `make test-ios-live IOS_SIMULATOR_ID=<udid> SUPACODE_LIVE_REPO=<repo>`: an end-to-end smoke test against this Mac over localhost SSH. It creates a `uitest-*` worktree, sends a line, attaches, detaches, then archives the worktree.
   - Needs Remote Login, the simulator's key in `authorized_keys`, and the app's host set to `127.0.0.1`.
   - The archived `uitest-*` worktrees stay in the repository's archive.
-- Both UI suites run headless: they never use the Mac's mouse or keyboard.
+- `make test-ios-push IOS_SIMULATOR_ID=<udid>`: notification tap routing without APNs. It sends local pushes with `xcrun simctl push` (`supacode-iosUITests/Fixtures/awaiting-input.apns`) while a fake-Mac UI test taps the banner and expects the tab's terminal to open. Real delivery through Apple needs the `.p8` key setup in step 6.
+- All three UI suites run headless: they never use the Mac's mouse or keyboard.
 
 ## Troubleshooting
 | Symptom | Check |
