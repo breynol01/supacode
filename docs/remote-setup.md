@@ -34,12 +34,14 @@ A sleeping Mac can't be reached and can't send pushes. Nothing wakes a MacBook r
    - `SUPACODE_REMOTE_BUNDLE_ID`: a bundle ID in your own namespace.
    - `DEVELOPMENT_TEAM`: your Team ID.
 2. In the Apple Developer portal, register that bundle ID with the **Push Notifications** capability.
+   - **Free (Personal) team:** it can't sign push, so also set `SUPACODE_REMOTE_ENTITLEMENTS = $(SRCROOT)/supacode-ios/SupacodeRemote-NoPush.entitlements` and skip step 6. Free-team builds expire after 7 days, and a device holds at most 3 free-team apps.
 3. Build and test from the command line:
    ```
    make build-ios
    make test-ios
    ```
-4. For a device: open `supacode.xcworkspace`, pick the `supacode-ios` scheme and run it. Xcode asks once to trust SwiftTerm's build plugin; allow it. For TestFlight: Product → Archive, then Distribute App → TestFlight (Internal Only).
+4. For a cable-connected device without Xcode's UI: `xcodebuild ... -destination id=<udid> -allowProvisioningUpdates build`, then `xcrun devicectl device install app --device <udid> <SupacodeRemote.app>`. The app writes its public key to `Documents/device-public-key.txt`; `xcrun devicectl device copy from --domain-type appDataContainer --domain-identifier <bundle id> --source Documents/device-public-key.txt ...` pairs without the clipboard.
+5. For a device: open `supacode.xcworkspace`, pick the `supacode-ios` scheme and run it. Xcode asks once to trust SwiftTerm's build plugin; allow it. For TestFlight: Product → Archive, then Distribute App → TestFlight (Internal Only).
    - Keep it on **internal** testing. FSL-1.1 allows internal use but not a competing product.
    - App Store Connect asks about export compliance on each upload. The app uses standard SSH encryption only.
 
@@ -102,3 +104,7 @@ Remote tab commands (`tab new` with input, `tab send`) arrive as CLI commands. I
 | "That terminal is no longer open on the Mac" | The tab was closed on the Mac. Pull to refresh. |
 | `make test-ios`: "test runner hung before establishing connection" | Run it again; if it repeats, reboot the simulator (`xcrun simctl shutdown all`). |
 | "The Mac rejected this device's key" with the key present | sshd's StrictModes ignores `authorized_keys` when your home folder or `~/.ssh` is writable by others. `chmod 755 ~`. |
+| "Personal development teams ... do not support the Push Notifications capability" | Free team. Use the no-push entitlements (step 4.2). |
+| Install fails: "maximum number of installed apps using a free developer profile" | Free teams get 3 sideloaded apps per device. Remove one, or use a paid team. |
+| Can't reach the Mac on Wi-Fi, no SSH attempt arrives | iOS Settings → Privacy & Security → Local Network → Supacode Remote on. |
+| `tailscale`: "client version != tailscaled server version" | Two installs. Keep one: with Homebrew, `sudo $(brew --prefix tailscale)/bin/tailscaled install-system-daemon` replaces the old daemon and keeps your login. |
