@@ -42,6 +42,13 @@ Durable facts and records of completed work. Historical; for current policy, `AG
   - The installed build was Debug, the only reason license enforcement was off. The owner holds a paid license, so the plan is Release builds: https://github.com/breynol01/supacode/issues/13.
 - **Sync safety** (https://github.com/breynol01/supacode/issues/12): `sync.sh` force-pushed stale local refs. It reverted another session's `fork/remote-companion` commits once (restored by a re-push). Fixed with a preflight fast-forward plus an atomic `--force-with-lease` push.
 
+## 2026-12-04: remote companion, native Claude chat
+- **Decision:** Claude Code tabs open on the phone as a native chat, not a mirrored terminal ([#18](https://github.com/breynol01/supacode/pull/18)). The Mac pane is zmx's size leader, so mirroring either garbles the phone or resizes the Mac. Benjamin rejected every size compromise. Shell tabs keep the terminal.
+- **No Mac app code:** the bundled CLI does it all. `remote claude` finds the session through `SUPACODE_SURFACE_ID` in the Claude process environment (sysctl `KERN_PROCARGS2`), never by rebuilding Claude's project folder name. `remote input` writes through `zmx send`, which doesn't take size leadership.
+- **The screen, not the transcript, is the live source** for mode, busy and choice prompts. The transcript's `permission-mode` only updates on the next message. Mode switching presses Shift-Tab until the footer matches; it never assumes the cycle order, which depends on the session's settings.
+- **Prompts** go in as a bracketed paste, then a separate `\r` about 150 ms later. A single write drops the Return.
+- Follow-ups: streaming ([#19](https://github.com/breynol01/supacode/issues/19)); background tabs closing on their own ([#20](https://github.com/breynol01/supacode/issues/20)).
+
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).
