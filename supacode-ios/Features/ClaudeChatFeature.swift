@@ -34,7 +34,13 @@ struct ClaudeChatFeature {
     var title: String { transcript.title ?? tabTitle }
     /// Loaded, but no Claude Code process runs in this tab (exited or closed).
     var isSessionMissing: Bool { hasLoaded && sessionID == nil }
-    var canSend: Bool { !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingPrompt == nil }
+    /// Claude is showing a question or permission prompt. Anything typed now
+    /// lands in that prompt (a slash command becomes its free-text answer),
+    /// so only the choice buttons and Stop work until it's answered.
+    var isAsking: Bool { !screen.choices.isEmpty }
+    var canSend: Bool {
+      !isAsking && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingPrompt == nil
+    }
 
     init(surfaceID: String, tabTitle: String) {
       self.surfaceID = surfaceID
@@ -132,7 +138,7 @@ struct ClaudeChatFeature {
 
       case .sendTapped:
         let text = state.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, state.pendingPrompt == nil else { return .none }
+        guard !text.isEmpty, state.pendingPrompt == nil, !state.isAsking else { return .none }
         state.draft = ""
         state.pendingPrompt = text
         return input(state, state.host.commands.claudeInput(surfaceID: state.surfaceID, text: text), prompt: text)
@@ -159,7 +165,7 @@ struct ClaudeChatFeature {
         return .send(.keyTapped(key))
 
       case .modeSelected(let target):
-        guard target != state.mode else { return .none }
+        guard target != state.mode, !state.isAsking else { return .none }
         state.isSwitchingMode = true
         let host = state.host
         let read = host.commands.claudeSession(surfaceID: state.surfaceID, since: Int.max)
@@ -195,6 +201,7 @@ struct ClaudeChatFeature {
         return .send(.poll)
 
       case .slashCommand(let command):
+        guard !state.isAsking else { return .none }
         return input(state, state.host.commands.claudeInput(surfaceID: state.surfaceID, text: command), prompt: nil)
 
       case .openTerminalTapped:

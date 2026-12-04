@@ -361,6 +361,30 @@ struct RemoteAppFeatureTests {
     #expect(store.state.transcript.items.count == 1)
   }
 
+  @Test func nothingTypesIntoAnOpenQuestion() async {
+    let commands = LockIsolated<[String]>([])
+    var state = ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")
+    state.screen = ClaudeScreen(lines: [
+      "Which color?", "❯ 1. Red", "  2. Blue", "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ])
+    state.draft = "hello"
+    let store = TestStore(initialState: state) {
+      ClaudeChatFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        return ""
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    #expect(store.state.isAsking)
+    #expect(!store.state.canSend)
+    await store.send(.slashCommand("/model opus"))
+    await store.send(.sendTapped)
+    await store.send(.modeSelected(.plan))
+    #expect(commands.value.isEmpty)
+  }
+
   @Test func newWorktreeReportsTheEncodedID() async {
     let store = TestStore(
       initialState: NewWorktreeFeature.State(repositoryID: "%2Frepo", repositoryName: "repo")
