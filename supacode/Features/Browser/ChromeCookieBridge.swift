@@ -18,15 +18,49 @@ nonisolated enum ChromeCookieStore {
   static let supportDirectory = URL.homeDirectory
     .appending(path: "Library/Application Support/Google/Chrome", directoryHint: .isDirectory)
 
+  static let localStateURL = supportDirectory.appending(path: "Local State")
+
+  /// A Chrome profile: its directory under the support folder ("Default",
+  /// "Profile 1") and the name Chrome shows for it.
+  struct Profile: Equatable, Identifiable {
+    let directory: String
+    let name: String
+    var id: String { directory }
+  }
+
   /// The profile Chrome opens by default ("Default" when Local State is unreadable).
   static func lastUsedProfile() -> String {
-    let localState = supportDirectory.appending(path: "Local State")
-    guard let data = try? Data(contentsOf: localState),
-      let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
-      let profile = json["profile"] as? [String: Any],
-      let lastUsed = profile["last_used"] as? String, !lastUsed.isEmpty
+    lastUsedProfile(localState: try? Data(contentsOf: localStateURL))
+  }
+
+  static func lastUsedProfile(localState: Data?) -> String {
+    guard let lastUsed = profileSection(localState)?["last_used"] as? String, !lastUsed.isEmpty
     else { return "Default" }
     return lastUsed
+  }
+
+  /// Every Chrome profile, sorted by display name (empty when Local State is unreadable).
+  static func profiles() -> [Profile] {
+    profiles(localState: try? Data(contentsOf: localStateURL))
+  }
+
+  static func profiles(localState: Data?) -> [Profile] {
+    guard let cache = profileSection(localState)?["info_cache"] as? [String: Any] else { return [] }
+    return cache.map { directory, info in
+      let name = ((info as? [String: Any])?["name"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+      return Profile(directory: directory, name: name ?? directory)
+    }
+    .sorted { lhs, rhs in
+      let order = lhs.name.localizedStandardCompare(rhs.name)
+      return order == .orderedSame ? lhs.directory < rhs.directory : order == .orderedAscending
+    }
+  }
+
+  private static func profileSection(_ localState: Data?) -> [String: Any]? {
+    guard let localState,
+      let json = try? JSONSerialization.jsonObject(with: localState) as? [String: Any]
+    else { return nil }
+    return json["profile"] as? [String: Any]
   }
 
   /// Cookie hosts a page on `host` can receive: the host and each parent

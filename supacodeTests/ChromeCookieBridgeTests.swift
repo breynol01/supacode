@@ -13,6 +13,59 @@ struct ChromeCookieBridgeTests {
     #expect(ChromeCookieStore.hostKeys(for: "localhost") == ["localhost", ".localhost"])
   }
 
+  private static let localState = Data(
+    """
+    {"profile": {"last_used": "Profile 1", "info_cache": {
+      "Default": {"name": "Personal"},
+      "Profile 1": {"name": "Work"},
+      "Profile 3": {"name": ""},
+      "Profile 2": {"name": "alpha"}
+    }}}
+    """.utf8)
+
+  @Test func profilesComeFromLocalStateSortedByName() {
+    #expect(
+      ChromeCookieStore.profiles(localState: Self.localState) == [
+        .init(directory: "Profile 2", name: "alpha"),
+        .init(directory: "Default", name: "Personal"),
+        .init(directory: "Profile 3", name: "Profile 3"),
+        .init(directory: "Profile 1", name: "Work"),
+      ])
+    #expect(ChromeCookieStore.profiles(localState: nil).isEmpty)
+    #expect(ChromeCookieStore.profiles(localState: Data("not json".utf8)).isEmpty)
+  }
+
+  @Test func lastUsedProfileFallsBackToDefault() {
+    #expect(ChromeCookieStore.lastUsedProfile(localState: Self.localState) == "Profile 1")
+    #expect(ChromeCookieStore.lastUsedProfile(localState: nil) == "Default")
+    #expect(ChromeCookieStore.lastUsedProfile(localState: Data(#"{"profile": {}}"#.utf8)) == "Default")
+  }
+
+  @Test func rememberedProfileWinsWhileChromeStillHasIt() {
+    let known = ["Default", "Profile 1"]
+    #expect(
+      BrowserToolbar.resolveChromeProfile(remembered: "Profile 1", known: known, lastUsed: "Default")
+        == "Profile 1")
+    // Deleted in Chrome: fall back to Chrome's last-used profile.
+    #expect(
+      BrowserToolbar.resolveChromeProfile(remembered: "Profile 9", known: known, lastUsed: "Default")
+        == "Default")
+    #expect(
+      BrowserToolbar.resolveChromeProfile(remembered: "", known: known, lastUsed: "Profile 1")
+        == "Profile 1")
+    // Unreadable profile list: trust the remembered choice.
+    #expect(
+      BrowserToolbar.resolveChromeProfile(remembered: "Profile 1", known: [], lastUsed: "Default")
+        == "Profile 1")
+  }
+
+  @Test func siteKeyIsTheLastTwoHostLabels() {
+    #expect(BrowserPasskeyBridge.siteKey(for: URL(string: "https://App.HubSpot.com/x")) == "hubspot.com")
+    #expect(BrowserPasskeyBridge.siteKey(for: URL(string: "https://github.com")) == "github.com")
+    #expect(BrowserPasskeyBridge.siteKey(for: URL(string: "http://localhost:8080")) == "localhost")
+    #expect(BrowserPasskeyBridge.siteKey(for: nil) == nil)
+  }
+
   @Test func chromeTimeConvertsFrom1601Epoch() {
     // 2026-01-01T00:00:00Z
     let unix: Double = 1_767_225_600
