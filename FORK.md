@@ -51,6 +51,8 @@ A local `pre-push` hook (`.git/hooks/pre-push`, not versioned) blocks pushes tha
   - 4: push rejected because a branch changed on origin during the sync. Nothing was overwritten, and the build is installed; re-run to pick up the change.
 - Preflight fetches `origin`, fast-forwards any local `fork/*` (and `fork/tooling` before reading the branch list) that's behind, and records each branch's origin SHA. The push is atomic and forces each ref only if origin still holds that SHA (`--force-with-lease`), so another session's pushes are never reverted.
 - `bash .fork/test-sync.sh` exercises that against throwaway repos (no build); run it after changing `sync.sh`.
+- The installed app is a **Release** build (`.fork/install-release.sh`, #13); `make build-app` (Debug) is only for lint/test. The script fails the sync if the built app has a `*.debug.dylib`, a non-blank `PostHogAPIKey`/`SentryDSN`, or `SUEnableAutomaticChecks` not `false`. Run it alone with `bash .fork/install-release.sh [--no-install]` from the repo root.
+- Release enforces the license: after the first Release install, activate it once in Settings › License. A license's `updatesThrough` date gates upstream releases published after it until renewal.
 - `git rerere` is on, so a conflict resolved once is re-applied automatically next time.
 
 ## Resolving conflicts
