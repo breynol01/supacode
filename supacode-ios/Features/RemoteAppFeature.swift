@@ -111,6 +111,7 @@ struct RemoteAppFeature {
     case newTabTapped(worktreeID: String, input: String?)
     case sendText(worktreeID: String, tabID: String, text: String)
     case archiveTapped(RemoteWorktree)
+    case unarchiveTapped(RemoteWorktree)
     case newWorktreeTapped(RemoteRepository)
     case settingsTapped
     case commandFinished(Result<String, any Error>)
@@ -237,6 +238,10 @@ struct RemoteAppFeature {
       case .destination(.presented(.alert(.confirmArchive(let worktreeID)))):
         if state.selectedWorktreeID == worktreeID { state.selectedWorktreeID = nil }
         return runCommand(&state, state.host.commands.archiveWorktree(worktreeID: worktreeID))
+
+      case .unarchiveTapped(let worktree):
+        // Non-destructive, so no confirmation: matches the Mac sidebar's one-click Unarchive.
+        return runCommand(&state, state.host.commands.unarchiveWorktree(worktreeID: worktree.id))
 
       case .newWorktreeTapped(let repository):
         state.destination = .newWorktree(

@@ -96,6 +96,21 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(waitForNonExistence(app.staticTexts["feature-x"], timeout: 5))
   }
 
+  func testUnarchiveWorktree() {
+    openWorktree("feature-x")
+    app.buttons["Archive Worktree"].tap()
+    app.alerts.buttons["Archive"].tap()
+    XCTAssertTrue(waitForNonExistence(app.staticTexts["feature-x"], timeout: 5))
+    app.buttons["Show Archived"].tap()
+    let row = app.staticTexts["feature-x"]
+    XCTAssertTrue(row.waitForExistence(timeout: 5), "archived row not shown")
+    row.swipeLeft()
+    app.buttons["Unarchive"].tap()
+    // Back among live worktrees: still listed once "Show Archived" is off again.
+    app.buttons["Show Archived"].tap()
+    XCTAssertTrue(app.staticTexts["feature-x"].waitForExistence(timeout: 5), "unarchive didn't stick")
+  }
+
   // MARK: Claude chat.
 
   /// A tab running Claude opens as chat; a question on its screen becomes buttons.

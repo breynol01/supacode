@@ -109,12 +109,23 @@ struct RepositoryListView: View {
   private func row(_ worktree: RemoteWorktree, repositoryName: String?) -> some View {
     WorktreeRow(worktree: worktree, repositoryName: repositoryName)
       .tag(worktree.id)
-      .swipeActions {
-        if worktree.status != .main, worktree.status != .archived {
-          Button("Archive", systemImage: "archivebox") { store.send(.archiveTapped(worktree)) }
-            .tint(.orange)
-        }
-      }
+      .swipeActions { archiveButton(for: worktree) }
+      // Long-press and pointer right-click; trackpad swipes on iPad are easy to miss.
+      .contextMenu { archiveButton(for: worktree) }
+  }
+
+  @ViewBuilder
+  private func archiveButton(for worktree: RemoteWorktree) -> some View {
+    switch worktree.status {
+    case .archived:
+      Button("Unarchive", systemImage: "arrow.uturn.backward") { store.send(.unarchiveTapped(worktree)) }
+        .tint(.green)
+    case .pinned, .unpinned:
+      Button("Archive", systemImage: "archivebox") { store.send(.archiveTapped(worktree)) }
+        .tint(.orange)
+    case .main:
+      EmptyView()
+    }
   }
 
   @ViewBuilder
