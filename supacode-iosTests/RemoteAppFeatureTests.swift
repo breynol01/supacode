@@ -151,6 +151,29 @@ struct RemoteAppFeatureTests {
     #expect(state.visibleRepositories.first?.worktrees.count == 1)
   }
 
+  @Test func unarchiveRunsTheCommandWithoutConfirming() async {
+    let commands = LockIsolated<[String]>([])
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        return ""
+      }
+      $0.remoteClient.snapshot = { _ in Self.snapshot(status: .unpinned) }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+    let worktree = Self.snapshot(status: .archived).repositories[0].worktrees[0]
+
+    await store.send(.unarchiveTapped(worktree)) {
+      $0.actionInFlight = true
+    }
+    await store.receive(\.commandFinished.success)
+    #expect(store.state.destination == nil)
+    #expect(commands.value == ["'supacode' 'worktree' 'unarchive' '-w' '%2Frepo%2Ffeature' '--background'"])
+  }
+
   // MARK: Active section.
 
   nonisolated static func worktree(
