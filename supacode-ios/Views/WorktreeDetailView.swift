@@ -71,6 +71,11 @@ struct WorktreeDetailView: View {
             store.send(.archiveTapped(worktree))
           }
         }
+        if worktree.status == .archived {
+          Button("Unarchive Worktree", systemImage: "arrow.uturn.backward") {
+            store.send(.unarchiveTapped(worktree))
+          }
+        }
       }
       .disabled(store.actionInFlight)
     }

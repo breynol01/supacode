@@ -208,6 +208,9 @@ enum UITestMode {
       case ["worktree", "archive"]:
         mutateWorktree(value("-w")) { $0.status = .archived }
         return ""
+      case ["worktree", "unarchive"]:
+        mutateWorktree(value("-w")) { $0.status = .unpinned }
+        return ""
       default:
         return ""
       }
