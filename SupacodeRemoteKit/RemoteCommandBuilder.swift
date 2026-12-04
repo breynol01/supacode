@@ -107,6 +107,10 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
     line(["worktree", "archive", "-w", worktreeID, "--background"])
   }
 
+  public func unarchiveWorktree(worktreeID: String) -> String {
+    line(["worktree", "unarchive", "-w", worktreeID, "--background"])
+  }
+
   public func focusWorktree(worktreeID: String) -> String {
     line(["worktree", "focus", "-w", worktreeID])
   }
