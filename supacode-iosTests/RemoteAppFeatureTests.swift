@@ -306,6 +306,36 @@ struct RemoteAppFeatureTests {
     #expect(commands.value.first?.hasSuffix("'--key' '2'") == true)
   }
 
+  @Test func multiSelectTapsToggleInPlaceAndSubmitPressesRight() async {
+    let commands = LockIsolated<[String]>([])
+    var state = ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")
+    state.screen = ClaudeScreen(
+      prompt: "Which fruits?",
+      choices: [.init(number: 1, label: "Apple", isChecked: false), .init(number: 2, label: "Cherry", isChecked: false)])
+    let store = TestStore(initialState: state) {
+      ClaudeChatFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        return ""
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+    // The card stays up with the box ticked; no blink.
+    await store.send(.choiceTapped(2)) { $0.screen.choices[1].isChecked = true }
+    await store.receive(\.keyTapped)
+    #expect(store.state.screen.prompt == "Which fruits?")
+    await store.send(.multiSelectSubmitTapped) {
+      $0.screen.choices = []
+      $0.screen.prompt = nil
+    }
+    await store.receive(\.keyTapped)
+    await store.skipReceivedActions()
+    #expect(commands.value.first?.hasSuffix("'--key' '2'") == true)
+    #expect(commands.value.contains { $0.hasSuffix("'--key' 'right'") })
+  }
+
   @Test func planPromptCarriesThePlanAndAFreeTextChoiceTakesTheComposer() async {
     let planScreen = [
       " Claude has written up a plan and is ready to execute. Would you like to proceed?",
