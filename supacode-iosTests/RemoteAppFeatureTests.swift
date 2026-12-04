@@ -16,7 +16,8 @@ struct RemoteAppFeatureTests {
     agents: []
   )
 
-  nonisolated static func snapshot(tabs: [RemoteTab] = [tab], status: RemoteWorktree.Status = .pinned) -> RemoteSnapshot {
+  nonisolated static func snapshot(tabs: [RemoteTab] = [tab], status: RemoteWorktree.Status = .pinned) -> RemoteSnapshot
+  {
     RemoteSnapshot(
       hostName: "Test Mac",
       generatedAt: Date(timeIntervalSince1970: 0),
@@ -284,7 +285,8 @@ struct RemoteAppFeatureTests {
   @Test func choiceTapSendsItsDigit() async {
     let commands = LockIsolated<[String]>([])
     var state = ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")
-    state.screen = ClaudeScreen(prompt: "Which?", choices: [.init(number: 1, label: "Red"), .init(number: 2, label: "Blue")])
+    state.screen = ClaudeScreen(
+      prompt: "Which?", choices: [.init(number: 1, label: "Red"), .init(number: 2, label: "Blue")])
     let store = TestStore(initialState: state) {
       ClaudeChatFeature()
     } withDependencies: {
@@ -302,6 +304,65 @@ struct RemoteAppFeatureTests {
     await store.receive(\.keyTapped)
     await store.receive(\.inputFinished)
     #expect(commands.value.first?.hasSuffix("'--key' '2'") == true)
+  }
+
+  @Test func planPromptCarriesThePlanAndAFreeTextChoiceTakesTheComposer() async {
+    let planScreen = [
+      " Claude has written up a plan and is ready to execute. Would you like to proceed?",
+      "",
+      " ❯ 1. Yes, and use auto mode",
+      "   2. Yes, manually approve edits",
+      "   3. Tell Claude what to change",
+      "      shift+tab to approve with this feedback",
+      " ctrl+g to edit in Nvim · ~/.claude/plans/p.md",
+    ]
+    let commands = LockIsolated<[String]>([])
+    let responses = LockIsolated([
+      String(
+        decoding: try! JSONEncoder().encode(
+          ClaudeSessionResponse(
+            sessionID: "s1", status: "idle", offset: 1, lines: [], screen: planScreen, plan: "# Plan\n- step")),
+        as: UTF8.self),
+      "",  // key 3
+      Self.claudeResponse(offset: 2, lines: [], screen: planScreen),
+      "",  // feedback text
+      Self.claudeResponse(offset: 3, lines: [], screen: ["  ⏸ manual mode on · ? for shortcuts"]),
+    ])
+    let store = TestStore(initialState: ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")) {
+      ClaudeChatFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        return responses.withValue { $0.removeFirst() }
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    await store.send(.poll)
+    await store.receive(\.response.success)
+    #expect(store.state.screen.isPlanApproval)
+    #expect(store.state.plan == "# Plan\n- step")
+    #expect(!store.state.canSend)
+
+    await store.send(.choiceTapped(3)) { $0.freeTextChoice = 3 }
+    await store.receive(\.keyTapped)
+    await store.receive(\.inputFinished)
+    await store.receive(\.response.success)
+    #expect(store.state.plan == "# Plan\n- step")  // kept while the prompt is up
+
+    await store.send(.binding(.set(\.draft, "split step 2")))
+    #expect(store.state.canSend)
+    await store.send(.sendTapped) {
+      $0.draft = ""
+      $0.freeTextChoice = nil
+    }
+    #expect(store.state.pendingPrompt == nil)
+    await store.receive(\.inputFinished)
+    await store.receive(\.response.success)
+    #expect(store.state.plan == nil)
+    #expect(commands.value[1].hasSuffix("'--key' '3'"))
+    #expect(commands.value[3].contains("'--text' 'split step 2'"))
   }
 
   @Test func modeSwitchWaitsOutAnUnreadableFooterThenPressesUntilTheTarget() async {
