@@ -5,25 +5,30 @@ import Foundation
 /// `supacode remote claude --surface <id>` output: the Claude Code session in a
 /// tab. `lines` are pre-filtered transcript lines; `screen` is the tab's
 /// visible text (the live mode and choice prompts aren't in the transcript).
+/// `plan` is the plan file's Markdown while a plan-approval prompt is on
+/// screen; the transcript's `ExitPlanMode` call carries no plan text.
 public struct ClaudeSessionResponse: Codable, Equatable, Sendable {
   public var sessionID: String?
   public var status: String?
   public var offset: Int?
   public var lines: [ClaudeTranscriptLine]?
   public var screen: [String]?
+  public var plan: String?
 
   public init(
     sessionID: String? = nil,
     status: String? = nil,
     offset: Int? = nil,
     lines: [ClaudeTranscriptLine]? = nil,
-    screen: [String]? = nil
+    screen: [String]? = nil,
+    plan: String? = nil
   ) {
     self.sessionID = sessionID
     self.status = status
     self.offset = offset
     self.lines = lines
     self.screen = screen
+    self.plan = plan
   }
 }
 
@@ -206,13 +211,60 @@ public struct ClaudeToolCall: Equatable, Identifiable, Sendable {
   public var summary: String
   public var status: Status
   public var result: String?
+  /// `AskUserQuestion`'s questions, with each option's description.
+  public var questions: [ClaudeQuestion]
 
-  public init(id: String, name: String, summary: String, status: Status, result: String? = nil) {
+  public init(
+    id: String,
+    name: String,
+    summary: String,
+    status: Status,
+    result: String? = nil,
+    questions: [ClaudeQuestion] = []
+  ) {
     self.id = id
     self.name = name
     self.summary = summary
     self.status = status
     self.result = result
+    self.questions = questions
+  }
+}
+
+/// One `AskUserQuestion` question, as Claude wrote it.
+public struct ClaudeQuestion: Equatable, Sendable {
+  public struct Option: Equatable, Sendable {
+    public var label: String
+    public var description: String?
+
+    public init(label: String, description: String? = nil) {
+      self.label = label
+      self.description = description
+    }
+  }
+
+  public var question: String
+  public var options: [Option]
+
+  public init(question: String, options: [Option]) {
+    self.question = question
+    self.options = options
+  }
+
+  static func parse(_ input: JSONValue?) -> [ClaudeQuestion] {
+    guard case .array(let questions) = input?["questions"] else { return [] }
+    return questions.compactMap { value in
+      guard let question = value["question"]?.stringValue else { return nil }
+      var options: [Option] = []
+      if case .array(let list) = value["options"] {
+        options = list.compactMap { option in
+          guard let label = option["label"]?.stringValue else { return nil }
+          let description = option["description"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+          return Option(label: label, description: description?.isEmpty == false ? description : nil)
+        }
+      }
+      return ClaudeQuestion(question: question, options: options)
+    }
   }
 }
 
@@ -229,6 +281,14 @@ public struct ClaudeTranscript: Equatable, Sendable {
 
   public mutating func append(_ lines: [ClaudeTranscriptLine]) {
     for line in lines { append(line) }
+  }
+
+  /// Questions of an `AskUserQuestion` call still waiting on an answer.
+  public var pendingQuestions: [ClaudeQuestion] {
+    for item in items.reversed() {
+      if case .tool(let call) = item, call.status == .running, !call.questions.isEmpty { return call.questions }
+    }
+    return []
   }
 
   /// Text of the newest user prompt, to retire an optimistic bubble.
@@ -260,7 +320,9 @@ public struct ClaudeTranscript: Equatable, Sendable {
     let id = line.uuid ?? "user-\(items.count)"
     switch line.message?.content {
     case .text(let text):
-      if let shown = Self.displayPrompt(text) { items.append(shown.isNote ? .note(id: id, text: shown.text) : .user(id: id, text: shown.text)) }
+      if let shown = Self.displayPrompt(text) {
+        items.append(shown.isNote ? .note(id: id, text: shown.text) : .user(id: id, text: shown.text))
+      }
     case .blocks(let blocks):
       for block in blocks {
         switch block.type {
@@ -294,7 +356,9 @@ public struct ClaudeTranscript: Equatable, Sendable {
         guard let text = block.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { continue }
         // Claude writes one block per line; consecutive text blocks of one
         // message read as one reply.
-        if let index = assistantIndex[messageID], index == items.count - 1, case .assistant(let id, let existing) = items[index] {
+        if let index = assistantIndex[messageID], index == items.count - 1,
+          case .assistant(let id, let existing) = items[index]
+        {
           items[index] = .assistant(id: id, text: existing + "\n\n" + text)
         } else {
           assistantIndex[messageID] = items.count
@@ -304,7 +368,12 @@ public struct ClaudeTranscript: Equatable, Sendable {
         guard let toolID = block.id else { continue }
         let name = block.name ?? "Tool"
         toolIndex[toolID] = items.count
-        items.append(.tool(ClaudeToolCall(id: toolID, name: name, summary: Self.summary(name: name, input: block.input), status: .running)))
+        let questions = name == "AskUserQuestion" ? ClaudeQuestion.parse(block.input) : []
+        items.append(
+          .tool(
+            ClaudeToolCall(
+              id: toolID, name: name, summary: Self.summary(name: name, input: block.input), status: .running,
+              questions: questions)))
       default:
         break
       }
@@ -324,6 +393,7 @@ public struct ClaudeTranscript: Equatable, Sendable {
       case "WebSearch": string("query")
       case "Task", "Agent": string("description")
       case "AskUserQuestion": input?["questions"].flatMap { Self.firstQuestion($0) }
+      case "ExitPlanMode": "Plan ready for review"
       default: nil
       }
     return (value ?? "").replacingOccurrences(of: "\n", with: " ")
@@ -348,7 +418,8 @@ public struct ClaudeTranscript: Equatable, Sendable {
   }
 
   private static func tag(_ name: String, in text: String) -> String? {
-    guard let open = text.range(of: "<\(name)>"), let close = text.range(of: "</\(name)>", range: open.upperBound..<text.endIndex)
+    guard let open = text.range(of: "<\(name)>"),
+      let close = text.range(of: "</\(name)>", range: open.upperBound..<text.endIndex)
     else { return nil }
     return String(text[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
   }
@@ -403,11 +474,22 @@ public struct ClaudeScreen: Equatable, Sendable {
   public struct Choice: Equatable, Identifiable, Sendable {
     public var number: Int
     public var label: String
+    /// The option's description: the lines indented under it on screen, or
+    /// the exact text from the transcript (see `withDetails(from:)`).
+    public var detail: String?
     public var id: Int { number }
 
-    public init(number: Int, label: String) {
+    public init(number: Int, label: String, detail: String? = nil) {
       self.number = number
       self.label = label
+      self.detail = detail
+    }
+
+    /// Picking it opens a text field ("Type something", "Tell Claude what to
+    /// change") rather than answering.
+    public var isFreeText: Bool {
+      let lower = label.lowercased()
+      return lower.hasPrefix("type something") || lower.hasPrefix("type here") || lower.contains("tell claude what to")
     }
   }
 
@@ -416,52 +498,131 @@ public struct ClaudeScreen: Equatable, Sendable {
   /// A numbered prompt waiting on the user (a question or a permission request).
   public var prompt: String?
   public var choices: [Choice]
+  /// The prompt is `ExitPlanMode`'s "Would you like to proceed?".
+  public var isPlanApproval: Bool
 
-  public init(mode: ClaudeMode? = nil, isBusy: Bool = false, prompt: String? = nil, choices: [Choice] = []) {
+  public init(
+    mode: ClaudeMode? = nil,
+    isBusy: Bool = false,
+    prompt: String? = nil,
+    choices: [Choice] = [],
+    isPlanApproval: Bool = false
+  ) {
     self.mode = mode
     self.isBusy = isBusy
     self.prompt = prompt
     self.choices = choices
+    self.isPlanApproval = isPlanApproval
   }
 
+  /// Footer hints of Claude Code's choice prompts. The plan-approval prompt
+  /// shows only its editor hint ("ctrl+g to edit in Nvim · <plan path>").
+  static let choosingHints = [
+    "esc to cancel", "enter to select", "enter to confirm", "ctrl+g to edit", "ctrl-g to edit",
+  ]
+
   public init(lines: [String]) {
-    let tail = lines.suffix(30).map { $0.trimmingCharacters(in: .whitespaces) }
+    // The CLI sends the last 60 lines; a question with described options
+    // easily runs past 30.
+    let raw = Array(lines.suffix(60))
+    let tail = raw.map { $0.trimmingCharacters(in: .whitespaces) }
     let footer = tail.suffix(4).joined(separator: " ").lowercased()
     mode = ClaudeMode.allCases.first { footer.contains($0.footer) }
     isBusy = tail.suffix(8).contains { $0.lowercased().contains("esc to interrupt") }
     prompt = nil
     choices = []
-    let isChoosing = tail.suffix(6).contains {
-      let lower = $0.lowercased()
-      return lower.contains("esc to cancel") || lower.contains("enter to select") || lower.contains("enter to confirm")
-    }
-    guard isChoosing else { return }
+    isPlanApproval = false
+    let hints = tail.suffix(8).map { $0.lowercased() }
+    guard hints.contains(where: { line in Self.choosingHints.contains { line.contains($0) } }) else { return }
     var firstChoiceIndex: Int?
-    for (index, line) in tail.enumerated() {
-      guard let choice = Self.choice(line) else { continue }
-      if choices.last.map({ choice.number <= $0.number }) == true {
-        // A new list started further down; keep only the last one.
-        choices = []
-        firstChoiceIndex = nil
-      }
-      if firstChoiceIndex == nil { firstChoiceIndex = index }
-      choices.append(choice)
+    // Column of the current choice's number; deeper-indented lines under it
+    // are its description.
+    var column: Int?
+    var details: [String] = []
+    func flushDetail() {
+      guard !choices.isEmpty, !details.isEmpty else { return }
+      choices[choices.count - 1].detail = details.joined(separator: " ")
     }
+    for (index, line) in raw.enumerated() {
+      if let (choice, numberColumn) = Self.parseChoice(line) {
+        flushDetail()
+        details = []
+        if choices.last.map({ choice.number <= $0.number }) == true {
+          // A new list started further down; keep only the last one.
+          choices = []
+          firstChoiceIndex = nil
+        }
+        if firstChoiceIndex == nil { firstChoiceIndex = index }
+        choices.append(choice)
+        column = numberColumn
+        continue
+      }
+      guard let numberColumn = column else { continue }
+      let text = tail[index]
+      if text.isEmpty { continue }
+      let indent = line.prefix { $0 == " " }.count
+      if indent > numberColumn {
+        details.append(text)
+      } else {
+        column = nil
+      }
+    }
+    flushDetail()
     if let first = firstChoiceIndex {
       prompt = tail[..<first].reversed().first { line in
         !line.isEmpty && !line.allSatisfy { "─━-═".contains($0) } && Self.choice(line) == nil
       }
     }
+    isPlanApproval =
+      !choices.isEmpty
+      && (prompt?.lowercased().contains("would you like to proceed") == true
+        || hints.contains { $0.contains("ctrl+g to edit") || $0.contains("ctrl-g to edit") })
   }
 
-  /// `❯ 1. Yes` or `  2. No`; descriptions on following lines are ignored.
-  static func choice(_ line: String) -> Choice? {
+  /// Fills each choice's description from the pending `AskUserQuestion`
+  /// call: exact text, where the screen may have wrapped or cut it.
+  public func withDetails(from questions: [ClaudeQuestion]) -> ClaudeScreen {
+    guard !choices.isEmpty, !questions.isEmpty else { return self }
+    let current = prompt.flatMap { prompt in questions.first { $0.question == prompt } }
+    let ordered = (current.map { [$0] } ?? []) + questions
+    var copy = self
+    for index in copy.choices.indices {
+      let label = Self.normalized(copy.choices[index].label)
+      let match = ordered.lazy.flatMap(\.options).first { option in
+        let candidate = Self.normalized(option.label)
+        if label.hasSuffix("…") { return candidate.hasPrefix(label.dropLast()) }
+        return candidate == label
+      }
+      if let description = match?.description { copy.choices[index].detail = description }
+    }
+    return copy
+  }
+
+  /// Drops a multi-select checkbox (`[ ] `, `[✔] `) from a label.
+  private static func normalized(_ label: String) -> String {
+    var text = Substring(label.trimmingCharacters(in: .whitespaces))
+    if text.hasPrefix("["), let close = text.firstIndex(of: "]"), text.distance(from: text.startIndex, to: close) <= 2 {
+      text = text[text.index(after: close)...].drop { $0 == " " }
+    }
+    return String(text)
+  }
+
+  /// `❯ 1. Yes` or `  2. No`; descriptions on following lines are read by `init(lines:)`.
+  static func choice(_ line: String) -> Choice? { parseChoice(line)?.choice }
+
+  /// The choice and the column its number starts at.
+  static func parseChoice(_ line: String) -> (choice: Choice, column: Int)? {
     var text = Substring(line)
-    if text.hasPrefix("❯") { text = text.dropFirst() }
-    text = text.drop { $0 == " " }
-    guard let dot = text.firstIndex(of: "."), let number = Int(text[..<dot]), (1...9).contains(number) else { return nil }
+    var column = 0
+    while let first = text.first, first == " " || first == "❯" {
+      text = text.dropFirst()
+      column += 1
+    }
+    guard let dot = text.firstIndex(of: "."), let number = Int(text[..<dot]), (1...9).contains(number) else {
+      return nil
+    }
     let label = text[text.index(after: dot)...].trimmingCharacters(in: .whitespaces)
     guard !label.isEmpty else { return nil }
-    return Choice(number: number, label: label)
+    return (Choice(number: number, label: label), column)
   }
 }

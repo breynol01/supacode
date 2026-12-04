@@ -74,7 +74,19 @@ enum UITestMode {
       "T-AGENT": FakeChat(
         lines: [
           FakeChat.user("Pick a color for the theme"),
-          FakeChat.toolUse(id: "Q1", name: "AskUserQuestion", input: ["questions": .array([.object(["question": .string("Which color?")])])]),
+          FakeChat.toolUse(
+            id: "Q1", name: "AskUserQuestion",
+            input: [
+              "questions": .array([
+                .object([
+                  "question": .string("Which color?"),
+                  "options": .array([
+                    .object(["label": .string("Red"), "description": .string("Pro: bold; Con: loud")]),
+                    .object(["label": .string("Blue"), "description": .string("Pro: calm; Con: common")]),
+                  ]),
+                ])
+              ])
+            ]),
         ],
         modeIndex: 0,
         isBusy: false,
@@ -267,7 +279,10 @@ enum UITestMode {
 
   /// One fake Claude Code session: transcript lines plus what its screen shows.
   struct FakeChat {
-    static let modes = ["manual mode on · ? for shortcuts", "accept edits on (shift+tab to cycle)", "plan mode on (shift+tab to cycle)", "bypass permissions on (shift+tab to cycle)"]
+    static let modes = [
+      "manual mode on · ? for shortcuts", "accept edits on (shift+tab to cycle)", "plan mode on (shift+tab to cycle)",
+      "bypass permissions on (shift+tab to cycle)",
+    ]
 
     var lines: [ClaudeTranscriptLine]
     var modeIndex: Int
@@ -303,7 +318,8 @@ enum UITestMode {
       let id = nextID()
       return ClaudeTranscriptLine(
         type: "assistant", uuid: id,
-        message: .init(id: id, role: "assistant", model: "claude-opus-5-5", content: .blocks([.init(type: "text", text: text)])))
+        message: .init(
+          id: id, role: "assistant", model: "claude-opus-5-5", content: .blocks([.init(type: "text", text: text)])))
     }
 
     static func toolUse(id: String, name: String, input: [String: JSONValue]) -> ClaudeTranscriptLine {

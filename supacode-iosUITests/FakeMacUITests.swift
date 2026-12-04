@@ -108,6 +108,10 @@ final class FakeMacUITests: XCTestCase {
     // Pills would type into the open question, so they wait until it's answered.
     XCTAssertFalse(app.buttons["pill-model"].isEnabled)
     XCTAssertFalse(app.buttons["pill-compact"].isEnabled)
+    // Option descriptions come from the transcript, collapsed until asked for.
+    XCTAssertFalse(app.staticTexts["choice-detail-2"].exists)
+    app.buttons["choice-detail-toggle-2"].tap()
+    XCTAssertTrue(app.staticTexts["choice-detail-2"].waitForExistence(timeout: 5), "description never expanded")
     blue.tap()
     XCTAssertTrue(app.staticTexts["You picked Blue"].waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["choice-2"].exists)
@@ -134,7 +138,8 @@ final class FakeMacUITests: XCTestCase {
     mode.tap()
     app.buttons["Plan"].tap()
     let plan = NSPredicate(format: "label CONTAINS 'Plan'")
-    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: plan, object: mode)], timeout: 15), .completed)
+    XCTAssertEqual(
+      XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: plan, object: mode)], timeout: 15), .completed)
   }
 
   private func tab(_ title: String) -> XCUIElement {

@@ -19,7 +19,8 @@ struct ClaudeChatScreen: View {
               ContentUnavailableView(
                 "No messages yet",
                 systemImage: "bubble.left.and.text.bubble.right",
-                description: Text(store.sessionID == nil ? "No Claude Code session found in this tab." : "Send a message to start.")
+                description: Text(
+                  store.sessionID == nil ? "No Claude Code session found in this tab." : "Send a message to start.")
               )
             }
             ForEach(store.transcript.items) { item in
@@ -72,6 +73,9 @@ struct ClaudeChatScreen: View {
             .help("Open the raw terminal for this tab")
         }
       }
+      .sheet(isPresented: $store.isShowingPlan) {
+        PlanSheet(plan: store.plan ?? "", choices: store.screen.choices, choose: choose)
+      }
       .confirmationDialog("Clear the conversation?", isPresented: $confirmClear, titleVisibility: .visible) {
         Button("Clear", role: .destructive) { store.send(.slashCommand("/clear")) }
       } message: {
@@ -99,11 +103,16 @@ struct ClaudeChatScreen: View {
           .lineLimit(2)
       }
       if !store.screen.choices.isEmpty {
-        ChoiceCard(prompt: store.screen.prompt, choices: store.screen.choices) { store.send(.choiceTapped($0)) }
+        ChoiceCard(
+          screen: store.screen,
+          freeTextChoice: store.freeTextChoice,
+          reviewPlan: store.plan == nil ? nil : { store.isShowingPlan = true },
+          choose: choose
+        )
       }
       pills
       HStack(alignment: .bottom, spacing: 8) {
-        TextField(store.isAsking ? "Answer Claude's question first" : "Message Claude", text: $store.draft, axis: .vertical)
+        TextField(composerPlaceholder, text: $store.draft, axis: .vertical)
           .lineLimit(1...6)
           .focused($composerFocused)
           .textInputAutocapitalization(.sentences)
@@ -122,6 +131,18 @@ struct ClaudeChatScreen: View {
     }
     .padding(.horizontal)
     .padding(.vertical, 8)
+  }
+
+  private var composerPlaceholder: String {
+    if let number = store.freeTextChoice, let choice = store.screen.choices.first(where: { $0.number == number }) {
+      return choice.label
+    }
+    return store.isAsking ? "Answer Claude's question first" : "Message Claude"
+  }
+
+  private func choose(_ choice: ClaudeScreen.Choice) {
+    store.send(.choiceTapped(choice.number))
+    if choice.isFreeText { composerFocused = true }
   }
 
   private var pills: some View {
@@ -155,18 +176,24 @@ struct ClaudeChatScreen: View {
         .accessibilityIdentifier("pill-model")
 
         if store.isBusy {
-          Button { store.send(.keyTapped(.esc)) } label: {
+          Button {
+            store.send(.keyTapped(.esc))
+          } label: {
             Pill(title: "Stop", systemImage: "stop.fill", tint: .red)
           }
           .accessibilityIdentifier("pill-stop")
         }
 
-        Button { store.send(.slashCommand("/compact")) } label: {
+        Button {
+          store.send(.slashCommand("/compact"))
+        } label: {
           Pill(title: "Compact", systemImage: "rectangle.compress.vertical")
         }
         .disabled(store.isAsking)
         .accessibilityIdentifier("pill-compact")
-        Button { confirmClear = true } label: {
+        Button {
+          confirmClear = true
+        } label: {
           Pill(title: "Clear", systemImage: "eraser")
         }
         .disabled(store.isAsking)
@@ -368,36 +395,176 @@ private struct WorkingIndicator: View {
 }
 
 private struct ChoiceCard: View {
-  let prompt: String?
-  let choices: [ClaudeScreen.Choice]
-  let choose: (Int) -> Void
+  let screen: ClaudeScreen
+  let freeTextChoice: Int?
+  let reviewPlan: (() -> Void)?
+  let choose: (ClaudeScreen.Choice) -> Void
+  @State private var expanded: Set<Int> = []
+
+  private var hasDetails: Bool { screen.choices.contains { $0.detail != nil } }
+  private var allExpanded: Bool { screen.choices.allSatisfy { $0.detail == nil || expanded.contains($0.number) } }
 
   var body: some View {
     VStack(alignment: .leading, spacing: 8) {
-      Label(prompt ?? "Claude is waiting for you", systemImage: "hand.raised.fill")
+      HStack(alignment: .firstTextBaseline) {
+        Label(
+          screen.prompt ?? "Claude is waiting for you",
+          systemImage: screen.isPlanApproval ? "list.bullet.clipboard.fill" : "hand.raised.fill"
+        )
         .font(.subheadline.weight(.semibold))
         .foregroundStyle(.orange)
-      ForEach(choices) { choice in
-        Button {
-          choose(choice.number)
-        } label: {
-          HStack {
-            Text("\(choice.number)").font(.footnote.monospaced()).foregroundStyle(.secondary)
-            Text(choice.label).multilineTextAlignment(.leading)
-            Spacer(minLength: 0)
+        Spacer(minLength: 0)
+        if hasDetails {
+          Button(allExpanded ? "Collapse" : "Expand all") {
+            withAnimation(.snappy) {
+              expanded = allExpanded ? [] : Set(screen.choices.filter { $0.detail != nil }.map(\.number))
+            }
           }
-          .padding(.horizontal, 12)
-          .padding(.vertical, 10)
-          .contentShape(.rect)
+          .font(.caption.weight(.medium))
+          .buttonStyle(.plain)
+          .foregroundStyle(.secondary)
+          .accessibilityIdentifier("choice-expand-all")
         }
-        .buttonStyle(.plain)
-        .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
-        .accessibilityIdentifier("choice-\(choice.number)")
+      }
+      if let reviewPlan {
+        Button(action: reviewPlan) {
+          Label("Review plan", systemImage: "doc.text.magnifyingglass")
+            .font(.subheadline.weight(.medium))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+        }
+        .buttonStyle(.glass)
+        .accessibilityIdentifier("choice-review-plan")
+      }
+      ForEach(screen.choices) { choice in
+        ChoiceRow(
+          choice: choice,
+          isExpanded: expanded.contains(choice.number),
+          isTyping: freeTextChoice == choice.number,
+          toggle: {
+            withAnimation(.snappy) {
+              if expanded.contains(choice.number) {
+                expanded.remove(choice.number)
+              } else {
+                expanded.insert(choice.number)
+              }
+            }
+          },
+          choose: { choose(choice) }
+        )
       }
     }
     .padding(12)
     .frame(maxWidth: .infinity, alignment: .leading)
     .glassEffect(.regular, in: .rect(cornerRadius: 18))
+  }
+}
+
+/// One option: tap to answer; the chevron opens its description.
+private struct ChoiceRow: View {
+  let choice: ClaudeScreen.Choice
+  let isExpanded: Bool
+  let isTyping: Bool
+  let toggle: () -> Void
+  let choose: () -> Void
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 6) {
+      HStack(alignment: .firstTextBaseline, spacing: 8) {
+        Button(action: choose) {
+          HStack(alignment: .firstTextBaseline) {
+            Text("\(choice.number)").font(.footnote.monospaced()).foregroundStyle(.secondary)
+            Text(choice.label).multilineTextAlignment(.leading)
+            if isTyping {
+              Image(systemName: "keyboard").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+          }
+          .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("choice-\(choice.number)")
+        if choice.detail != nil {
+          Button(action: toggle) {
+            Image(systemName: "chevron.down")
+              .font(.caption.weight(.semibold))
+              .foregroundStyle(.secondary)
+              .rotationEffect(.degrees(isExpanded ? 180 : 0))
+              .frame(width: 32, height: 28)
+              .contentShape(.rect)
+          }
+          .buttonStyle(.plain)
+          .accessibilityLabel(isExpanded ? "Hide details" : "Show details")
+          .accessibilityIdentifier("choice-detail-toggle-\(choice.number)")
+        }
+      }
+      if isExpanded, let detail = choice.detail {
+        Text(Self.formatted(detail))
+          .font(.footnote)
+          .foregroundStyle(.secondary)
+          .multilineTextAlignment(.leading)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding(.leading, 20)
+          .accessibilityIdentifier("choice-detail-\(choice.number)")
+      }
+    }
+    .padding(.horizontal, 12)
+    .padding(.vertical, 10)
+    .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
+  }
+
+  /// `Pro: …; Con: …` reads better as two lines.
+  static func formatted(_ detail: String) -> String {
+    guard let range = detail.range(of: "; Con:") else { return detail }
+    return detail.replacingCharacters(in: range, with: "\nCon:")
+  }
+}
+
+/// The plan behind a plan-approval prompt, with the prompt's options.
+private struct PlanSheet: View {
+  let plan: String
+  let choices: [ClaudeScreen.Choice]
+  let choose: (ClaudeScreen.Choice) -> Void
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      ScrollView {
+        MarkdownBlocks(text: plan)
+          .frame(maxWidth: .infinity, alignment: .leading)
+          .padding()
+      }
+      .navigationTitle("Plan")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Close") { dismiss() }
+        }
+      }
+      .safeAreaInset(edge: .bottom, spacing: 0) {
+        VStack(spacing: 8) {
+          ForEach(choices) { choice in
+            Button {
+              choose(choice)
+            } label: {
+              HStack {
+                Text("\(choice.number)").font(.footnote.monospaced()).foregroundStyle(.secondary)
+                Text(choice.label).multilineTextAlignment(.leading)
+                Spacer(minLength: 0)
+              }
+              .padding(.horizontal, 12)
+              .padding(.vertical, 10)
+              .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
+            .accessibilityIdentifier("plan-choice-\(choice.number)")
+          }
+        }
+        .padding()
+      }
+      .accessibilityIdentifier("plan-sheet")
+    }
   }
 }
 

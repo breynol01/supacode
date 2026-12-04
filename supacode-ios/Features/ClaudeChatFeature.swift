@@ -25,6 +25,12 @@ struct ClaudeChatFeature {
     var pendingPrompt: String?
     var error: String?
     var isSwitchingMode = false
+    /// The plan behind an on-screen plan-approval prompt, from the Mac.
+    var plan: String?
+    var isShowingPlan = false
+    /// A free-text choice ("Tell Claude what to change") was picked: the next
+    /// send is its answer.
+    var freeTextChoice: Int?
 
     var id: String { surfaceID }
     var isBusy: Bool { screen.isBusy || status == "busy" }
@@ -39,7 +45,8 @@ struct ClaudeChatFeature {
     /// so only the choice buttons and Stop work until it's answered.
     var isAsking: Bool { !screen.choices.isEmpty }
     var canSend: Bool {
-      !isAsking && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && pendingPrompt == nil
+      (!isAsking || freeTextChoice != nil) && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        && pendingPrompt == nil
     }
 
     init(surfaceID: String, tabTitle: String) {
@@ -125,7 +132,16 @@ struct ClaudeChatFeature {
         state.status = response.status
         if let lines = response.lines { state.transcript.append(lines) }
         if let offset = response.offset { state.offset = offset }
-        if let screen = response.screen { state.screen = ClaudeScreen(lines: screen) }
+        if let screen = response.screen {
+          state.screen = ClaudeScreen(lines: screen).withDetails(from: state.transcript.pendingQuestions)
+        }
+        if state.screen.isPlanApproval {
+          if let plan = response.plan { state.plan = plan }
+        } else {
+          state.plan = nil
+          state.isShowingPlan = false
+        }
+        if state.screen.choices.isEmpty { state.freeTextChoice = nil }
         if let pending = state.pendingPrompt, state.transcript.lastUserText == pending {
           state.pendingPrompt = nil
         }
@@ -138,7 +154,16 @@ struct ClaudeChatFeature {
 
       case .sendTapped:
         let text = state.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, state.pendingPrompt == nil, !state.isAsking else { return .none }
+        guard !text.isEmpty, state.pendingPrompt == nil else { return .none }
+        if state.isAsking {
+          // Only a picked free-text choice takes typed input; it answers the
+          // prompt rather than starting a turn, so no optimistic bubble.
+          guard state.freeTextChoice != nil else { return .none }
+          state.draft = ""
+          state.freeTextChoice = nil
+          state.isShowingPlan = false
+          return input(state, state.host.commands.claudeInput(surfaceID: state.surfaceID, text: text), prompt: nil)
+        }
         state.draft = ""
         state.pendingPrompt = text
         return input(state, state.host.commands.claudeInput(surfaceID: state.surfaceID, text: text), prompt: text)
@@ -159,9 +184,16 @@ struct ClaudeChatFeature {
 
       case .choiceTapped(let number):
         guard let key = RemoteCommandBuilder.Key.digit(number) else { return .none }
+        if state.screen.choices.first(where: { $0.number == number })?.isFreeText == true {
+          // The prompt stays up with a text field; the composer feeds it.
+          state.freeTextChoice = number
+          state.isShowingPlan = false
+          return .send(.keyTapped(key))
+        }
         // Optimistically clear the card; the next poll shows what's really there.
         state.screen.choices = []
         state.screen.prompt = nil
+        state.isShowingPlan = false
         return .send(.keyTapped(key))
 
       case .modeSelected(let target):
@@ -224,7 +256,8 @@ struct ClaudeChatFeature {
     }
   }
 
-  static func fetch(_ client: RemoteClient, _ command: String, _ host: HostConfig) async throws -> ClaudeSessionResponse {
+  static func fetch(_ client: RemoteClient, _ command: String, _ host: HostConfig) async throws -> ClaudeSessionResponse
+  {
     let output = try await client.run(command, host)
     return try JSONDecoder().decode(ClaudeSessionResponse.self, from: Data(output.utf8))
   }
