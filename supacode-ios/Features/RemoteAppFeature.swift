@@ -46,7 +46,11 @@ struct RemoteAppFeature {
     var registeredPushToken: String?
     /// A push tap or "new tab" waiting for its surface to show up in a snapshot.
     var pendingOpen: PendingOpen?
+    /// The pending new tab runs Claude Code: open it as chat, not a terminal.
+    var pendingOpenAsChat = false
     @Presents var destination: Destination.State?
+    /// Native view of a tab running Claude Code (instead of its terminal).
+    @Presents var chat: ClaudeChatFeature.State?
 
     /// Read-only view of `host` for views: reading the `@Shared` property
     /// through a `@Bindable` store would go through its deprecated setter.
@@ -114,6 +118,7 @@ struct RemoteAppFeature {
     case pushRegistered(String)
     case pushTapped(RemotePushPayload)
     case destination(PresentationAction<Destination.Action>)
+    case chat(PresentationAction<ClaudeChatFeature.Action>)
 
     enum Alert: Equatable {
       case confirmArchive(worktreeID: String)
@@ -196,7 +201,7 @@ struct RemoteAppFeature {
           state.banner = "Browser tabs can't be opened remotely."
           return .none
         }
-        state.terminal = TerminalTarget(surfaceID: tab.surfaceID, title: tab.title)
+        present(tab, in: &state)
         return .none
 
       case .setTerminal(let target):
@@ -207,6 +212,7 @@ struct RemoteAppFeature {
       case .newTabTapped(let worktreeID, let input):
         let tabID = uuid().uuidString
         state.pendingOpen = .tab(worktreeID: worktreeID, tabID: tabID)
+        state.pendingOpenAsChat = input?.trimmingCharacters(in: .whitespaces).hasPrefix("claude") ?? false
         return runCommand(&state, state.host.commands.newTab(worktreeID: worktreeID, input: input, tabID: tabID))
 
       case .sendText(let worktreeID, let tabID, let text):
@@ -284,9 +290,25 @@ struct RemoteAppFeature {
 
       case .destination:
         return .none
+
+      case .chat(.presented(.delegate(.openTerminal(let surfaceID, let title)))):
+        state.chat = nil
+        let target = TerminalTarget(surfaceID: surfaceID, title: title)
+        return .run { [clock] send in
+          // One full-screen cover at a time: let the chat finish dismissing.
+          try await clock.sleep(for: .milliseconds(500))
+          await send(.setTerminal(target))
+        }
+
+      case .chat(.dismiss):
+        return .send(.refresh)
+
+      case .chat:
+        return .none
       }
     }
     .ifLet(\.$destination, action: \.destination)
+    .ifLet(\.$chat, action: \.chat) { ClaudeChatFeature() }
   }
 
   // MARK: Helpers.
@@ -348,7 +370,18 @@ struct RemoteAppFeature {
     guard let (worktree, tab) = match else { return }
     state.pendingOpen = nil
     state.selectedWorktreeID = worktree.id
-    state.terminal = TerminalTarget(surfaceID: tab.surfaceID, title: tab.title)
+    present(tab, in: &state)
+  }
+
+  /// Claude Code tabs open as chat; everything else as a terminal.
+  private func present(_ tab: RemoteTab, in state: inout State) {
+    let isClaude = state.pendingOpenAsChat || tab.agents.contains { $0.agent == "claude" }
+    state.pendingOpenAsChat = false
+    if isClaude {
+      state.chat = ClaudeChatFeature.State(surfaceID: tab.surfaceID, tabTitle: tab.title)
+    } else {
+      state.terminal = TerminalTarget(surfaceID: tab.surfaceID, title: tab.title)
+    }
   }
 }
 

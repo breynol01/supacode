@@ -96,6 +96,49 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(waitForNonExistence(app.staticTexts["feature-x"], timeout: 5))
   }
 
+  // MARK: Claude chat.
+
+  /// A tab running Claude opens as chat; a question on its screen becomes buttons.
+  func testClaudeTabOpensAsChatAndAnswersAQuestion() {
+    openWorktree("feature-x")
+    tab("Claude Code").tap()
+    XCTAssertTrue(app.staticTexts["Pick a color for the theme"].waitForExistence(timeout: 10), "chat never loaded")
+    let blue = app.buttons["choice-2"]
+    XCTAssertTrue(blue.waitForExistence(timeout: 5), "question card missing")
+    blue.tap()
+    XCTAssertTrue(app.staticTexts["You picked Blue"].waitForExistence(timeout: 10))
+    XCTAssertFalse(app.buttons["choice-2"].exists)
+  }
+
+  func testSendStopAndSwitchModeFromChat() {
+    openWorktree("working-y")
+    tab("Busy Agent").tap()
+    let stop = app.buttons["pill-stop"]
+    XCTAssertTrue(stop.waitForExistence(timeout: 10), "no Stop while busy")
+    stop.tap()
+    XCTAssertTrue(waitForNonExistence(stop, timeout: 10), "Stop didn't interrupt")
+
+    let composer = app.textFields["claude-composer"]
+    XCTAssertTrue(composer.waitForExistence(timeout: 5))
+    composer.tap()
+    composer.typeText("hello there")
+    app.buttons["claude-send"].tap()
+    XCTAssertTrue(app.staticTexts["Echo: hello there"].waitForExistence(timeout: 10))
+
+    let mode = app.buttons["pill-mode"]
+    XCTAssertTrue(mode.label.contains("Accept edits"), "mode was \(mode.label)")
+    mode.tap()
+    app.buttons["Plan"].tap()
+    let plan = NSPredicate(format: "label CONTAINS 'Plan'")
+    XCTAssertEqual(XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: plan, object: mode)], timeout: 15), .completed)
+  }
+
+  private func tab(_ title: String) -> XCUIElement {
+    let element = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
+    XCTAssertTrue(element.waitForExistence(timeout: 5), "tab \(title) missing")
+    return element
+  }
+
   private func openWorktree(_ name: String) {
     app.staticTexts[name].tap()
     XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5))

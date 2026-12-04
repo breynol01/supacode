@@ -27,7 +27,35 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
     "exec " + line(["remote", "attach", "--surface", surfaceID])
   }
 
+  /// The Claude Code session in a tab (`ClaudeSessionResponse`), after `since`.
+  public func claudeSession(surfaceID: String, since: Int?) -> String {
+    var args = ["remote", "claude", "--surface", surfaceID]
+    if let since { args += ["--since", String(since)] }
+    return line(args)
+  }
+
   // MARK: Writes.
+
+  /// Keys `supacode remote input --key` accepts.
+  public enum Key: String, CaseIterable, Sendable {
+    case esc
+    case shiftTab = "shift-tab"
+    case ctrlC = "ctrl-c"
+    case enter
+    case one = "1", two = "2", three = "3", four = "4", five = "5"
+    case six = "6", seven = "7", eight = "8", nine = "9"
+
+    public static func digit(_ number: Int) -> Key? { Key(rawValue: String(number)) }
+  }
+
+  /// Submits a prompt to the tab without taking over its size (unlike attach).
+  public func claudeInput(surfaceID: String, text: String) -> String {
+    line(["remote", "input", "--surface", surfaceID, "--text", text])
+  }
+
+  public func claudeKey(surfaceID: String, key: Key) -> String {
+    line(["remote", "input", "--surface", surfaceID, "--key", key.rawValue])
+  }
 
   public struct NewWorktree: Equatable, Sendable {
     public var repositoryID: String

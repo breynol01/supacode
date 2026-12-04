@@ -52,6 +52,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     Self.exportPublicKey()
+    if let surfaceID = UITestMode.openSurfaceID {
+      store.send(.pushTapped(RemotePushPayload(kind: .notification, worktreeID: nil, surfaceID: surfaceID)))
+    }
     let center = UNUserNotificationCenter.current()
     center.delegate = self
     // The permission alert would block UI tests.

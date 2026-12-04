@@ -33,6 +33,17 @@ enum UITestMode {
     isUITest && !ProcessInfo.processInfo.arguments.contains(pushArgument)
   }
 
+  /// Debug only: `-supacode-open-surface <surfaceID>` opens that tab's terminal
+  /// at launch, as a push tap would. Lets a simulator run reach a live terminal
+  /// without tapping: `xcrun simctl launch booted <bundle-id> -supacode-open-surface <id>`.
+  static var openSurfaceID: String? {
+    #if DEBUG
+      UserDefaults.standard.string(forKey: "supacode-open-surface")
+    #else
+      nil
+    #endif
+  }
+
   /// Installs fake dependencies before anything reads them.
   static func prepareIfNeeded() {
     #if DEBUG
@@ -58,6 +69,28 @@ enum UITestMode {
     static let repositoryID = "%2Ffake%2Fdemo-repo%2F"
 
     private var repositories: [RemoteRepository]
+    /// Claude sessions by surface ID, for `remote claude` / `remote input`.
+    private var chats: [String: FakeChat] = [
+      "T-AGENT": FakeChat(
+        lines: [
+          FakeChat.user("Pick a color for the theme"),
+          FakeChat.toolUse(id: "Q1", name: "AskUserQuestion", input: ["questions": .array([.object(["question": .string("Which color?")])])]),
+        ],
+        modeIndex: 0,
+        isBusy: false,
+        question: ("Which color?", ["Red", "Blue"])
+      ),
+      "T-BUSY": FakeChat(
+        lines: [
+          FakeChat.user("Run the tests"),
+          FakeChat.assistant("Running them now."),
+          FakeChat.toolUse(id: "B1", name: "Bash", input: ["command": .string("make test")]),
+        ],
+        modeIndex: 1,
+        isBusy: true,
+        question: nil
+      ),
+    ]
 
     init() {
       repositories = [
@@ -128,6 +161,38 @@ enum UITestMode {
           worktree.tabs[index].title = "sent: \(text)"
         }
         return ""
+      case ["remote", "claude"]:
+        guard let surface = value("--surface"), let chat = chats[surface] else { return "{}" }
+        let since = value("--since").flatMap(Int.init) ?? 0
+        let response = ClaudeSessionResponse(
+          sessionID: "fake-session-\(surface)",
+          status: chat.isBusy ? "busy" : "idle",
+          offset: chat.lines.count,
+          lines: Array(chat.lines.dropFirst(min(since, chat.lines.count))),
+          screen: chat.screen
+        )
+        return String(decoding: (try? JSONEncoder().encode(response)) ?? Data(), as: UTF8.self)
+      case ["remote", "input"]:
+        guard let surface = value("--surface"), var chat = chats[surface] else { return "" }
+        if let text = value("--text") {
+          chat.lines.append(FakeChat.user(text))
+          chat.lines.append(FakeChat.assistant("Echo: \(text)"))
+        } else if let key = value("--key") {
+          switch key {
+          case "esc":
+            chat.isBusy = false
+            chat.lines.append(FakeChat.user("[Request interrupted by user]"))
+          case "shift-tab":
+            chat.modeIndex = (chat.modeIndex + 1) % FakeChat.modes.count
+          default:
+            if let number = Int(key), let question = chat.question, question.options.indices.contains(number - 1) {
+              chat.lines.append(FakeChat.assistant("You picked \(question.options[number - 1])"))
+              chat.question = nil
+            }
+          }
+        }
+        chats[surface] = chat
+        return ""
       case ["worktree", "archive"]:
         mutateWorktree(value("-w")) { $0.status = .archived }
         return ""
@@ -197,6 +262,56 @@ enum UITestMode {
       }
       if inWord { words.append(current) }
       return words
+    }
+  }
+
+  /// One fake Claude Code session: transcript lines plus what its screen shows.
+  struct FakeChat {
+    static let modes = ["manual mode on · ? for shortcuts", "accept edits on (shift+tab to cycle)", "plan mode on (shift+tab to cycle)", "bypass permissions on (shift+tab to cycle)"]
+
+    var lines: [ClaudeTranscriptLine]
+    var modeIndex: Int
+    var isBusy: Bool
+    var question: (text: String, options: [String])?
+
+    var screen: [String] {
+      var screen = ["Claude Code"]
+      if let question {
+        screen.append(question.text)
+        for (index, option) in question.options.enumerated() {
+          screen.append("\(index == 0 ? "❯ " : "  ")\(index + 1). \(option)")
+        }
+        screen.append("Enter to select · ↑/↓ to navigate · Esc to cancel")
+      }
+      if isBusy { screen.append("✻ Working… (3s · esc to interrupt)") }
+      screen.append("────────")
+      screen.append("  ⏵⏵ \(Self.modes[modeIndex])")
+      return screen
+    }
+
+    nonisolated(unsafe) private static var counter = 0
+    private static func nextID() -> String {
+      counter += 1
+      return "fake-\(counter)"
+    }
+
+    static func user(_ text: String) -> ClaudeTranscriptLine {
+      ClaudeTranscriptLine(type: "user", uuid: nextID(), message: .init(role: "user", content: .text(text)))
+    }
+
+    static func assistant(_ text: String) -> ClaudeTranscriptLine {
+      let id = nextID()
+      return ClaudeTranscriptLine(
+        type: "assistant", uuid: id,
+        message: .init(id: id, role: "assistant", model: "claude-opus-5-5", content: .blocks([.init(type: "text", text: text)])))
+    }
+
+    static func toolUse(id: String, name: String, input: [String: JSONValue]) -> ClaudeTranscriptLine {
+      ClaudeTranscriptLine(
+        type: "assistant", uuid: nextID(),
+        message: .init(
+          id: nextID(), role: "assistant", model: "claude-opus-5-5",
+          content: .blocks([.init(type: "tool_use", id: id, name: name, input: .object(input))])))
     }
   }
 
