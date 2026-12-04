@@ -1,4 +1,5 @@
 import AppKit
+import Sharing
 import SwiftUI
 import WebKit
 
@@ -219,16 +220,68 @@ final class BrowserToolbar: TabContentToolbar {
   /// sign-in lands after this.
   private var popupNavigatedAt = Date.distantPast
   private var signInTask: Task<Void, Never>?
+  /// The Chrome profile the running sign-in opened its popup in; "Done" imports from it.
+  private var signInProfile: String?
+  @ObservationIgnored private var cachedChromeProfiles: [ChromeCookieStore.Profile]?
+
+  /// The page a sign-in starts from.
+  var signInURL: URL? { passkeyRequestURL ?? webView?.url ?? currentURL }
+
+  /// Chrome's profiles, read once per pane (they rarely change).
+  var chromeProfiles: [ChromeCookieStore.Profile] {
+    if let cachedChromeProfiles { return cachedChromeProfiles }
+    let loaded = ChromeCookieStore.profiles()
+    cachedChromeProfiles = loaded
+    return loaded
+  }
+
+  /// The profile a sign-in on `url`'s site uses: the one last picked there, else
+  /// the profile Chrome opens by default.
+  func chromeProfile(for url: URL?) -> String {
+    var remembered = ""
+    if let site = BrowserPasskeyBridge.siteKey(for: url) {
+      @Shared(.appStorage(Self.chromeProfileKey(site: site))) var stored = ""
+      remembered = stored
+    }
+    return Self.resolveChromeProfile(
+      remembered: remembered,
+      known: chromeProfiles.map(\.directory),
+      lastUsed: ChromeCookieStore.lastUsedProfile()
+    )
+  }
+
+  /// A remembered profile wins while Chrome still has it (or when the profile
+  /// list is unreadable); otherwise Chrome's last-used profile.
+  nonisolated static func resolveChromeProfile(remembered: String, known: [String], lastUsed: String)
+    -> String
+  {
+    guard !remembered.isEmpty, known.isEmpty || known.contains(remembered) else { return lastUsed }
+    return remembered
+  }
+
+  nonisolated static func chromeProfileKey(site: String) -> String {
+    "browserChromeProfile.\(site)"
+  }
+
+  static func rememberChromeProfile(_ profile: String, for url: URL) {
+    guard let site = BrowserPasskeyBridge.siteKey(for: url) else { return }
+    @Shared(.appStorage(chromeProfileKey(site: site))) var stored = ""
+    $stored.withLock { $0 = profile }
+  }
 
   /// Opens the page in a small Chrome app window where 1Password and the
   /// system passkey sheet work, then carries the resulting cookies back.
-  func signInWithChrome() {
-    guard let start = passkeyRequestURL ?? webView?.url ?? currentURL else { return }
+  /// `profile` is a Chrome profile directory picked from the menu; it's remembered
+  /// for the page's site. Without one, the site's remembered profile is used.
+  func signInWithChrome(profile picked: String? = nil) {
+    guard let start = signInURL else { return }
     signInTask?.cancel()
     popupURL = nil
     popupNavigatedAt = .now
     signIn = .waiting(start: start, popupWindow: nil)
-    let profile = ChromeCookieStore.lastUsedProfile()
+    if let picked { Self.rememberChromeProfile(picked, for: start) }
+    let profile = picked ?? chromeProfile(for: start)
+    signInProfile = profile
     BrowserBridgeTrace.record(
       "sign-in start url=\(BrowserPasskeyBridge.redacted(start)) profile=\(profile)")
     signInTask = Task { [weak self] in
@@ -279,7 +332,7 @@ final class BrowserToolbar: TabContentToolbar {
     guard case .waiting(let start, let window) = signIn else { return }
     BrowserBridgeTrace.record("done clicked")
     signInTask?.cancel()
-    let profile = ChromeCookieStore.lastUsedProfile()
+    let profile = signInProfile ?? chromeProfile(for: start)
     signInTask = Task { [weak self] in
       await self?.importCookies(start: start, profile: profile, closing: window)
     }
@@ -401,6 +454,13 @@ nonisolated enum BrowserPasskeyBridge {
     return authPathMarkers.contains { path.contains($0) }
   }
 
+  /// The site a remembered Chrome profile is keyed on: the host's last two labels
+  /// (`app.hubspot.com` → `hubspot.com`). Multi-part suffixes like `co.uk` share a key.
+  static func siteKey(for url: URL?) -> String? {
+    guard let host = url?.host()?.lowercased(), !host.isEmpty else { return nil }
+    return host.split(separator: ".").suffix(2).joined(separator: ".")
+  }
+
   static func isSameSite(_ lhs: URL?, _ rhs: URL?) -> Bool {
     guard let lhs = lhs?.host(), let rhs = rhs?.host() else { return false }
     return !ChromeCookieStore.hostKeys(for: lhs).isDisjoint(
@@ -486,15 +546,8 @@ private struct BrowserURLBar: View {
           isEditing = false
         }
       if ChromePopup.isInstalled {
-        Button {
-          toolbar.signInWithChrome()
-        } label: {
-          Label("Sign in with Chrome", systemImage: "person.badge.key")
-            .labelStyle(.iconOnly)
-        }
-        .disabled(toolbar.isSigningIn)
-        .help(
-          "Sign in with Chrome: use Chrome's session, passkeys, and 1Password, then continue here")
+        ChromeSignInButton(toolbar: toolbar, iconOnly: true)
+          .disabled(toolbar.isSigningIn)
       }
       Button {
         toolbar.openInDefaultBrowser()
@@ -524,6 +577,57 @@ private struct BrowserURLBar: View {
   }
 }
 
+/// "Sign in with Chrome". With more than one Chrome profile it's a menu: clicking
+/// signs in with the site's remembered profile, and the menu picks another one
+/// (remembered for the site from then on).
+private struct ChromeSignInButton: View {
+  let toolbar: BrowserToolbar
+  let iconOnly: Bool
+
+  var body: some View {
+    let profiles = toolbar.chromeProfiles
+    let current = toolbar.chromeProfile(for: toolbar.signInURL)
+    let currentName = profiles.first { $0.directory == current }?.name ?? current
+    if profiles.count > 1 {
+      Menu {
+        Section("Chrome Profile") {
+          ForEach(profiles) { profile in
+            Toggle(
+              profile.name,
+              isOn: Binding(
+                get: { profile.directory == current },
+                set: { _ in toolbar.signInWithChrome(profile: profile.directory) }
+              )
+            )
+          }
+        }
+      } label: {
+        label
+      } primaryAction: {
+        toolbar.signInWithChrome()
+      }
+      .help(
+        "Sign in through Chrome as \(currentName) (passkeys and 1Password work there), then continue "
+          + "here. Open the menu to use another Chrome profile for this site.")
+    } else {
+      Button {
+        toolbar.signInWithChrome()
+      } label: {
+        label
+      }
+      .help("Sign in through a Chrome popup (passkeys and 1Password work there), then continue here")
+    }
+  }
+
+  @ViewBuilder private var label: some View {
+    if iconOnly {
+      Label("Sign in with Chrome", systemImage: "person.badge.key").labelStyle(.iconOnly)
+    } else {
+      Text("Sign in with Chrome")
+    }
+  }
+}
+
 /// Shown when the page asked for a passkey. The web view cannot reach the
 /// system passkey sheet, so the sign-in runs in a Chrome popup and its cookies
 /// come back to the pane.
@@ -538,10 +642,7 @@ private struct BrowserPasskeyBanner: View {
           "Sign in through Chrome: its session, passkeys, and 1Password carry over to this page.")
         Spacer(minLength: 8)
         if ChromePopup.isInstalled {
-          Button("Sign in with Chrome") { toolbar.signInWithChrome() }
-            .help(
-              "Sign in through a Chrome popup (passkeys and 1Password work there), then continue here"
-            )
+          ChromeSignInButton(toolbar: toolbar, iconOnly: false)
         } else {
           Button("Open in Browser") { toolbar.openInDefaultBrowser() }
             .help("Open this page in your default browser to sign in with a passkey")
