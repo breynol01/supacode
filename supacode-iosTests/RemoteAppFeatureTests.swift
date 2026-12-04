@@ -105,6 +105,7 @@ struct RemoteAppFeatureTests {
 
     await store.send(.newTabTapped(worktreeID: "%2Frepo%2Ffeature", input: "claude")) {
       $0.pendingOpen = .tab(worktreeID: "%2Frepo%2Ffeature", tabID: Self.tab.id)
+      $0.pendingOpenAsChat = true
       $0.actionInFlight = true
     }
     snapshots.withValue { $0.append(Self.snapshot()) }
@@ -113,10 +114,12 @@ struct RemoteAppFeatureTests {
     await store.receive(\.snapshotResponse.success)
     #expect(store.state.terminal == nil)
     await store.send(.refresh)
+    // A tab started with `claude` opens as chat, even before its agent badge shows.
     await store.receive(\.snapshotResponse.success) {
       $0.pendingOpen = nil
+      $0.pendingOpenAsChat = false
       $0.selectedWorktreeID = "%2Frepo%2Ffeature"
-      $0.terminal = .init(surfaceID: Self.tab.surfaceID, title: "claude")
+      $0.chat = ClaudeChatFeature.State(surfaceID: Self.tab.surfaceID, tabTitle: "claude")
     }
   }
 
@@ -210,6 +213,152 @@ struct RemoteAppFeatureTests {
     }
     let tabs = [tab("s1", nil), tab("idle", .idle), tab("s2", nil), tab("busy", .busy), tab("wait", .awaitingInput)]
     #expect(tabs.sortedByActivity.map(\.id) == ["wait", "busy", "idle", "s1", "s2"])
+  }
+
+  // MARK: Claude chat.
+
+  nonisolated static func claudeResponse(offset: Int, lines: [ClaudeTranscriptLine], screen: [String] = []) -> String {
+    let response = ClaudeSessionResponse(sessionID: "s1", status: "idle", offset: offset, lines: lines, screen: screen)
+    return String(decoding: try! JSONEncoder().encode(response), as: UTF8.self)
+  }
+
+  nonisolated static func userLine(_ text: String) -> ClaudeTranscriptLine {
+    ClaudeTranscriptLine(type: "user", uuid: UUID().uuidString, message: .init(role: "user", content: .text(text)))
+  }
+
+  @Test func claudeTabsOpenAsChatAndShellTabsAsTerminal() async {
+    let claudeTab = RemoteTab(
+      id: "T1", title: "Claude Code", kind: .terminal, isFocused: false, surfaceID: "S1",
+      agents: [RemoteAgent(agent: "claude", displayName: "Claude Code", activity: .busy)])
+    let store = TestStore(initialState: RemoteAppFeature.State()) { RemoteAppFeature() }
+    await store.send(.openTab(claudeTab)) {
+      $0.chat = ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "Claude Code")
+    }
+    await store.send(.chat(.dismiss)) { $0.chat = nil }
+    store.exhaustivity = .off
+    await store.skipReceivedActions()
+    await store.send(.openTab(Self.tab)) {
+      $0.terminal = .init(surfaceID: Self.tab.surfaceID, title: Self.tab.title)
+    }
+  }
+
+  @Test func chatPollsFromTheLastOffsetAndRetiresTheOptimisticPrompt() async {
+    let commands = LockIsolated<[String]>([])
+    let responses = LockIsolated([
+      Self.claudeResponse(offset: 10, lines: [Self.userLine("first")]),
+      "",  // the input command's stdout
+      Self.claudeResponse(offset: 20, lines: [Self.userLine("hello")]),
+    ])
+    let store = TestStore(initialState: ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")) {
+      ClaudeChatFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        return responses.withValue { $0.removeFirst() }
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    await store.send(.poll)
+    await store.receive(\.response.success) {
+      $0.offset = 10
+      $0.hasLoaded = true
+    }
+    #expect(commands.value.last?.contains("'--since'") == false)
+
+    await store.send(.binding(.set(\.draft, "hello")))
+    await store.send(.sendTapped) {
+      $0.draft = ""
+      $0.pendingPrompt = "hello"
+    }
+    await store.receive(\.inputFinished)
+    await store.receive(\.response.success) {
+      $0.offset = 20
+      $0.pendingPrompt = nil
+    }
+    #expect(commands.value[1].contains("'remote' 'input' '--surface' 'S1' '--text' 'hello'"))
+    #expect(commands.value[2].contains("'--since' '10'"))
+  }
+
+  @Test func choiceTapSendsItsDigit() async {
+    let commands = LockIsolated<[String]>([])
+    var state = ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")
+    state.screen = ClaudeScreen(prompt: "Which?", choices: [.init(number: 1, label: "Red"), .init(number: 2, label: "Blue")])
+    let store = TestStore(initialState: state) {
+      ClaudeChatFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        return command.contains("'claude'") ? Self.claudeResponse(offset: 1, lines: []) : ""
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+    await store.send(.choiceTapped(2)) {
+      $0.screen.choices = []
+      $0.screen.prompt = nil
+    }
+    await store.receive(\.keyTapped)
+    await store.receive(\.inputFinished)
+    #expect(commands.value.first?.hasSuffix("'--key' '2'") == true)
+  }
+
+  @Test func modeSwitchWaitsOutAnUnreadableFooterThenPressesUntilTheTarget() async {
+    let presses = LockIsolated(0)
+    let screens = LockIsolated<[[String]]>([
+      ["⏺ Printing a notice"],  // no footer: re-read, don't press
+      ["  ⏵⏵ bypass permissions on (shift+tab to cycle)"],
+      ["  ⏵⏵ auto mode on (shift+tab to cycle)"],
+      ["  ⏸ plan mode on (shift+tab to cycle)"],
+    ])
+    var state = ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")
+    state.screen = ClaudeScreen(lines: ["  ⏵⏵ bypass permissions on (shift+tab to cycle)"])
+    let store = TestStore(initialState: state) {
+      ClaudeChatFeature()
+    } withDependencies: {
+      $0.continuousClock = ImmediateClock()
+      $0.remoteClient.run = { command, _ in
+        if command.contains("'shift-tab'") {
+          presses.withValue { $0 += 1 }
+          return ""
+        }
+        let screen = screens.withValue { $0.count > 1 ? $0.removeFirst() : $0[0] }
+        return Self.claudeResponse(offset: 1, lines: [], screen: screen)
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+    await store.send(.modeSelected(.plan)) { $0.isSwitchingMode = true }
+    await store.receive(\.modeSwitchFinished) {
+      $0.isSwitchingMode = false
+      $0.error = nil
+    }
+    #expect(presses.value == 2)
+  }
+
+  @Test func aVanishedSessionClearsLiveStateButKeepsTheTranscript() async {
+    var state = ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")
+    state.hasLoaded = true
+    state.sessionID = "s1"
+    state.status = "busy"
+    state.transcript.append([Self.userLine("hi")])
+    state.screen = ClaudeScreen(lines: ["✻ Working… (esc to interrupt)", "  ⏵⏵ auto mode on (shift+tab to cycle)"])
+    let store = TestStore(initialState: state) {
+      ClaudeChatFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { _, _ in "{}" }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    await store.send(.poll)
+    await store.receive(\.response.success) {
+      $0.sessionID = nil
+      $0.status = nil
+      $0.screen = ClaudeScreen()
+    }
+    #expect(store.state.isSessionMissing)
+    #expect(!store.state.isBusy)
+    #expect(store.state.transcript.items.count == 1)
   }
 
   @Test func newWorktreeReportsTheEncodedID() async {

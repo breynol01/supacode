@@ -29,6 +29,12 @@ struct RemoteRootView: View {
     .fullScreenCover(item: $store.terminal.sending(\.setTerminal)) { target in
       TerminalScreen(config: store.hostConfig, surfaceID: target.surfaceID, title: target.title)
     }
+    // Separate host view: two full-screen covers on one view fight each other.
+    .background {
+      Color.clear.fullScreenCover(item: $store.scope(state: \.chat, action: \.chat)) { chatStore in
+        ClaudeChatScreen(store: chatStore)
+      }
+    }
     .sheet(item: $store.scope(state: \.destination?.settings, action: \.destination.settings)) { settingsStore in
       RemoteSettingsView(store: settingsStore)
     }
