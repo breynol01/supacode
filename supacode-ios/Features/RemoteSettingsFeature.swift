@@ -26,7 +26,15 @@ struct RemoteSettingsFeature {
     init() {
       @Shared(.hostConfig) var host
       draft = host
-      pinnedFingerprint = HostKeyStore.pinnedKey(for: host.pinKey).map(HostKeyStore.fingerprint(of:))
+      pinnedFingerprint = Self.fingerprint(for: host)
+    }
+
+    /// The primary's pin, or the fallback's until the primary has one.
+    static func fingerprint(for host: HostConfig) -> String? {
+      host.candidateHosts.lazy
+        .compactMap { HostKeyStore.pinnedKey(for: host.pinKey(for: $0)) }
+        .first
+        .map(HostKeyStore.fingerprint(of:))
     }
   }
 
@@ -78,7 +86,7 @@ struct RemoteSettingsFeature {
       case .saveTapped:
         let changed = state.draft != state.host
         state.$host.withLock { $0 = state.draft }
-        state.pinnedFingerprint = HostKeyStore.pinnedKey(for: state.draft.pinKey).map(HostKeyStore.fingerprint(of:))
+        state.pinnedFingerprint = State.fingerprint(for: state.draft)
         state.status = .success("Saved.")
         return changed ? .send(.delegate(.hostChanged)) : .none
 
@@ -93,8 +101,10 @@ struct RemoteSettingsFeature {
               Result {
                 let snapshot = try await remoteClient.snapshot(host)
                 let worktrees = snapshot.repositories.reduce(0) { $0 + $1.worktrees.count }
+                // With two addresses, say which one answered.
+                let via = host.candidateHosts.count > 1 ? await remoteClient.connectedHost().map { " via \($0)" } ?? "" : ""
                 return
-                  "Connected to \(snapshot.hostName): \(snapshot.repositories.count) repositories, \(worktrees) worktrees."
+                  "Connected to \(snapshot.hostName)\(via): \(snapshot.repositories.count) repositories, \(worktrees) worktrees."
               }
             )
           )
@@ -109,7 +119,7 @@ struct RemoteSettingsFeature {
         }
 
       case .forgetHostKeyTapped:
-        HostKeyStore.forget(state.draft.pinKey)
+        for host in state.draft.candidateHosts { HostKeyStore.forget(state.draft.pinKey(for: host)) }
         state.pinnedFingerprint = nil
         state.status = .success("Pinned host key forgotten. The next connection pins the Mac's current key.")
         return .run { _ in await remoteClient.disconnect() }
@@ -122,7 +132,7 @@ struct RemoteSettingsFeature {
 
       case .connectionTested(.success(let message)):
         state.isWorking = false
-        state.pinnedFingerprint = HostKeyStore.pinnedKey(for: state.draft.pinKey).map(HostKeyStore.fingerprint(of:))
+        state.pinnedFingerprint = State.fingerprint(for: state.draft)
         state.status = .success(message)
         return .send(.delegate(.hostChanged))
 
