@@ -69,6 +69,9 @@ final class LiveMacSmokeTests: XCTestCase {
     XCTAssertTrue(done.waitForExistence(timeout: 10), "terminal never opened")
     XCTAssertTrue(app.staticTexts["Attaching…"].waitForNonExistence(timeout: 20), "attach never finished")
     XCTAssertFalse(app.staticTexts["Detached"].exists, "attach failed")
+    // Type with the software keyboard up, as on a phone: Done was once ignored then.
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard never appeared")
+    app.typeText("echo uitest\n")
     done.tap()
     XCTAssertTrue(app.buttons["Archive Worktree"].waitForExistence(timeout: 10), "Done didn't dismiss")
 
