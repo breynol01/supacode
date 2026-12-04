@@ -14,10 +14,11 @@ extension RemoteCommand {
       commandName: "claude",
       abstract: "Print the Claude Code session running in a tab, as JSON.",
       discussion: """
-        Prints {sessionID, status, offset, lines, screen}. `lines` are the \
+        Prints {sessionID, status, offset, lines, screen, plan}. `lines` are the \
         session transcript's renderable JSONL lines after --since (a byte offset \
         from the previous call); without it, the newest few hundred. `screen` \
-        is the tab's visible screen text, for the live mode and choice prompts.
+        is the tab's visible screen text, for the live mode and choice prompts. \
+        `plan` is the plan file's Markdown while a plan-approval prompt shows.
         """
     )
 
@@ -36,17 +37,21 @@ extension RemoteCommand {
 
     func run() throws {
       var output: [String: Any] = [:]
+      var transcript: URL?
       if let session = ClaudeSessionFinder.session(surfaceID: surface) {
         output["sessionID"] = session.sessionID
         output["status"] = session.status
         if let path = ClaudeSessionFinder.transcriptPath(sessionID: session.sessionID) {
+          transcript = path
           let chunk = ClaudeTranscriptReader.read(path: path, since: since)
           output["offset"] = chunk.offset
           output["lines"] = chunk.lines
         }
       }
       if let attach = try? ZmxSession.fetch(surface: surface, timeout: timeoutOption.timeout) {
-        output["screen"] = attach.screen()
+        let screen = attach.screen()
+        output["screen"] = screen
+        if let plan = ClaudePlanReader.plan(screen: screen, transcript: transcript) { output["plan"] = plan }
       }
       let data = try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])
       FileHandle.standardOutput.write(data)
@@ -110,8 +115,15 @@ nonisolated struct ZmxSession {
     case shiftTab = "shift-tab"
     case ctrlC = "ctrl-c"
     case enter
-    case one = "1", two = "2", three = "3", four = "4", five = "5"
-    case six = "6", seven = "7", eight = "8", nine = "9"
+    case one = "1"
+    case two = "2"
+    case three = "3"
+    case four = "4"
+    case five = "5"
+    case six = "6"
+    case seven = "7"
+    case eight = "8"
+    case nine = "9"
 
     var bytes: [UInt8] {
       switch self {
@@ -260,6 +272,63 @@ nonisolated enum ClaudeSessionFinder {
       index += 1
     }
     return environment
+  }
+}
+
+// MARK: - Plan.
+
+/// The plan behind a plan-approval prompt. `ExitPlanMode` reads the plan from
+/// its file, so the transcript's tool call has no text: read the file.
+nonisolated enum ClaudePlanReader {
+  static let maxPlanBytes = 256 * 1024
+  /// How far back to look for the session's plan path in the transcript.
+  static let transcriptScanBytes = 8 * 1024 * 1024
+
+  static func plan(screen: [String], transcript: URL?) -> String? {
+    guard let footer = screen.suffix(8).last(where: Self.isPlanFooter) else { return nil }
+    let candidates = [pathFromFooter(footer), transcript.flatMap(pathFromTranscript)].compactMap { $0 }
+    for path in candidates {
+      guard let handle = FileHandle(forReadingAtPath: path) else { continue }
+      defer { try? handle.close() }
+      guard let data = try? handle.read(upToCount: maxPlanBytes), let text = String(bytes: data, encoding: .utf8) else {
+        continue
+      }
+      return text
+    }
+    return nil
+  }
+
+  /// `ctrl+g to edit in Nvim · ~/.claude/plans/name.md`
+  static func isPlanFooter(_ line: String) -> Bool {
+    let lower = line.lowercased()
+    return lower.contains("ctrl+g to edit") || lower.contains("ctrl-g to edit")
+  }
+
+  static func pathFromFooter(_ line: String) -> String? {
+    guard let separator = line.range(of: "·", options: .backwards) else { return nil }
+    let path = line[separator.upperBound...].trimmingCharacters(in: .whitespaces)
+    // A narrow terminal truncates the path; only a whole one is usable.
+    guard path.hasSuffix(".md"), !path.contains("…") else { return nil }
+    return (path as NSString).expandingTildeInPath
+  }
+
+  /// The newest `"planFilePath":"…"` in the transcript's tail.
+  static func pathFromTranscript(_ url: URL) -> String? {
+    guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
+    defer { try? handle.close() }
+    guard let length = try? handle.seekToEnd() else { return nil }
+    let start = length > UInt64(transcriptScanBytes) ? length - UInt64(transcriptScanBytes) : 0
+    try? handle.seek(toOffset: start)
+    guard var data = try? handle.readToEnd() else { return nil }
+    // A tail read can start mid-character: begin at the first whole line.
+    if start > 0, let newline = data.firstIndex(of: 0x0A) { data = data[data.index(after: newline)...] }
+    guard let text = String(bytes: data, encoding: .utf8) else { return nil }
+    let key = "\"planFilePath\":\""
+    guard let keyRange = text.range(of: key, options: .backwards),
+      let close = text[keyRange.upperBound...].firstIndex(of: "\"")
+    else { return nil }
+    let path = String(text[keyRange.upperBound..<close]).replacingOccurrences(of: "\\/", with: "/")
+    return path.isEmpty ? nil : path
   }
 }
 
