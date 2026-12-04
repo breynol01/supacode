@@ -64,6 +64,7 @@ struct ClaudeChatFeature {
     case inputFinished(prompt: String?, Result<String, any Error>)
     case keyTapped(RemoteCommandBuilder.Key)
     case choiceTapped(Int)
+    case multiSelectSubmitTapped
     case modeSelected(ClaudeMode)
     case modeSwitchFinished(ClaudeMode, reached: Bool)
     case slashCommand(String)
@@ -190,11 +191,26 @@ struct ClaudeChatFeature {
           state.isShowingPlan = false
           return .send(.keyTapped(key))
         }
+        if let index = state.screen.choices.firstIndex(where: { $0.number == number }),
+          let checked = state.screen.choices[index].isChecked
+        {
+          // A digit toggles a multi-select box; the card stays up until Submit.
+          state.screen.choices[index].isChecked = !checked
+          return .send(.keyTapped(key))
+        }
         // Optimistically clear the card; the next poll shows what's really there.
         state.screen.choices = []
         state.screen.prompt = nil
         state.isShowingPlan = false
         return .send(.keyTapped(key))
+
+      case .multiSelectSubmitTapped:
+        guard state.screen.isMultiSelect else { return .none }
+        // → opens Claude's "Review your answers" page, which arrives as a
+        // plain choice card (Submit answers / Cancel) on the next poll.
+        state.screen.choices = []
+        state.screen.prompt = nil
+        return .send(.keyTapped(.right))
 
       case .modeSelected(let target):
         guard target != state.mode, !state.isAsking else { return .none }
