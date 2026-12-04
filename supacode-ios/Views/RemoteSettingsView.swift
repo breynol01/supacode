@@ -13,6 +13,10 @@ struct RemoteSettingsView: View {
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
             .keyboardType(.URL)
+          TextField("Home Wi-Fi address", text: $store.draft.fallbackHostname, prompt: Text("Optional: your-mac.local"))
+            .textInputAutocapitalization(.never)
+            .autocorrectionDisabled()
+            .keyboardType(.URL)
           TextField("User name", text: $store.draft.username, prompt: Text("Your macOS short user name"))
             .textInputAutocapitalization(.never)
             .autocorrectionDisabled()
@@ -26,7 +30,7 @@ struct RemoteSettingsView: View {
           Text("Mac")
         } footer: {
           Text(
-            "Use the Mac's Tailscale name to reach it from anywhere. The CLI path is shown in Supacode → Settings → Remote Access."
+            "Use the Mac's Tailscale name to reach it from anywhere. The home Wi-Fi address (the Mac's .local name) is tried when that can't be reached, so home works with Tailscale off. The CLI path is shown in Supacode → Settings → Remote Access."
           )
         }
 

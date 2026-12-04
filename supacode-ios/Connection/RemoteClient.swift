@@ -9,6 +9,8 @@ struct RemoteClient: Sendable {
   /// Runs a command line and returns trimmed stdout (e.g. a created ID).
   var run: @Sendable (_ command: String, HostConfig) async throws -> String
   var disconnect: @Sendable () async -> Void
+  /// The address the live connection used, when one is up.
+  var connectedHost: @Sendable () async -> String? = { nil }
 }
 
 extension RemoteClient: DependencyKey {
@@ -25,7 +27,8 @@ extension RemoteClient: DependencyKey {
       let data = try await RemoteConnection.shared.run(command, config: config)
       return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     },
-    disconnect: { await RemoteConnection.shared.disconnect() }
+    disconnect: { await RemoteConnection.shared.disconnect() },
+    connectedHost: { await RemoteConnection.shared.connectedHost }
   )
 
   static let testValue = RemoteClient(

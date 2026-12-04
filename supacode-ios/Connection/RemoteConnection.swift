@@ -33,6 +33,8 @@ actor RemoteConnection {
 
   private var client: SSHClient?
   private var connectedConfig: HostConfig?
+  /// The address the live connection used (primary or fallback).
+  private(set) var connectedHost: String?
 
   /// Returns a live client for `config`, dialing if needed.
   func client(for config: HostConfig) async throws -> SSHClient {
@@ -42,23 +44,44 @@ actor RemoteConnection {
     }
     try? await client?.close()
     client = nil
+    connectedHost = nil
     let identity = try SSHIdentity.loadOrCreate()
-    let newClient: SSHClient
-    do {
-      newClient = try await Self.dial(config: config, identity: identity)
-    } catch SSHClientError.allAuthenticationOptionsFailed {
-      // Also what sshd's StrictModes produces when the home folder or ~/.ssh is
-      // writable by others: the key is listed but sshd won't read the file.
-      throw RemoteConnectionError.authenticationRejected
+    var primaryError: (any Error)?
+    for host in config.candidateHosts {
+      do {
+        let newClient = try await Self.dial(host: host, config: config, identity: identity)
+        client = newClient
+        connectedConfig = config
+        connectedHost = host
+        return newClient
+      } catch SSHClientError.allAuthenticationOptionsFailed {
+        // Also what sshd's StrictModes produces when the home folder or ~/.ssh is
+        // writable by others: the key is listed but sshd won't read the file.
+        throw RemoteConnectionError.authenticationRejected
+      } catch {
+        // The Mac answered and refused (pin mismatch, cancelled): say so, don't
+        // quietly try another address.
+        guard Self.shouldTryNextHost(after: error) else { throw error }
+        primaryError = primaryError ?? error
+      }
     }
-    client = newClient
-    connectedConfig = config
-    return newClient
+    // The primary's error is the meaningful one away from home.
+    throw primaryError ?? RemoteConnectionError.notConfigured
   }
 
-  private static func dial(config: HostConfig, identity: SSHIdentity) async throws -> SSHClient {
+  /// Whether a failed dial should move on to the next address: only when the
+  /// address couldn't be reached (DNS, timeout, refused, no route).
+  static func shouldTryNextHost(after error: any Error) -> Bool {
+    switch error {
+    case is CancellationError, is HostKeyMismatch, is RemoteConnectionError: false
+    case SSHClientError.allAuthenticationOptionsFailed: false
+    default: true
+    }
+  }
+
+  private static func dial(host: String, config: HostConfig, identity: SSHIdentity) async throws -> SSHClient {
     try await SSHClient.connect(
-      host: config.hostname.trimmingCharacters(in: .whitespaces),
+      host: host,
       port: config.port,
       authenticationMethod: .custom(
         IdentityAuthenticationDelegate(
@@ -66,7 +89,7 @@ actor RemoteConnection {
           privateKey: identity.privateKey
         )
       ),
-      hostKeyValidator: .custom(PinningHostKeyValidator(pinKey: config.pinKey)),
+      hostKeyValidator: .custom(PinningHostKeyValidator(pinKey: config.pinKey(for: host))),
       reconnect: .never,
       connectTimeout: .seconds(10)
     )
@@ -107,5 +130,6 @@ actor RemoteConnection {
     try? await client?.close()
     client = nil
     connectedConfig = nil
+    connectedHost = nil
   }
 }
