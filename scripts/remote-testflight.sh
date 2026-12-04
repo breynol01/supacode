@@ -79,7 +79,10 @@ codesign -d --entitlements :- "$archive/Products/Applications/SupacodeRemote.app
 pass "Archive is signed with aps-environment."
 
 # Export (and upload).
+# Check-only runs export locally and leave the build number alone (bumping it
+# asks App Store Connect, which needs the API key).
 destination=$([ -n "${SKIP_UPLOAD:-}" ] && echo export || echo upload)
+manage_build=$([ -n "${SKIP_UPLOAD:-}" ] && echo false || echo true)
 cat >"$work/ExportOptions.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -91,7 +94,7 @@ cat >"$work/ExportOptions.plist" <<PLIST
 <key>teamID</key><string>$team</string>
 <key>provisioningProfiles</key><dict><key>$bundle</key><string>$profile</string></dict>
 <key>testFlightInternalTestingOnly</key><true/>
-<key>manageAppVersionAndBuildNumber</key><true/>
+<key>manageAppVersionAndBuildNumber</key><$manage_build/>
 <key>uploadSymbols</key><true/>
 </dict></plist>
 PLIST
