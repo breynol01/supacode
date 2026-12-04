@@ -51,17 +51,19 @@ struct RepositoryListView: View {
           .foregroundStyle(.red)
           .font(.footnote)
       }
+      if !store.activeWorktrees.isEmpty {
+        Section {
+          ForEach(store.activeWorktrees) { active in
+            row(active.worktree, repositoryName: active.repositoryName)
+          }
+        } header: {
+          Text("Active").accessibilityIdentifier("active-section")
+        }
+      }
       ForEach(store.visibleRepositories) { repository in
         Section {
           ForEach(repository.worktrees) { worktree in
-            WorktreeRow(worktree: worktree)
-              .tag(worktree.id)
-              .swipeActions {
-                if worktree.status != .main, worktree.status != .archived {
-                  Button("Archive", systemImage: "archivebox") { store.send(.archiveTapped(worktree)) }
-                    .tint(.orange)
-                }
-              }
+            row(worktree, repositoryName: nil)
           }
         } header: {
           HStack {
@@ -96,6 +98,17 @@ struct RepositoryListView: View {
         ConnectionStatusLabel(state: store.connection, lastUpdated: store.lastUpdated)
       }
     }
+  }
+
+  private func row(_ worktree: RemoteWorktree, repositoryName: String?) -> some View {
+    WorktreeRow(worktree: worktree, repositoryName: repositoryName)
+      .tag(worktree.id)
+      .swipeActions {
+        if worktree.status != .main, worktree.status != .archived {
+          Button("Archive", systemImage: "archivebox") { store.send(.archiveTapped(worktree)) }
+            .tint(.orange)
+        }
+      }
   }
 
   @ViewBuilder
@@ -147,6 +160,8 @@ struct ConnectionStatusLabel: View {
 
 struct WorktreeRow: View {
   let worktree: RemoteWorktree
+  /// Set in the Active section, where rows from different repositories mix.
+  var repositoryName: String?
 
   var body: some View {
     HStack(spacing: 10) {
@@ -164,8 +179,8 @@ struct WorktreeRow: View {
               .accessibilityLabel("Focused on the Mac")
           }
         }
-        if let summary {
-          Text(summary).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        if let caption {
+          Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
       }
       Spacer(minLength: 0)
@@ -175,6 +190,11 @@ struct WorktreeRow: View {
           .accessibilityLabel("Background commands running")
       }
     }
+  }
+
+  private var caption: String? {
+    guard let repositoryName else { return summary }
+    return [repositoryName, summary].compactMap { $0 }.joined(separator: " · ")
   }
 
   private var summary: String? {

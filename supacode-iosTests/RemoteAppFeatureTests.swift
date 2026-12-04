@@ -147,6 +147,71 @@ struct RemoteAppFeatureTests {
     #expect(state.visibleRepositories.first?.worktrees.count == 1)
   }
 
+  // MARK: Active section.
+
+  nonisolated static func worktree(
+    _ name: String,
+    status: RemoteWorktree.Status = .unpinned,
+    agents: [RemoteAgent.Activity] = [],
+    hasError: Bool = false,
+    background: [String] = []
+  ) -> RemoteWorktree {
+    RemoteWorktree(
+      id: "%2Frepo%2F\(name)", name: name, detail: "", status: status, isFocused: false, isMissing: false,
+      agents: agents.map { RemoteAgent(agent: "claude", displayName: "Claude Code", activity: $0) },
+      isWorking: agents.contains(.busy), hasError: hasError, backgroundCommands: background, tabs: []
+    )
+  }
+
+  @Test func activeClassificationMirrorsTheMacSidebar() {
+    #expect(Self.worktree("idle", agents: [.idle]).activityRank == 2)
+    #expect(Self.worktree("bg", background: ["npm run dev"]).activityRank == 2)
+    #expect(Self.worktree("busy", agents: [.busy, .idle]).activityRank == 1)
+    #expect(Self.worktree("waiting", agents: [.busy, .awaitingInput]).activityRank == 0)
+    #expect(Self.worktree("error", hasError: true).activityRank == 0)
+    #expect(Self.worktree("plain").isActive == false)
+    #expect(Self.worktree("old", status: .archived, agents: [.awaitingInput]).isActive == false)
+  }
+
+  @Test func activeWorktreesSortByUrgencyThenNameAndLeaveTheirRepo() {
+    var state = RemoteAppFeature.State()
+    state.snapshot = RemoteSnapshot(
+      hostName: "Test Mac",
+      generatedAt: Date(timeIntervalSince1970: 0),
+      repositories: [
+        RemoteRepository(
+          id: "%2Fa", name: "a", path: "/a", remoteHost: nil, isGitRepository: true,
+          worktrees: [
+            Self.worktree("main", status: .main),
+            Self.worktree("Zeta", agents: [.idle]),
+            Self.worktree("beta", agents: [.busy]),
+          ]
+        ),
+        RemoteRepository(
+          id: "%2Fb", name: "b", path: "/b", remoteHost: nil, isGitRepository: true,
+          worktrees: [
+            Self.worktree("alpha", agents: [.idle]),
+            Self.worktree("gamma", status: .pinned, agents: [.awaitingInput]),
+          ]
+        ),
+      ]
+    )
+    #expect(state.activeWorktrees.map(\.worktree.name) == ["gamma", "beta", "alpha", "Zeta"])
+    #expect(state.activeWorktrees.map(\.repositoryName) == ["b", "a", "b", "a"])
+    #expect(state.visibleRepositories.map { $0.worktrees.map(\.name) } == [["main"], []])
+  }
+
+  @Test func agentTabsSortFirstKeepingMacOrder() {
+    func tab(_ id: String, _ activity: RemoteAgent.Activity?) -> RemoteTab {
+      RemoteTab(
+        id: id, title: id, kind: .terminal, isFocused: false, surfaceID: id,
+        agents: activity.map { [RemoteAgent(agent: "claude", displayName: "Claude Code", activity: $0)] } ?? []
+      )
+    }
+    let tabs = [tab("s1", nil), tab("idle", .idle), tab("s2", nil), tab("busy", .busy), tab("wait", .awaitingInput)]
+    #expect(tabs.sortedByActivity.map(\.id) == ["wait", "busy", "idle", "s1", "s2"])
+  }
+
   @Test func newWorktreeReportsTheEncodedID() async {
     let store = TestStore(
       initialState: NewWorktreeFeature.State(repositoryID: "%2Frepo", repositoryName: "repo")

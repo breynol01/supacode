@@ -36,7 +36,8 @@ struct WorktreeDetailView: View {
           Text("No open tabs. This worktree hasn't been opened on the Mac since it launched, or all tabs are closed.")
             .foregroundStyle(.secondary)
         }
-        ForEach(worktree.tabs) { tab in
+        // Agent tabs first, most urgent on top; otherwise the Mac's tab order.
+        ForEach(worktree.tabs.sortedByActivity) { tab in
           Button {
             store.send(.openTab(tab))
           } label: {
