@@ -48,6 +48,8 @@ struct RemoteAppFeature {
     var pendingOpen: PendingOpen?
     /// The pending new tab runs Claude Code: open it as chat, not a terminal.
     var pendingOpenAsChat = false
+    /// Reports and breadcrumbs go to the Mac once per foreground session.
+    var diagnosticsShipped = false
     @Presents var destination: Destination.State?
     /// Native view of a tab running Claude Code (instead of its terminal).
     @Presents var chat: ClaudeChatFeature.State?
@@ -118,6 +120,7 @@ struct RemoteAppFeature {
     case pushTokenReceived(token: String, deviceName: String)
     case pushRegistered(String)
     case pushTapped(RemotePushPayload)
+    case diagnosticsShipped(Int)
     case destination(PresentationAction<Destination.Action>)
     case chat(PresentationAction<ClaudeChatFeature.Action>)
 
@@ -134,6 +137,7 @@ struct RemoteAppFeature {
   }
 
   @Dependency(\.remoteClient) var remoteClient
+  @Dependency(\.diagnosticsShipper) var diagnosticsShipper
   @Dependency(\.continuousClock) var clock
   @Dependency(\.uuid) var uuid
 
@@ -167,11 +171,14 @@ struct RemoteAppFeature {
             .run { _ in await remoteClient.disconnect() }
           )
         }
+        state.diagnosticsShipped = false
         return state.host.isComplete ? startPolling(&state) : .none
 
       case .refresh:
         guard state.host.isComplete else { return .none }
-        if state.snapshot == nil { state.connection = .connecting }
+        // Keep a failure on screen while retrying; flipping back to "connecting"
+        // every poll hid why it failed behind an endless spinner.
+        if state.snapshot == nil, state.connection == .idle { state.connection = .connecting }
         let host = state.host
         return .run { send in
           await send(.snapshotResponse(Result { try await remoteClient.snapshot(host) }))
@@ -179,6 +186,9 @@ struct RemoteAppFeature {
         .cancellable(id: CancelID.snapshot, cancelInFlight: true)
 
       case .snapshotResponse(.success(let snapshot)):
+        if state.connection != .connected {
+          DiagnosticsStore.log("app", "connected to \(snapshot.hostName) (protocol \(snapshot.protocolVersion))")
+        }
         state.snapshot = snapshot
         state.connection = .connected
         state.lastUpdated = snapshot.generatedAt
@@ -187,10 +197,18 @@ struct RemoteAppFeature {
           state.selectedWorktreeID = nil
         }
         resolvePendingOpen(&state)
-        return registerPushIfNeeded(state)
+        return .merge(registerPushIfNeeded(state), shipDiagnosticsIfNeeded(&state))
 
       case .snapshotResponse(.failure(let error)):
-        state.connection = .failed(error.localizedDescription)
+        let message = error.localizedDescription
+        if state.connection != .failed(message) {
+          DiagnosticsStore.log("app", "snapshot failed: \(message)")
+        }
+        state.connection = .failed(message)
+        return .none
+
+      case .diagnosticsShipped(let count):
+        if count > 0 { DiagnosticsStore.log("diagnostics", "sent \(count) file(s) to the Mac") }
         return .none
 
       case .selectWorktree(let id):
@@ -334,6 +352,18 @@ struct RemoteAppFeature {
     let host = state.host
     return .run { send in
       await send(.commandFinished(Result { try await remoteClient.run(command, host) }))
+    }
+  }
+
+  private func shipDiagnosticsIfNeeded(_ state: inout State) -> Effect<Action> {
+    guard !state.diagnosticsShipped else { return .none }
+    state.diagnosticsShipped = true
+    let host = state.host
+    return .run { [diagnosticsShipper, remoteClient] send in
+      let count = await diagnosticsShipper.ship(device: UIDeviceInfo.folderName, commands: host.commands) {
+        _ = try await remoteClient.run($0, host)
+      }
+      await send(.diagnosticsShipped(count))
     }
   }
 

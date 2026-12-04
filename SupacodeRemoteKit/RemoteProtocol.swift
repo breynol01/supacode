@@ -316,6 +316,60 @@ public struct RemotePushPayload: Codable, Equatable, Sendable {
   }
 }
 
+// MARK: - Diagnostics.
+
+/// One step of a connection check, on the phone or the Mac. The CLI writes the
+/// same JSON by hand (`supacode remote doctor --json`), so keep the keys stable.
+public struct RemoteDoctorCheck: Codable, Equatable, Identifiable, Sendable {
+  public enum Status: String, Codable, Sendable {
+    case pass
+    case warn
+    case fail
+    /// Not run, because an earlier step it depends on failed.
+    case skip
+  }
+
+  public var id: String
+  public var title: String
+  public var status: Status
+  /// What was found, e.g. "Connection refused on port 22".
+  public var detail: String
+  /// What to do about a warning or failure; empty when nothing is needed.
+  public var hint: String
+
+  public init(id: String, title: String, status: Status, detail: String, hint: String = "") {
+    self.id = id
+    self.title = title
+    self.status = status
+    self.detail = detail
+    self.hint = hint
+  }
+}
+
+public struct RemoteDoctorReport: Codable, Equatable, Sendable {
+  public var checks: [RemoteDoctorCheck]
+
+  public init(checks: [RemoteDoctorCheck]) {
+    self.checks = checks
+  }
+
+  /// Plain text for pasting into an issue or a chat.
+  public static func text(for checks: [RemoteDoctorCheck]) -> String {
+    checks.map { check in
+      let mark =
+        switch check.status {
+        case .pass: "✓"
+        case .warn: "!"
+        case .fail: "✗"
+        case .skip: "–"
+        }
+      var line = "\(mark) \(check.title): \(check.detail)"
+      if !check.hint.isEmpty { line += "\n    → \(check.hint)" }
+      return line
+    }.joined(separator: "\n")
+  }
+}
+
 // MARK: - Coding.
 
 public enum RemoteCoding {

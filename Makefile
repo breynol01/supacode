@@ -47,7 +47,7 @@ TEST_RESULT_BUNDLE := build/supacode-tests.xcresult
 SELECT_DEVELOPER_DIR = DEVELOPER_DIR="$$(./scripts/select-developer-dir.sh)"; export DEVELOPER_DIR
 
 .DEFAULT_GOAL := help
-.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream
+.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream testflight
 
 ifdef CI
 TUIST_INSTALL_FLAGS := --force-resolved-versions
@@ -134,6 +134,12 @@ test-ios: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Run Supacode Remote's reducer 
 # IOS_SIMULATOR_ID also takes a cable-connected device's UDID.
 IOS_UI_DESTINATION = $(if $(IOS_SIMULATOR_ID),id=$(IOS_SIMULATOR_ID),platform=iOS Simulator$(comma)name=$(IOS_SIMULATOR))
 comma := ,
+# Fork (remote companion): checks a Release build (self-test, swift-atomics
+# link, push entitlement) and uploads it to TestFlight. See the script header
+# for the App Store Connect key variables; SKIP_UPLOAD=1 runs the checks only.
+testflight: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Check and upload Supacode Remote to TestFlight
+	@$(SELECT_DEVELOPER_DIR); ./scripts/remote-testflight.sh
+
 test-ios-ui: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Run Supacode Remote's UI tests against a fake Mac
 	$(SELECT_DEVELOPER_DIR); \
 	bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/FakeMacUITests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
