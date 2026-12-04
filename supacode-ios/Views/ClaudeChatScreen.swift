@@ -103,7 +103,7 @@ struct ClaudeChatScreen: View {
       }
       pills
       HStack(alignment: .bottom, spacing: 8) {
-        TextField("Message Claude", text: $store.draft, axis: .vertical)
+        TextField(store.isAsking ? "Answer Claude's question first" : "Message Claude", text: $store.draft, axis: .vertical)
           .lineLimit(1...6)
           .focused($composerFocused)
           .textInputAutocapitalization(.sentences)
@@ -141,7 +141,7 @@ struct ClaudeChatScreen: View {
             systemImage: Self.icon(for: store.mode)
           )
         }
-        .disabled(store.isSwitchingMode)
+        .disabled(store.isSwitchingMode || store.isAsking)
         .accessibilityIdentifier("pill-mode")
 
         Menu {
@@ -151,6 +151,7 @@ struct ClaudeChatScreen: View {
         } label: {
           Pill(title: Self.modelName(store.transcript.model), systemImage: "cpu")
         }
+        .disabled(store.isAsking)
         .accessibilityIdentifier("pill-model")
 
         if store.isBusy {
@@ -163,9 +164,13 @@ struct ClaudeChatScreen: View {
         Button { store.send(.slashCommand("/compact")) } label: {
           Pill(title: "Compact", systemImage: "rectangle.compress.vertical")
         }
+        .disabled(store.isAsking)
+        .accessibilityIdentifier("pill-compact")
         Button { confirmClear = true } label: {
           Pill(title: "Clear", systemImage: "eraser")
         }
+        .disabled(store.isAsking)
+        .accessibilityIdentifier("pill-clear")
       }
       .padding(.vertical, 2)
     }
@@ -400,11 +405,13 @@ private struct Pill: View {
   let title: String
   let systemImage: String
   var tint: Color = .primary
+  @Environment(\.isEnabled) private var isEnabled
 
   var body: some View {
     Label(title, systemImage: systemImage)
       .font(.footnote.weight(.medium))
       .foregroundStyle(tint)
+      .opacity(isEnabled ? 1 : 0.35)
       .padding(.horizontal, 12)
       .padding(.vertical, 7)
       .glassEffect(.regular.interactive(), in: .capsule)
