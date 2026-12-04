@@ -143,8 +143,9 @@ for step in build-app lint test; do
 done
 
 if [ $install -eq 1 ]; then
-  log "installing to /Applications"
-  make install-dev-build > "$(logfile install)" 2>&1 || { log "install failed; see $(logfile install)"; exit 3; }
+  # Installs a Release build; the Debug build above is only for lint/test (#13).
+  log "building Release and installing to /Applications"
+  bash .fork/install-release.sh > "$(logfile install)" 2>&1 || { log "install failed; see $(logfile install)"; exit 3; }
 fi
 if [ $push -eq 1 ]; then
   # Each ref is forced only if origin still holds what preflight saw.
