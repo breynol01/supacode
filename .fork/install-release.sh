@@ -6,6 +6,8 @@
 # Settings > License after the first Release install.
 # Usage: bash .fork/install-release.sh [--no-install]   (run from the repo root)
 # Honors XCODEBUILD_FLAGS (sync.sh sets it to sign with Apple Development).
+# Stamps SupacodeReleaseDay like upstream's release CI does. Without it the
+# license reads "Updates expired" and every new worktree spends a free creation.
 set -euo pipefail
 install=1
 [ "${1:-}" = "--no-install" ] && install=0
@@ -20,9 +22,20 @@ derived="$PWD/.build/DerivedData"
 rm -f .build/.tuist-generated-stamps/development .build/.tuist-generated-stamps/development-release
 make "$PWD/.build/.tuist-generated-stamps/development-release"
 
+# Release day = the UTC day upstream tagged the release this tree is based on,
+# which is the day upstream's CI stamps into its own build of that version.
+release_tag="$(git describe --tags --abbrev=0 --match 'v[0-9]*' 2>/dev/null || true)"
+if [ -n "$release_tag" ]; then
+  release_day="$(TZ=UTC git log -1 --date=format-local:%Y-%m-%d --format=%cd "$release_tag^{commit}")"
+else
+  release_day="$(date -u +%Y-%m-%d)"
+fi
+log "SupacodeReleaseDay=$release_day (${release_tag:-no release tag; using today})"
+
 # shellcheck disable=SC2086  # XCODEBUILD_FLAGS is a flag list by design
 eval xcodebuild -workspace "\"$workspace\"" -scheme supacode -configuration Release \
-  -derivedDataPath "\"$derived\"" build -skipMacroValidation ${XCODEBUILD_FLAGS:-}
+  -derivedDataPath "\"$derived\"" build -skipMacroValidation \
+  SUPACODE_RELEASE_DAY="$release_day" ${XCODEBUILD_FLAGS:-}
 
 settings="$(xcodebuild -workspace "$workspace" -scheme supacode -configuration Release \
   -derivedDataPath "$derived" -showBuildSettings -json 2>/dev/null)"
@@ -40,6 +53,7 @@ for key in PostHogAPIKey SentryDSN; do
   [ -z "$(pb "$key")" ] || { log "FAIL: $key is set in $plist; telemetry must stay blank"; fail=1; }
 done
 [ "$(pb SUEnableAutomaticChecks)" = "false" ] || { log "FAIL: SUEnableAutomaticChecks is not false"; fail=1; }
+[ "$(pb SupacodeReleaseDay)" = "$release_day" ] || { log "FAIL: SupacodeReleaseDay is '$(pb SupacodeReleaseDay)', expected $release_day"; fail=1; }
 [ $fail -eq 0 ] || exit 1
 log "Release build OK: $app"
 
