@@ -10,4 +10,6 @@ This checkout is a personal fork. Everything above is upstream's guidance and st
 - Commits carry the AI co-author trailer. When a branch is offered upstream, rewrite it to drop the trailer, per upstream's rule above.
 - Build on Supacode's existing mechanisms (OSC 7501 program status, `AgentPresenceFeature`, the `TabContent` layer, the sidebar row snapshot) before adding parallel heuristics.
 - Before `make test`, clear `.build/.tuist-generated-stamps/development`; otherwise the test runner hangs.
+- A fork feature ships only once its branch is listed in `.fork/branches.txt` (merged into `personal`). A PR against `main` never ships; promote the work to a `fork/*` branch instead.
+- Don't strip or bypass license gating (`Features/License`, `LicenseBuild.isEnforced`). The fork owner holds a paid Supacode license, so fork builds are licensed, not cracked.
 - Record durable decisions in `MEMORY.md`.
