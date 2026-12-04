@@ -144,6 +144,20 @@ public struct RemoteWorktree: Codable, Equatable, Identifiable, Sendable {
   public var needsAttention: Bool {
     agents.contains { $0.activity == .awaitingInput || $0.activity == .error }
   }
+
+  /// Belongs in the companion's Active section, mirroring the Mac sidebar's
+  /// `SidebarActiveClassification`: any agent (idle included), an error, or
+  /// commands left running. The Mac's unread signal isn't on the wire.
+  public var isActive: Bool { activityRank != nil }
+
+  /// Sort key for the Active section: 0 needs you, 1 working, 2 idle agent or
+  /// background commands; `nil` when the worktree isn't active.
+  public var activityRank: Int? {
+    guard status != .archived else { return nil }
+    if needsAttention || hasError { return 0 }
+    if let rank = RemoteAgent.rank(agents) { return rank }
+    return backgroundCommands.isEmpty ? nil : 2
+  }
 }
 
 public struct RemoteTab: Codable, Equatable, Identifiable, Sendable {
@@ -177,6 +191,18 @@ public struct RemoteTab: Codable, Equatable, Identifiable, Sendable {
     self.surfaceID = surfaceID
     self.agents = agents
   }
+
+  /// Sort key putting agent tabs first: 0 needs you, 1 working, 2 idle, 3 no agent.
+  public var activityRank: Int { RemoteAgent.rank(agents) ?? 3 }
+}
+
+extension [RemoteTab] {
+  /// Agent tabs first by urgency; the Mac's tab order within each group.
+  public var sortedByActivity: [RemoteTab] {
+    enumerated()
+      .sorted { ($0.element.activityRank, $0.offset) < ($1.element.activityRank, $1.offset) }
+      .map(\.element)
+  }
 }
 
 public struct RemoteAgent: Codable, Equatable, Hashable, Sendable {
@@ -198,6 +224,17 @@ public struct RemoteAgent: Codable, Equatable, Hashable, Sendable {
     self.agent = agent
     self.displayName = displayName
     self.activity = activity
+  }
+
+  /// Most urgent rank among `agents`: 0 needs you, 1 working, 2 idle; `nil` when empty.
+  public static func rank(_ agents: [RemoteAgent]) -> Int? {
+    agents.map { agent in
+      switch agent.activity {
+      case .awaitingInput, .error: 0
+      case .busy, .compacting: 1
+      case .idle: 2
+      }
+    }.min()
   }
 }
 

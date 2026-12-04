@@ -3,7 +3,8 @@ import XCTest
 /// Drives Supacode Remote against the in-memory `FakeMac` (see
 /// `supacode-ios/App/UITestSupport.swift`). Deterministic: no SSH, no Mac.
 ///
-/// Fake fixture: repository `demo-repo` with worktrees `main` (tab `zsh`) and
+/// Fake fixture: repository `demo-repo` with worktrees `main` (tab `zsh`),
+/// `working-y` (tabs `shell`, then `Busy Agent` with a working agent) and
 /// `feature-x` (tab `Claude Code`, agent waiting for input).
 @MainActor
 final class FakeMacUITests: XCTestCase {
@@ -19,7 +20,32 @@ final class FakeMacUITests: XCTestCase {
 
   func testListShowsWorktreesAndAgentStatus() {
     XCTAssertTrue(app.staticTexts["feature-x"].exists)
-    XCTAssertTrue(app.staticTexts["Claude Code is waiting for you"].exists)
+    XCTAssertTrue(app.staticTexts["demo-repo · Claude Code is waiting for you"].exists)
+  }
+
+  /// Active worktrees float into a top section, most urgent first; idle ones
+  /// stay under their repository.
+  func testActiveWorktreesAreOnTopByUrgency() {
+    let active = app.staticTexts["active-section"]
+    XCTAssertTrue(active.exists, "no Active section")
+    let waiting = app.staticTexts["feature-x"]
+    let working = app.staticTexts["working-y"]
+    let main = app.staticTexts["main"]
+    let repoHeader = app.staticTexts["demo-repo"]
+    XCTAssertTrue(working.exists)
+    XCTAssertLessThan(active.frame.minY, waiting.frame.minY)
+    XCTAssertLessThan(waiting.frame.minY, working.frame.minY, "needs-you should sort above working")
+    XCTAssertLessThan(working.frame.minY, repoHeader.frame.minY, "active rows should sit above the repo section")
+    XCTAssertLessThan(repoHeader.frame.minY, main.frame.minY, "main should stay under its repo")
+  }
+
+  func testAgentTabIsListedFirst() {
+    openWorktree("working-y")
+    // Prefix match: an agent tab's label also carries its "Claude Code · Working" line.
+    let agentTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Busy Agent")).firstMatch
+    let shell = app.buttons["shell"]
+    XCTAssertTrue(agentTab.waitForExistence(timeout: 5))
+    XCTAssertLessThan(agentTab.frame.minY, shell.frame.minY, "the agent tab should come first")
   }
 
   func testCreateWorktreeOpensIt() {
