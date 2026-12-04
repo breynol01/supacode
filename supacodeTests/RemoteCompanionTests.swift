@@ -45,15 +45,60 @@ struct RemoteCompanionTests {
     let surface = UUID()
     let other = UUID()
     let start = Date(timeIntervalSince1970: 1_000)
-    let firstSend = tracker.claimSend(surfaceID: surface, now: start)
-    let tooSoon = tracker.claimSend(surfaceID: surface, now: start.addingTimeInterval(5))
-    let otherSurface = tracker.claimSend(surfaceID: other, now: start.addingTimeInterval(5))
+    let firstSend = tracker.claimSend(surfaceID: surface, kind: .awaitingInput, now: start)
+    let tooSoon = tracker.claimSend(surfaceID: surface, kind: .awaitingInput, now: start.addingTimeInterval(5))
+    let otherSurface = tracker.claimSend(surfaceID: other, kind: .awaitingInput, now: start.addingTimeInterval(5))
     let afterWindow = tracker.claimSend(
-      surfaceID: surface, now: start.addingTimeInterval(RemotePushTracker.dedupeWindow))
+      surfaceID: surface, kind: .awaitingInput, now: start.addingTimeInterval(RemotePushTracker.dedupeWindow))
     #expect(firstSend)
     #expect(!tooSoon)
     #expect(otherSurface)
     #expect(afterWindow)
+  }
+
+  @Test func promptAndItsTerminalNotificationAreOnePush() {
+    var tracker = RemotePushTracker()
+    let surface = UUID()
+    let start = Date(timeIntervalSince1970: 1_000)
+    let agentPush = tracker.claimSend(surfaceID: surface, kind: .awaitingInput, now: start)
+    let forwarded = tracker.claimSend(surfaceID: surface, kind: .notification, now: start.addingTimeInterval(1))
+    #expect(agentPush)
+    #expect(!forwarded)
+  }
+
+  @Test func finishedIsNotSwallowedByTheQuicklyAnsweredPrompt() {
+    var tracker = RemotePushTracker()
+    let surface = UUID()
+    let start = Date(timeIntervalSince1970: 1_000)
+    let prompt = tracker.claimSend(surfaceID: surface, kind: .awaitingInput, now: start)
+    let finished = tracker.claimSend(surfaceID: surface, kind: .finished, now: start.addingTimeInterval(8))
+    let finishedAgain = tracker.claimSend(surfaceID: surface, kind: .finished, now: start.addingTimeInterval(9))
+    #expect(prompt)
+    #expect(finished)
+    #expect(!finishedAgain)
+  }
+
+  @Test func surfacesWithAnAgentAreKnownUntilTheAgentGoes() {
+    var tracker = RemotePushTracker()
+    let surface = UUID()
+    #expect(!tracker.hasAgent(surfaceID: surface))
+    _ = tracker.transition(surfaceID: surface, current: .awaitingInput)
+    #expect(tracker.hasAgent(surfaceID: surface))
+    _ = tracker.transition(surfaceID: surface, current: nil)
+    #expect(!tracker.hasAgent(surfaceID: surface))
+  }
+
+  @Test func forgetClearsEverySendSlotForTheSurface() {
+    var tracker = RemotePushTracker()
+    let surface = UUID()
+    let start = Date(timeIntervalSince1970: 1_000)
+    _ = tracker.claimSend(surfaceID: surface, kind: .awaitingInput, now: start)
+    _ = tracker.claimSend(surfaceID: surface, kind: .finished, now: start)
+    tracker.forget(surfaceID: surface)
+    let prompt = tracker.claimSend(surfaceID: surface, kind: .awaitingInput, now: start.addingTimeInterval(1))
+    let finished = tracker.claimSend(surfaceID: surface, kind: .finished, now: start.addingTimeInterval(1))
+    #expect(prompt)
+    #expect(finished)
   }
 
   @Test func headlinePicksTheMostUrgentActivity() {

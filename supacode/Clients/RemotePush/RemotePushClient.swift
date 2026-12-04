@@ -96,6 +96,12 @@ private actor RemotePushService {
   }
 
   func terminalNotification(_ notification: RemotePushClient.TerminalNotification) async {
+    // A surface with a known agent already gets the agent-activity push for this
+    // event, and Claude Code re-sends "waiting for your input" a minute later,
+    // outside the dedupe window. Prefer the agent push and drop the forward (#14),
+    // unless the user turned agent prompt pushes off and relies on this one.
+    @Shared(.remoteSettings) var settings
+    if settings.pushOnAwaitingInput, tracker.hasAgent(surfaceID: notification.surfaceID) { return }
     let title = notification.worktreeName.map { "\($0): \(notification.title)" } ?? notification.title
     let alert = APNsRequestBuilder.Alert(
       title: title,
@@ -123,7 +129,7 @@ private actor RemotePushService {
   private func deliver(_ alert: APNsRequestBuilder.Alert, surfaceID: UUID) async {
     @Shared(.remoteSettings) var settings
     guard settings.pushEnabled, settings.wantsPush(for: alert.payload.kind) else { return }
-    guard tracker.claimSend(surfaceID: surfaceID, now: Date()) else { return }
+    guard tracker.claimSend(surfaceID: surfaceID, kind: alert.payload.kind, now: Date()) else { return }
     if case .failure(let error) = await send(alert, ignoringAwayRule: false) {
       Self.logger.warning("Remote push failed: \(error.message)")
     }

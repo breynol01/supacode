@@ -9,10 +9,39 @@ import SupacodeRemoteKit
 nonisolated struct RemotePushTracker: Equatable, Sendable {
   /// Most urgent activity per surface at the last update; absent = no agent record.
   private(set) var lastActivity: [UUID: RemoteAgent.Activity] = [:]
-  private(set) var lastSentAt: [UUID: Date] = [:]
+  private(set) var lastSentAt: [SendKey: Date] = [:]
 
-  /// A second push for the same surface inside this window is dropped.
+  /// A second push of the same class for the same surface inside this window is dropped.
   static let dedupeWindow: TimeInterval = 20
+
+  /// What a push is about, for deduplication. A permission prompt reaches the Mac twice,
+  /// as the agent's `awaitingInput` edge and as Claude Code's terminal notification, so
+  /// both are one `attention` event. `finished` and `error` are separate events and
+  /// keep their own slots, so a prompt answered quickly can't swallow the `finished`
+  /// push that follows it (#14).
+  enum SendClass: Hashable, Sendable {
+    case attention, finished, error, other
+  }
+
+  struct SendKey: Hashable, Sendable {
+    var surfaceID: UUID
+    var sendClass: SendClass
+  }
+
+  static func sendClass(for kind: RemotePushPayload.Kind) -> SendClass {
+    switch kind {
+    case .awaitingInput, .notification: .attention
+    case .finished: .finished
+    case .error: .error
+    case .test: .other
+    }
+  }
+
+  /// True when `surfaceID` has a live agent record, so its agent-activity pushes
+  /// already cover what the terminal notification would say.
+  func hasAgent(surfaceID: UUID) -> Bool {
+    lastActivity[surfaceID] != nil
+  }
 
   /// Records `current` for `surfaceID` and returns the push kind its change
   /// warrants, if any.
@@ -36,19 +65,21 @@ nonisolated struct RemotePushTracker: Equatable, Sendable {
     return nil
   }
 
-  /// Claims the per-surface send slot. Pushes without a surface (tests) always pass.
-  mutating func claimSend(surfaceID: UUID?, now: Date) -> Bool {
+  /// Claims the send slot for `kind`'s class on `surfaceID`. Pushes without a surface
+  /// (tests) always pass.
+  mutating func claimSend(surfaceID: UUID?, kind: RemotePushPayload.Kind, now: Date) -> Bool {
     guard let surfaceID else { return true }
-    if let last = lastSentAt[surfaceID], now.timeIntervalSince(last) < Self.dedupeWindow {
+    let key = SendKey(surfaceID: surfaceID, sendClass: Self.sendClass(for: kind))
+    if let last = lastSentAt[key], now.timeIntervalSince(last) < Self.dedupeWindow {
       return false
     }
-    lastSentAt[surfaceID] = now
+    lastSentAt[key] = now
     return true
   }
 
   mutating func forget(surfaceID: UUID) {
     lastActivity.removeValue(forKey: surfaceID)
-    lastSentAt.removeValue(forKey: surfaceID)
+    lastSentAt = lastSentAt.filter { $0.key.surfaceID != surfaceID }
   }
 
   /// The most urgent of several agents' activities on one surface.
