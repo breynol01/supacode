@@ -14,6 +14,14 @@ struct RemoteSettingsFeature {
     var pinnedFingerprint: String?
     var status: Status?
     var isWorking = false
+    /// Connection check results, in the order they ran.
+    var doctorChecks: [RemoteDoctorCheck] = []
+    var isDoctorRunning = false
+    var diagnosticsStatus: String?
+
+    var doctorReport: String {
+      "Supacode Remote \(DiagnosticsStore.buildDescription)\n" + RemoteDoctorReport.text(for: doctorChecks)
+    }
 
     enum Status: Equatable {
       case success(String)
@@ -49,6 +57,11 @@ struct RemoteSettingsFeature {
     case resetIdentityTapped
     case connectionTested(Result<String, any Error>)
     case pushTested(Result<String, any Error>)
+    case runDoctorTapped
+    case doctorCheck(RemoteDoctorCheck)
+    case doctorFinished
+    case sendDiagnosticsTapped
+    case diagnosticsSent(Int)
     case delegate(Delegate)
 
     @CasePathable
@@ -63,6 +76,10 @@ struct RemoteSettingsFeature {
   }
 
   @Dependency(\.remoteClient) var remoteClient
+  @Dependency(\.connectionDoctor) var connectionDoctor
+  @Dependency(\.diagnosticsShipper) var diagnosticsShipper
+
+  private enum CancelID { case doctor }
 
   var body: some ReducerOf<Self> {
     BindingReducer()
@@ -102,7 +119,8 @@ struct RemoteSettingsFeature {
                 let snapshot = try await remoteClient.snapshot(host)
                 let worktrees = snapshot.repositories.reduce(0) { $0 + $1.worktrees.count }
                 // With two addresses, say which one answered.
-                let via = host.candidateHosts.count > 1 ? await remoteClient.connectedHost().map { " via \($0)" } ?? "" : ""
+                let via =
+                  host.candidateHosts.count > 1 ? await remoteClient.connectedHost().map { " via \($0)" } ?? "" : ""
                 return
                   "Connected to \(snapshot.hostName)\(via): \(snapshot.repositories.count) repositories, \(worktrees) worktrees."
               }
@@ -144,6 +162,53 @@ struct RemoteSettingsFeature {
       case .connectionTested(.failure(let error)), .pushTested(.failure(let error)):
         state.isWorking = false
         state.status = .failure(error.localizedDescription)
+        return .none
+
+      case .runDoctorTapped:
+        state.$host.withLock { $0 = state.draft }
+        state.doctorChecks = []
+        state.isDoctorRunning = true
+        let host = state.draft
+        DiagnosticsStore.log("doctor", "started")
+        return .run { send in
+          for await check in connectionDoctor.run(host) {
+            await send(.doctorCheck(check))
+          }
+          await send(.doctorFinished)
+        }
+        .cancellable(id: CancelID.doctor, cancelInFlight: true)
+
+      case .doctorCheck(let check):
+        state.doctorChecks.append(check)
+        if check.status == .fail || check.status == .warn {
+          DiagnosticsStore.log("doctor", "\(check.status.rawValue) \(check.title): \(check.detail)")
+        }
+        return .none
+
+      case .doctorFinished:
+        state.isDoctorRunning = false
+        state.pinnedFingerprint = State.fingerprint(for: state.draft)
+        return .none
+
+      case .sendDiagnosticsTapped:
+        state.diagnosticsStatus = "Sending…"
+        let host = state.host
+        let report = state.doctorChecks.isEmpty ? nil : Data(state.doctorReport.utf8)
+        return .run { [diagnosticsShipper, remoteClient] send in
+          if let report {
+            DiagnosticsStore.savePending(report, name: DiagnosticsStore.timestampedName("doctor", extension: "txt"))
+          }
+          let count = await diagnosticsShipper.ship(device: UIDeviceInfo.folderName, commands: host.commands) {
+            _ = try await remoteClient.run($0, host)
+          }
+          await send(.diagnosticsSent(count))
+        }
+
+      case .diagnosticsSent(let count):
+        state.diagnosticsStatus =
+          count == 0
+          ? "Nothing reached the Mac. Run the connection check."
+          : "Sent \(count) file(s) to ~/Library/Logs/SupacodeRemote/\(UIDeviceInfo.folderName) on the Mac."
         return .none
 
       case .delegate:
