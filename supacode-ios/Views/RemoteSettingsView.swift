@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import SupacodeRemoteKit
 import SwiftUI
 
 struct RemoteSettingsView: View {
@@ -81,6 +82,8 @@ struct RemoteSettingsView: View {
         } footer: {
           Text("Pushes need an APNs key configured in Supacode → Settings → Remote Access on the Mac.")
         }
+
+        DiagnosticsSection(store: store)
       }
       .navigationTitle("Settings")
       .navigationBarTitleDisplayMode(.inline)
@@ -94,6 +97,81 @@ struct RemoteSettingsView: View {
         }
       }
       .task { await store.send(.task).finish() }
+    }
+  }
+}
+
+/// Connection check, sending reports to the Mac, and a deliberate test crash.
+private struct DiagnosticsSection: View {
+  @Bindable var store: StoreOf<RemoteSettingsFeature>
+
+  var body: some View {
+    Section {
+      Button("Check Connection", systemImage: "stethoscope") { store.send(.runDoctorTapped) }
+        .disabled(store.isDoctorRunning)
+      ForEach(store.doctorChecks) { check in
+        DoctorCheckRow(check: check)
+      }
+      if store.isDoctorRunning { ProgressView() }
+      if !store.doctorChecks.isEmpty, !store.isDoctorRunning {
+        Button("Copy Report", systemImage: "doc.on.doc") { UIPasteboard.general.string = store.doctorReport }
+      }
+      Button("Send Diagnostics to Mac", systemImage: "arrow.up.doc") { store.send(.sendDiagnosticsTapped) }
+        .disabled(!store.savedHost.isComplete)
+      if let status = store.diagnosticsStatus {
+        Text(status).font(.footnote).foregroundStyle(.secondary)
+      }
+      DisclosureGroup("Developer") {
+        LabeledContent("Build", value: DiagnosticsStore.buildDescription)
+        Button("Crash Now (test crash reports)", role: .destructive) {
+          DiagnosticsStore.log("developer", "test crash requested")
+          DiagnosticsStore.flush()
+          fatalError("Test crash from Settings → Diagnostics")
+        }
+      }
+    } header: {
+      Text("Diagnostics")
+    } footer: {
+      Text(
+        "Crash reports and the connection log go to the Mac automatically after each connection. On the Mac: supacode remote doctor, supacode remote diagnostics list."
+      )
+    }
+  }
+}
+
+private struct DoctorCheckRow: View {
+  let check: RemoteDoctorCheck
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      Label {
+        Text(check.title).font(.subheadline.weight(.medium))
+      } icon: {
+        Image(systemName: symbol).foregroundStyle(color)
+      }
+      Text(check.detail).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+      if !check.hint.isEmpty {
+        Text(check.hint).font(.caption).foregroundStyle(color)
+      }
+    }
+    .accessibilityIdentifier("doctor-\(check.id)")
+  }
+
+  private var symbol: String {
+    switch check.status {
+    case .pass: "checkmark.circle.fill"
+    case .warn: "exclamationmark.triangle.fill"
+    case .fail: "xmark.octagon.fill"
+    case .skip: "minus.circle"
+    }
+  }
+
+  private var color: Color {
+    switch check.status {
+    case .pass: .green
+    case .warn: .orange
+    case .fail: .red
+    case .skip: .secondary
     }
   }
 }

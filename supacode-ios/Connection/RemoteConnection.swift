@@ -48,19 +48,25 @@ actor RemoteConnection {
     let identity = try SSHIdentity.loadOrCreate()
     var primaryError: (any Error)?
     for host in config.candidateHosts {
+      let started = ContinuousClock.now
+      DiagnosticsStore.log(
+        "ssh", "dialing \(host):\(config.port) as \(config.username) (\(identity.kind.rawValue) key)")
       do {
         let newClient = try await Self.dial(host: host, config: config, identity: identity)
+        DiagnosticsStore.log("ssh", "connected to \(host) in \(started.duration(to: .now))")
         client = newClient
         connectedConfig = config
         connectedHost = host
         return newClient
       } catch SSHClientError.allAuthenticationOptionsFailed {
+        DiagnosticsStore.log("ssh", "\(host) rejected this device's key")
         // Also what sshd's StrictModes produces when the home folder or ~/.ssh is
         // writable by others: the key is listed but sshd won't read the file.
         throw RemoteConnectionError.authenticationRejected
       } catch {
         // The Mac answered and refused (pin mismatch, cancelled): say so, don't
         // quietly try another address.
+        DiagnosticsStore.log("ssh", "\(host) failed after \(started.duration(to: .now)): \(String(describing: error))")
         guard Self.shouldTryNextHost(after: error) else { throw error }
         primaryError = primaryError ?? error
       }
@@ -118,6 +124,7 @@ actor RemoteConnection {
       failure = failure ?? error.exitCode
     }
     if let failure {
+      DiagnosticsStore.log("ssh", "command exited \(failure): \(command.prefix(120))")
       let message = String(decoding: stderr, as: UTF8.self)
         .trimmingCharacters(in: .whitespacesAndNewlines)
         .replacingOccurrences(of: "Error: ", with: "")
