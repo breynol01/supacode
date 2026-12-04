@@ -1,7 +1,8 @@
 #!/bin/bash
 # Sync the fork to an upstream release: rebase each fork/* branch onto the
 # target, regenerate `personal`, build + lint + test, install, push.
-# Exit codes: 0 ok/up to date, 1 preflight, 2 rebase conflict, 3 build/lint/test failure.
+# Exit codes: 0 ok/up to date, 1 preflight, 2 rebase conflict, 3 build/lint/test failure,
+# 4 push rejected (a branch changed on origin during the sync).
 set -uo pipefail
 
 # Branch switches rewrite this file, so run from a private copy.
@@ -56,9 +57,49 @@ if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ] || [ -d "$(git rev-parse
 fi
 git config rerere.enabled true; git config rerere.autoupdate true
 
+# The push at the end forces every fork branch, so local refs must first hold
+# everything origin has: another session may have pushed since this checkout
+# last fetched. Fast-forward what's behind; stop on anything diverged.
+git fetch -q origin || { log "fetch origin failed"; exit 1; }
+current="$(git symbolic-ref -q --short HEAD)"
+leases=()
+sync_with_origin() {
+  local b="$1" remote="refs/remotes/origin/$1" local_sha remote_sha
+  if ! remote_sha="$(git rev-parse -q --verify "$remote")"; then
+    leases+=("--force-with-lease=$b:")  # must still be absent when we push
+    return 0
+  fi
+  leases+=("--force-with-lease=$b:$remote_sha")
+  if ! local_sha="$(git rev-parse -q --verify "refs/heads/$b")"; then
+    git branch -q "$b" "$remote_sha"; log "created $b from origin"; return 0
+  fi
+  [ "$local_sha" = "$remote_sha" ] && return 0
+  # personal is regenerated every sync; only the lease matters.
+  [ "$b" = personal ] && return 0
+  if ! git merge-base --is-ancestor "$local_sha" "$remote_sha"; then
+    # Ahead, or rebased (an earlier --no-push sync): fine while origin holds no
+    # commit that local lacks by patch.
+    git cherry "$local_sha" "$remote_sha" | grep -q '^+' || return 0
+    log "$b has commits on origin that local lacks; reconcile it, then re-run"
+    git cherry -v "$local_sha" "$remote_sha" | grep '^+' | sed 's/^+ /  origin only: /'
+    return 1
+  fi
+  if [ "$b" = "$current" ]; then
+    git merge -q --ff-only "$remote_sha" || return 1
+  elif ! git fetch -q origin "$b:$b" 2>/dev/null; then
+    log "$b is behind origin/$b but checked out in another worktree; update it there, then re-run"
+    return 1
+  fi
+  log "fast-forwarded $b to origin ($(git rev-parse --short "$remote_sha"))"
+}
+
+# fork/tooling first: it holds the branch list.
+sync_with_origin fork/tooling || exit 1
 branches=()
 while IFS= read -r line; do branches+=("$line"); done < <(git show fork/tooling:.fork/branches.txt | sed 's/#.*//' | awk 'NF')
 [ ${#branches[@]} -gt 0 ] || { log "no branches in .fork/branches.txt"; exit 1; }
+leases=()
+for b in "${branches[@]}" personal; do sync_with_origin "$b" || exit 1; done
 
 # --force: upstream rewrites its rolling `tip` tag; we only follow v* tags.
 git fetch -q --force upstream --tags || { log "fetch upstream failed"; exit 1; }
@@ -106,7 +147,12 @@ if [ $install -eq 1 ]; then
   make install-dev-build > "$(logfile install)" 2>&1 || { log "install failed; see $(logfile install)"; exit 3; }
 fi
 if [ $push -eq 1 ]; then
-  git push -q -f origin "${branches[@]}" personal && git push -q origin "refs/tags/$backup" 2>/dev/null
+  # Each ref is forced only if origin still holds what preflight saw.
+  if ! git push -q --atomic origin "${leases[@]}" "${branches[@]}" personal; then
+    log "push rejected: a branch changed on origin during the sync; nothing was overwritten. Re-run to pick it up."
+    exit 4
+  fi
+  git push -q origin "refs/tags/$backup" 2>/dev/null
   log "pushed branches, personal, $backup"
 fi
 git config fork.lastSynced "$target"

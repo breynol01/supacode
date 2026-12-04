@@ -47,7 +47,10 @@ A local `pre-push` hook (`.git/hooks/pre-push`, not versioned) blocks pushes tha
   - 0: synced and installed, or already up to date.
   - 2: rebase conflict. The rebase is left paused.
   - 3: build, lint or test failure.
-  - 1: preflight problem.
+  - 1: preflight problem, including a fork branch whose origin copy has commits the local one lacks (reconcile it first).
+  - 4: push rejected because a branch changed on origin during the sync. Nothing was overwritten, and the build is installed; re-run to pick up the change.
+- Preflight fetches `origin`, fast-forwards any local `fork/*` (and `fork/tooling` before reading the branch list) that's behind, and records each branch's origin SHA. The push is atomic and forces each ref only if origin still holds that SHA (`--force-with-lease`), so another session's pushes are never reverted.
+- `bash .fork/test-sync.sh` exercises that against throwaway repos (no build); run it after changing `sync.sh`.
 - `git rerere` is on, so a conflict resolved once is re-applied automatically next time.
 
 ## Resolving conflicts
