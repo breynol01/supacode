@@ -107,7 +107,8 @@ struct ClaudeChatScreen: View {
           screen: store.screen,
           freeTextChoice: store.freeTextChoice,
           reviewPlan: store.plan == nil ? nil : { store.isShowingPlan = true },
-          choose: choose
+          choose: choose,
+          submitMultiSelect: { store.send(.multiSelectSubmitTapped) }
         )
       }
       pills
@@ -399,6 +400,7 @@ private struct ChoiceCard: View {
   let freeTextChoice: Int?
   let reviewPlan: (() -> Void)?
   let choose: (ClaudeScreen.Choice) -> Void
+  let submitMultiSelect: () -> Void
   @State private var expanded: Set<Int> = []
 
   private var hasDetails: Bool { screen.choices.contains { $0.detail != nil } }
@@ -453,6 +455,17 @@ private struct ChoiceCard: View {
           choose: { choose(choice) }
         )
       }
+      if screen.isMultiSelect {
+        Button(action: submitMultiSelect) {
+          Label("Submit", systemImage: "checkmark.circle.fill")
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+        }
+        .buttonStyle(.glassProminent)
+        .disabled(!screen.choices.contains { $0.isChecked == true })
+        .accessibilityIdentifier("choice-multiselect-submit")
+      }
     }
     .padding(12)
     .frame(maxWidth: .infinity, alignment: .leading)
@@ -473,7 +486,13 @@ private struct ChoiceRow: View {
       HStack(alignment: .firstTextBaseline, spacing: 8) {
         Button(action: choose) {
           HStack(alignment: .firstTextBaseline) {
-            Text("\(choice.number)").font(.footnote.monospaced()).foregroundStyle(.secondary)
+            if let checked = choice.isChecked {
+              Image(systemName: checked ? "checkmark.square.fill" : "square")
+                .foregroundStyle(checked ? Color.accentColor : .secondary)
+                .accessibilityLabel(checked ? "Selected" : "Not selected")
+            } else {
+              Text("\(choice.number)").font(.footnote.monospaced()).foregroundStyle(.secondary)
+            }
             Text(choice.label).multilineTextAlignment(.leading)
             if isTyping {
               Image(systemName: "keyboard").font(.caption).foregroundStyle(.secondary)

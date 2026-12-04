@@ -178,6 +178,59 @@ struct ClaudeTranscriptTests {
     #expect(transcript.pendingQuestions.isEmpty)
   }
 
+  @Test func readsAMultiSelectQuestionAndItsReviewPage() {
+    let question = ClaudeScreen(lines: [
+      "────────",
+      "←  ☒ Fruits  ✔ Submit  →",
+      "Which fruits do you want?",
+      "❯ 1. [✔] Apple",
+      "         Pro: crisp; Con: mealy",
+      "  2. [ ] Banana",
+      "  3. [✔] Cherry",
+      "  4. [ ] Type something",
+      "     Submit",
+      "────────",
+      "  5. Chat about this",
+      "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ])
+    #expect(question.isMultiSelect)
+    #expect(question.prompt == "Which fruits do you want?")
+    #expect(question.choices.map(\.label) == ["Apple", "Banana", "Cherry", "Type something", "Chat about this"])
+    #expect(question.choices.map(\.isChecked) == [true, false, true, false, nil])
+    #expect(question.choices[0].detail == "Pro: crisp; Con: mealy")
+
+    // The review page has no footer hint.
+    let review = ClaudeScreen(lines: [
+      "←  ☒ Fruits  ✔ Submit  →",
+      "",
+      "Review your answers",
+      "",
+      " ● Which fruits do you want?",
+      "   → Apple, Cherry",
+      "",
+      "❯ 1. Submit answers",
+      "  2. Cancel",
+    ])
+    #expect(!review.isMultiSelect)
+    #expect(review.prompt == "Review your answers")
+    #expect(review.choices.map(\.label) == ["Submit answers", "Cancel"])
+  }
+
+  @Test func aWrappedPromptIsReadWhole() {
+    let screen = ClaudeScreen(lines: [
+      "Earlier output",
+      "",
+      "You picked A and C, then chose to clarify instead of submitting. What do",
+      "you want to clarify?",
+      "",
+      "❯ 1. Just testing",
+      "  2. Question was unclear",
+      "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ])
+    #expect(
+      screen.prompt == "You picked A and C, then chose to clarify instead of submitting. What do you want to clarify?")
+  }
+
   @Test func numberedOutputWithoutAPromptIsNotAChoice() {
     let screen = ClaudeScreen(lines: ["Steps:", "1. Build", "2. Test", "  ⏵⏵ accept edits on (shift+tab to cycle)"])
     #expect(screen.choices.isEmpty)
@@ -192,6 +245,9 @@ struct ClaudeTranscriptTests {
     #expect(
       commands.claudeKey(surfaceID: "S", key: .shiftTab)
         == "'/bin/supacode' 'remote' 'input' '--surface' 'S' '--key' 'shift-tab'")
+    #expect(
+      commands.claudeKey(surfaceID: "S", key: .right)
+        == "'/bin/supacode' 'remote' 'input' '--surface' 'S' '--key' 'right'")
     #expect(
       commands.claudeSession(surfaceID: "S", since: 42)
         == "'/bin/supacode' 'remote' 'claude' '--surface' 'S' '--since' '42'")

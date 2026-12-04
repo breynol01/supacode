@@ -477,12 +477,15 @@ public struct ClaudeScreen: Equatable, Sendable {
     /// The option's description: the lines indented under it on screen, or
     /// the exact text from the transcript (see `withDetails(from:)`).
     public var detail: String?
+    /// A multi-select option's checkbox (`[ ]` / `[✔]`); nil on a single-choice prompt.
+    public var isChecked: Bool?
     public var id: Int { number }
 
-    public init(number: Int, label: String, detail: String? = nil) {
+    public init(number: Int, label: String, detail: String? = nil, isChecked: Bool? = nil) {
       self.number = number
       self.label = label
       self.detail = detail
+      self.isChecked = isChecked
     }
 
     /// Picking it opens a text field ("Type something", "Tell Claude what to
@@ -500,6 +503,10 @@ public struct ClaudeScreen: Equatable, Sendable {
   public var choices: [Choice]
   /// The prompt is `ExitPlanMode`'s "Would you like to proceed?".
   public var isPlanApproval: Bool
+
+  /// Options are checkboxes: a digit toggles one, and Submit (→) moves on to
+  /// Claude's "Review your answers" page.
+  public var isMultiSelect: Bool { choices.contains { $0.isChecked != nil } }
 
   public init(
     mode: ClaudeMode? = nil,
@@ -533,7 +540,11 @@ public struct ClaudeScreen: Equatable, Sendable {
     choices = []
     isPlanApproval = false
     let hints = tail.suffix(8).map { $0.lowercased() }
-    guard hints.contains(where: { line in Self.choosingHints.contains { line.contains($0) } }) else { return }
+    // The multi-select review page ("Submit answers / Cancel") has no footer hint.
+    let isReview = tail.suffix(12).contains { $0.lowercased() == Self.reviewHeading }
+    guard isReview || hints.contains(where: { line in Self.choosingHints.contains { line.contains($0) } }) else {
+      return
+    }
     var firstChoiceIndex: Int?
     // Column of the current choice's number; deeper-indented lines under it
     // are its description.
@@ -568,10 +579,10 @@ public struct ClaudeScreen: Equatable, Sendable {
       }
     }
     flushDetail()
-    if let first = firstChoiceIndex {
-      prompt = tail[..<first].reversed().first { line in
-        !line.isEmpty && !line.allSatisfy { "─━-═".contains($0) } && Self.choice(line) == nil
-      }
+    if isReview, !choices.isEmpty {
+      prompt = "Review your answers"
+    } else if let first = firstChoiceIndex {
+      prompt = Self.prompt(above: first, in: tail)
     }
     isPlanApproval =
       !choices.isEmpty
@@ -598,6 +609,26 @@ public struct ClaudeScreen: Equatable, Sendable {
     return copy
   }
 
+  static let reviewHeading = "review your answers"
+
+  /// The question above the first choice. A long one wraps over several
+  /// lines; skip blank lines just above the list, then take lines up to the
+  /// next blank line, rule, or question tab bar (`←  ☐ Fruits  ✔ Submit  →`).
+  static func prompt(above first: Int, in tail: [String]) -> String? {
+    var lines: [String] = []
+    for line in tail[..<first].reversed() {
+      let isRule = !line.isEmpty && line.allSatisfy { "─━-═".contains($0) }
+      let isTabBar = line.hasPrefix("←") || line.hasPrefix("☐") || line.hasPrefix("☒") || line.hasPrefix("✔")
+      if line.isEmpty {
+        if lines.isEmpty { continue }
+        break
+      }
+      if isRule || isTabBar || choice(line) != nil || lines.count == 4 { break }
+      lines.insert(line, at: 0)
+    }
+    return lines.isEmpty ? nil : lines.joined(separator: " ")
+  }
+
   /// Drops a multi-select checkbox (`[ ] `, `[✔] `) from a label.
   private static func normalized(_ label: String) -> String {
     var text = Substring(label.trimmingCharacters(in: .whitespaces))
@@ -621,8 +652,14 @@ public struct ClaudeScreen: Equatable, Sendable {
     guard let dot = text.firstIndex(of: "."), let number = Int(text[..<dot]), (1...9).contains(number) else {
       return nil
     }
-    let label = text[text.index(after: dot)...].trimmingCharacters(in: .whitespaces)
+    var label = text[text.index(after: dot)...].trimmingCharacters(in: .whitespaces)
+    var isChecked: Bool?
+    if label.hasPrefix("["), let close = label.firstIndex(of: "]"), label.distance(from: label.startIndex, to: close) <= 2 {
+      let mark = label[label.index(after: label.startIndex)..<close]
+      isChecked = !mark.trimmingCharacters(in: .whitespaces).isEmpty
+      label = label[label.index(after: close)...].trimmingCharacters(in: .whitespaces)
+    }
     guard !label.isEmpty else { return nil }
-    return (Choice(number: number, label: label), column)
+    return (Choice(number: number, label: label, isChecked: isChecked), column)
   }
 }

@@ -115,6 +115,8 @@ nonisolated struct ZmxSession {
     case shiftTab = "shift-tab"
     case ctrlC = "ctrl-c"
     case enter
+    /// → : moves a multi-select question on to Submit.
+    case right
     case one = "1"
     case two = "2"
     case three = "3"
@@ -131,6 +133,7 @@ nonisolated struct ZmxSession {
       case .shiftTab: [0x1B, 0x5B, 0x5A]
       case .ctrlC: [0x03]
       case .enter: [0x0D]
+      case .right: [0x1B, 0x5B, 0x43]
       default: Array(rawValue.utf8)
       }
     }
