@@ -69,6 +69,19 @@ enum UITestMode {
           isGitRepository: true,
           worktrees: [
             Self.worktree(name: "main", status: .main, tabs: [Self.tab(id: "T-MAIN", title: "zsh")]),
+            // Listed before feature-x so the Active section's urgency order is visible.
+            Self.worktree(
+              name: "working-y",
+              status: .unpinned,
+              tabs: [
+                Self.tab(id: "T-SHELL", title: "shell"),
+                Self.tab(
+                  id: "T-BUSY",
+                  title: "Busy Agent",
+                  agents: [RemoteAgent(agent: "claude", displayName: "Claude Code", activity: .busy)]
+                ),
+              ]
+            ),
             Self.worktree(
               name: "feature-x",
               status: .unpinned,
@@ -145,7 +158,7 @@ enum UITestMode {
         isFocused: false,
         isMissing: false,
         agents: tabs.flatMap(\.agents),
-        isWorking: false,
+        isWorking: tabs.flatMap(\.agents).contains { $0.activity == .busy || $0.activity == .compacting },
         hasError: false,
         backgroundCommands: [],
         tabs: tabs
