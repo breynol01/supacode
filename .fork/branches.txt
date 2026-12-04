@@ -1,0 +1,12 @@
+# fork/* branches merged into `personal`, in order. One per line; # comments ignored.
+fork/tooling
+fork/no-auto-update
+fork/browser-pane
+fork/link-routing
+fork/obsidian-open
+fork/background-work
+fork/ghostty-renderer-fixes
+fork/sidebar-folders
+fork/sidebar-groups
+fork/hyperlinks-env
+fork/remote-companion
