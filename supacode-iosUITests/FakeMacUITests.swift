@@ -105,9 +105,13 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Pick a color for the theme"].waitForExistence(timeout: 10), "chat never loaded")
     let blue = app.buttons["choice-2"]
     XCTAssertTrue(blue.waitForExistence(timeout: 5), "question card missing")
+    // Pills would type into the open question, so they wait until it's answered.
+    XCTAssertFalse(app.buttons["pill-model"].isEnabled)
+    XCTAssertFalse(app.buttons["pill-compact"].isEnabled)
     blue.tap()
     XCTAssertTrue(app.staticTexts["You picked Blue"].waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["choice-2"].exists)
+    XCTAssertTrue(app.buttons["pill-model"].isEnabled)
   }
 
   func testSendStopAndSwitchModeFromChat() {
