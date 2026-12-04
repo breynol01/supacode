@@ -408,6 +408,12 @@ let project = Project(
           // nonisolated; UI types opt into @MainActor.
           "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
           "TARGETED_DEVICE_FAMILY": "1,2",
+          // Packages link statically, and the linker drops object files nothing
+          // references by symbol, such as swift-atomics' `AtomicValue`
+          // conformances. Release (TestFlight) builds then crash with null
+          // metadata in NIO's `ManagedAtomic` on the first SSH connect
+          // (tuist/tuist#5794). -ObjC keeps every object file of those libraries.
+          "OTHER_LDFLAGS": "$(inherited) -ObjC",
         ],
         configurations: [
           .debug(name: .debug, xcconfig: "Configurations/Remote.xcconfig"),
