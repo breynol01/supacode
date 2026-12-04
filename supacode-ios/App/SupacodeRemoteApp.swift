@@ -1,0 +1,110 @@
+import ComposableArchitecture
+import SupacodeRemoteKit
+import SwiftUI
+import UIKit
+import UserNotifications
+
+@main
+struct SupacodeRemoteApp: App {
+  @UIApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+
+  var body: some Scene {
+    WindowGroup {
+      RemoteRootView(store: appDelegate.store)
+    }
+  }
+}
+
+/// Which APNs gateway the Mac must use for this build's device token.
+enum PushEnvironment {
+  static var current: RemotePushEnvironment {
+    #if DEBUG
+      .sandbox
+    #else
+      // TestFlight and App Store builds are signed for production APNs.
+      .production
+    #endif
+  }
+
+  /// `UIDevice.name` is generic without a special entitlement, so use the model.
+  @MainActor static var deviceName: String {
+    "\(UIDevice.current.model) · Supacode Remote"
+  }
+}
+
+@MainActor
+final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+  let store: StoreOf<RemoteAppFeature>
+
+  override init() {
+    // UI tests swap in fake dependencies; must run before the store reads any.
+    UITestMode.prepareIfNeeded()
+    store = Store(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    }
+    super.init()
+  }
+
+  nonisolated deinit {}
+
+  func application(
+    _ application: UIApplication,
+    didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
+  ) -> Bool {
+    Self.exportPublicKey()
+    let center = UNUserNotificationCenter.current()
+    center.delegate = self
+    // The permission alert would block UI tests.
+    guard !UITestMode.skipsNotificationPrompt else { return true }
+    Task {
+      let granted = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
+      if granted { application.registerForRemoteNotifications() }
+    }
+    return true
+  }
+
+  func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+    let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+    store.send(.pushTokenReceived(token: token, deviceName: PushEnvironment.deviceName))
+  }
+
+  func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
+    // Push stays off; everything else works. Usually a missing aps-environment entitlement.
+  }
+
+  // Show pushes while the app is open too; the dashboard may be on another worktree.
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    willPresent notification: UNNotification
+  ) async -> UNNotificationPresentationOptions {
+    [.banner, .sound, .list]
+  }
+
+  nonisolated func userNotificationCenter(
+    _ center: UNUserNotificationCenter,
+    didReceive response: UNNotificationResponse
+  ) async {
+    let userInfo = response.notification.request.content.userInfo
+    guard let payload = Self.payload(from: userInfo) else { return }
+    await MainActor.run { _ = store.send(.pushTapped(payload)) }
+  }
+
+  /// Writes this device's public key to `Documents/device-public-key.txt`, so a
+  /// cable-connected Mac can pair without the clipboard:
+  /// `xcrun devicectl device copy from --domain-type appDataContainer …`.
+  /// Public by definition; the private key stays in the keychain or enclave.
+  nonisolated static func exportPublicKey() {
+    guard let key = try? SSHIdentity.loadOrCreate().openSSHPublicKey,
+      let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first
+    else { return }
+    try? Data((key + "\n").utf8).write(to: documents.appending(path: "device-public-key.txt"), options: .atomic)
+  }
+
+  nonisolated static func payload(from userInfo: [AnyHashable: Any]) -> RemotePushPayload? {
+    guard let raw = userInfo[RemoteProtocol.pushPayloadKey],
+      JSONSerialization.isValidJSONObject(raw),
+      let data = try? JSONSerialization.data(withJSONObject: raw)
+    else { return nil }
+    return try? JSONDecoder().decode(RemotePushPayload.self, from: data)
+  }
+}

@@ -1,0 +1,114 @@
+import Foundation
+
+/// Builds the shell command lines the companion runs on the Mac over SSH.
+///
+/// Every value is single-quoted for POSIX `sh`, so worktree IDs (paths), branch
+/// names, and free-text input can't break out of their argument. The CLI path
+/// is configurable because the app may live outside `/Applications`.
+public struct RemoteCommandBuilder: Equatable, Sendable {
+  public static let defaultCLIPath = "/Applications/Supacode.app/Contents/Resources/bin/supacode"
+
+  public var cliPath: String
+
+  public init(cliPath: String = Self.defaultCLIPath) {
+    self.cliPath = cliPath
+  }
+
+  // MARK: Reads.
+
+  public func snapshot() -> String {
+    line(["remote", "snapshot"])
+  }
+
+  /// Runs inside an SSH PTY channel; replaces the CLI process with `zmx attach`.
+  public func attach(surfaceID: String) -> String {
+    // `exec` so the PTY's foreground process is zmx itself and a hangup on the
+    // channel detaches the client cleanly instead of orphaning a shell.
+    "exec " + line(["remote", "attach", "--surface", surfaceID])
+  }
+
+  // MARK: Writes.
+
+  public struct NewWorktree: Equatable, Sendable {
+    public var repositoryID: String
+    public var branch: String?
+    public var base: String?
+    public var fetch: Bool
+    public var pin: Bool
+
+    public init(repositoryID: String, branch: String?, base: String?, fetch: Bool, pin: Bool) {
+      self.repositoryID = repositoryID
+      self.branch = branch
+      self.base = base
+      self.fetch = fetch
+      self.pin = pin
+    }
+  }
+
+  /// Prints the new worktree ID on success. A nil/blank branch lets the app pick
+  /// its random name, matching the Mac's "New Worktree" default.
+  public func newWorktree(_ request: NewWorktree) -> String {
+    var args = ["repo", "worktree-new", "-r", request.repositoryID]
+    if let branch = Self.nonBlank(request.branch) { args += ["--branch", branch] }
+    if let base = Self.nonBlank(request.base) { args += ["--base", base] }
+    if request.fetch { args.append("--fetch") }
+    if request.pin { args.append("--pin") }
+    args.append("--background")
+    return line(args)
+  }
+
+  /// Prints the new tab ID. `input` is typed into the new tab (e.g. `claude`).
+  public func newTab(worktreeID: String, input: String?, tabID: String) -> String {
+    var args = ["tab", "new", "-w", worktreeID, "--id", tabID]
+    if let input = Self.nonBlank(input) { args += ["-i", input] }
+    args.append("--background")
+    return line(args)
+  }
+
+  public func sendText(worktreeID: String, tabID: String, text: String) -> String {
+    line(["tab", "send", "-w", worktreeID, "-t", tabID, "-i", text, "--background"])
+  }
+
+  public func closeTab(worktreeID: String, tabID: String) -> String {
+    line(["tab", "close", "-w", worktreeID, "-t", tabID, "--background"])
+  }
+
+  public func archiveWorktree(worktreeID: String) -> String {
+    line(["worktree", "archive", "-w", worktreeID, "--background"])
+  }
+
+  public func focusWorktree(worktreeID: String) -> String {
+    line(["worktree", "focus", "-w", worktreeID])
+  }
+
+  public func registerDevice(token: String, environment: RemotePushEnvironment, name: String) -> String {
+    line([
+      "remote", "register-device",
+      "--token", token,
+      "--environment", environment.rawValue,
+      "--name", name,
+    ])
+  }
+
+  public func pushTest() -> String {
+    line(["remote", "push-test"])
+  }
+
+  // MARK: Quoting.
+
+  private func line(_ args: [String]) -> String {
+    ([cliPath] + args).map(Self.quote).joined(separator: " ")
+  }
+
+  /// POSIX single-quote escaping: `it's` becomes `'it'\''s'`.
+  public static func quote(_ value: String) -> String {
+    "'" + value.replacingOccurrences(of: "'", with: "'\\''") + "'"
+  }
+
+  private static func nonBlank(_ value: String?) -> String? {
+    guard let trimmed = value?.trimmingCharacters(in: .whitespacesAndNewlines), !trimmed.isEmpty else {
+      return nil
+    }
+    return trimmed
+  }
+}

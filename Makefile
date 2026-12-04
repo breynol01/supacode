@@ -113,6 +113,47 @@ build-app: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Build the macOS app (Debug)
 	bash -o pipefail -c 'xcodebuild -workspace "$(PROJECT_WORKSPACE)" -scheme "$(APP_SCHEME)" -configuration Debug -derivedDataPath "$(DERIVED_DATA_PATH)" build -skipMacroValidation $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }' && \
 	./scripts/check-isolated-deinits.sh "$(DEBUG_APP_BUNDLE)"/Contents/MacOS/* "$(DEBUG_APP_BUNDLE)"/Contents/Resources/bin/supacode
 
+# Fork (remote companion): the Supacode Remote iOS app. Signing comes from
+# Configurations/RemoteLocal.xcconfig (see the .example next to it). SwiftTerm
+# ships a build plugin; Xcode asks once to trust it, the CLI skips the prompt.
+IOS_SIMULATOR ?= iPhone 17
+build-ios: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Build Supacode Remote for the iOS Simulator (Debug)
+	$(SELECT_DEVELOPER_DIR); \
+	bash -o pipefail -c 'xcodebuild -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath "$(DERIVED_DATA_PATH)" build -skipMacroValidation -skipPackagePluginValidation $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+
+# Parallel testing clones the simulator and the runner hangs before connecting.
+test-ios: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Run Supacode Remote's reducer tests on a simulator
+	$(SELECT_DEVELOPER_DIR); \
+	bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+
+# Fork (remote companion): XCUITest. test-ios-ui drives the app against an
+# in-memory fake Mac (no SSH, no side effects). test-ios-live is the end-to-end
+# smoke test against this Mac over localhost SSH: it creates and archives a
+# uitest-* worktree, so it runs only when asked. It needs the simulator whose
+# key is in ~/.ssh/authorized_keys: pass IOS_SIMULATOR_ID=<udid>.
+# IOS_SIMULATOR_ID also takes a cable-connected device's UDID.
+IOS_UI_DESTINATION = $(if $(IOS_SIMULATOR_ID),id=$(IOS_SIMULATOR_ID),platform=iOS Simulator$(comma)name=$(IOS_SIMULATOR))
+comma := ,
+test-ios-ui: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Run Supacode Remote's UI tests against a fake Mac
+	$(SELECT_DEVELOPER_DIR); \
+	bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/FakeMacUITests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+
+test-ios-live: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # End-to-end UI smoke test against this Mac over SSH (creates/archives a worktree)
+	$(SELECT_DEVELOPER_DIR); \
+	marker=/tmp/sc-uitest-$$$$; rm -f $$marker; \
+	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_REPO="$(SUPACODE_LIVE_REPO)" TEST_RUNNER_SUPACODE_LIVE_MARKER=$$marker bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }' || exit $$?; \
+	test -e $$marker || { echo "Send a Line never reached the Mac ($$marker missing)"; exit 1; }; rm -f $$marker; echo "Send a Line reached the Mac"
+
+# Notification tap routing without APNs: local pushes via simctl while the
+# fake-Mac UI test waits for the banner. Needs IOS_SIMULATOR_ID.
+IOS_BUNDLE_ID ?= com.example.supacode-remote
+test-ios-push: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # UI test: tapping a (local) push opens that tab's terminal
+	@test -n "$(IOS_SIMULATOR_ID)" || { echo "set IOS_SIMULATOR_ID=<udid>"; exit 1; }
+	$(SELECT_DEVELOPER_DIR); \
+	( for i in $$(seq 1 40); do sleep 5; xcrun simctl push "$(IOS_SIMULATOR_ID)" "$(IOS_BUNDLE_ID)" supacode-iosUITests/Fixtures/awaiting-input.apns >/dev/null 2>&1; done ) & pusher=$$!; \
+	TEST_RUNNER_SUPACODE_PUSH=1 bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/PushRoutingUITests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'; status=$$?; \
+	kill $$pusher 2>/dev/null; exit $$status
+
 run-app: build-app # Build then launch (Debug) with log streaming
 	@$(SELECT_DEVELOPER_DIR); \
 	settings="$$(xcodebuild -workspace "$(PROJECT_WORKSPACE)" -scheme "$(APP_SCHEME)" -configuration Debug -derivedDataPath "$(DERIVED_DATA_PATH)" -showBuildSettings -json 2>/dev/null)"; \
