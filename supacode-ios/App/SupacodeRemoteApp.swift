@@ -72,21 +72,33 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     // Push stays off; everything else works. Usually a missing aps-environment entitlement.
   }
 
+  // The completion-handler variants, finished on the main thread. The `async` variants
+  // return on a cooperative-pool thread, so UIKit runs its completion off main and
+  // aborts in `_performBlockAfterCATransactionCommitSynchronizes` when a tap launches the app.
+
   // Show pushes while the app is open too; the dashboard may be on another worktree.
   nonisolated func userNotificationCenter(
     _ center: UNUserNotificationCenter,
-    willPresent notification: UNNotification
-  ) async -> UNNotificationPresentationOptions {
-    [.banner, .sound, .list]
+    willPresent notification: UNNotification,
+    withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+  ) {
+    nonisolated(unsafe) let completion = completionHandler
+    DispatchQueue.main.async { completion([.banner, .sound, .list]) }
   }
 
   nonisolated func userNotificationCenter(
     _ center: UNUserNotificationCenter,
-    didReceive response: UNNotificationResponse
-  ) async {
-    let userInfo = response.notification.request.content.userInfo
-    guard let payload = Self.payload(from: userInfo) else { return }
-    await MainActor.run { _ = store.send(.pushTapped(payload)) }
+    didReceive response: UNNotificationResponse,
+    withCompletionHandler completionHandler: @escaping () -> Void
+  ) {
+    let payload = Self.payload(from: response.notification.request.content.userInfo)
+    nonisolated(unsafe) let completion = completionHandler
+    DispatchQueue.main.async {
+      MainActor.assumeIsolated {
+        if let payload { _ = self.store.send(.pushTapped(payload)) }
+        completion()
+      }
+    }
   }
 
   /// Writes this device's public key to `Documents/device-public-key.txt`, so a
