@@ -29,6 +29,19 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **APNs pushes go straight from the Mac** (ES256 token, `.p8` in the Keychain). No pushes while the Mac sleeps, which is also when it can't be reached.
 - Dependencies pinned exact: Citadel 0.12.1 (pulls its own swift-nio-ssh fork, `Wellz26/swift-nio-ssh` 0.3.x) and SwiftTerm v1.99.3 (v1.99.4 skipped as under two weeks old).
 
+## 2026-12-03: backlog session (Obsidian, Chrome profiles, audit, sync safety)
+- **Obsidian notes** (https://github.com/breynol01/supacode/pull/7, which targeted `main`) promoted to `fork/obsidian-open`. Decided: vault notes open in Obsidian from the inspector *and* terminal cmd-click.
+- **Stale work closed:**
+  - https://github.com/breynol01/supacode/pull/6: superseded by `fork/sidebar-folders`.
+  - https://github.com/breynol01/supacode/issues/2: the browser pane already ships through `personal`.
+  - Both asked for fork work to land on `main`.
+- **Chrome profile picker** (https://github.com/breynol01/supacode/issues/9): profile chosen from a menu and remembered per site. "Done" now imports from the profile the popup used. Live two-profile QA is still Benjamin's step.
+- **Fork audit** (https://github.com/breynol01/supacode/issues/4): strip nothing.
+  - PostHog and Sentry are inert (blank keys, plus DEBUG).
+  - Sparkle is off, and Actions are disabled.
+  - The installed build was Debug, the only reason license enforcement was off. The owner holds a paid license, so the plan is Release builds: https://github.com/breynol01/supacode/issues/13.
+- **Sync safety** (https://github.com/breynol01/supacode/issues/12): `sync.sh` force-pushed stale local refs. It reverted another session's `fork/remote-companion` commits once (restored by a re-push). Fixed with a preflight fast-forward plus an atomic `--force-with-lease` push.
+
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).
@@ -43,4 +56,6 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **Toolchain:** the Metal toolchain installs without sudo: `xcodebuild -downloadComponent MetalToolchain`.
 - **Shared state:** the Debug build shares its bundle id and `~/.config/supacode` with the release. Never run both at once.
 - **iOS command-line builds:** SwiftTerm's build plugin fails `xcodebuild` with "Validate plug-in" unless `-skipPackagePluginValidation` is passed (Xcode's GUI asks once instead). `xcodebuild test` on an iOS simulator hangs "before establishing connection" with parallel testing on; `-parallel-testing-enabled NO` fixes it. `make build-ios` / `make test-ios` pass both.
+- **zsh eats `$REF:path`:** in zsh, `git show $REF:supacode/...` breaks because `:s`, `:h` and friends are history modifiers. Write `${REF}:path`.
+- **Fork sync and concurrent sessions:** before the 2026-12-03 fix, `sync.sh` force-pushed whatever the local refs held. Never push a `fork/tooling` change from another ref name, and treat exit 4 as "someone pushed; re-run".
 - **`#expect` can't wrap a mutating call** ("cannot use mutating member on immutable value"). Assign the result to a `let` first.
