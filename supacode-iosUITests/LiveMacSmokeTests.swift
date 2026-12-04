@@ -70,7 +70,13 @@ final class LiveMacSmokeTests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Attaching…"].waitForNonExistence(timeout: 20), "attach never finished")
     XCTAssertFalse(app.staticTexts["Detached"].exists, "attach failed")
     // Type with the software keyboard up, as on a phone: Done was once ignored then.
-    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 5), "keyboard never appeared")
+    // On a device the system keyboard is out of process, so it isn't in `app.keyboards`;
+    // the terminal's accessory bar ("hide keyboard") only shows while the keyboard is up.
+    let keyboardUp = NSPredicate { [app] _, _ in
+      app.keyboards.firstMatch.exists || app.buttons["hide keyboard"].exists
+    }
+    let keyboard = XCTNSPredicateExpectation(predicate: keyboardUp, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [keyboard], timeout: 10), .completed, "keyboard never appeared")
     app.typeText("echo uitest\n")
     done.tap()
     XCTAssertTrue(app.buttons["Archive Worktree"].waitForExistence(timeout: 10), "Done didn't dismiss")
