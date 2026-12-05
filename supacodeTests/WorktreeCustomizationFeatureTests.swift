@@ -83,6 +83,34 @@ struct WorktreeCustomizationFeatureTests {
     )
   }
 
+  @Test func saveNormalizesRoleWhenSupported() async {
+    var state = makeState()
+    state.supportsRole = true
+    state.role = "  remote   control "
+    let store = TestStore(initialState: state) {
+      WorktreeCustomizationFeature()
+    }
+
+    await store.send(.saveButtonTapped)
+    await store.receive(
+      .delegate(
+        .save(worktreeID: "wt-1", repositoryID: "/tmp/repo", title: nil, color: nil, role: "remote control")
+      ))
+  }
+
+  @Test func saveForwardsNilRoleWhenUnsupported() async {
+    var state = makeState()
+    state.role = "remote"
+    let store = TestStore(initialState: state) {
+      WorktreeCustomizationFeature()
+    }
+
+    await store.send(.saveButtonTapped)
+    await store.receive(
+      .delegate(.save(worktreeID: "wt-1", repositoryID: "/tmp/repo", title: nil, color: nil, role: nil))
+    )
+  }
+
   @Test func cancelDelegatesCancel() async {
     let store = TestStore(initialState: makeState()) {
       WorktreeCustomizationFeature()

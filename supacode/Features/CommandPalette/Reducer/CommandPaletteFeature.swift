@@ -524,7 +524,7 @@ struct CommandPaletteFeature {
         style = .init(titleTint: repoColor ?? row.customTint, repoTint: nil, hostInfo: hostInfo, icon: icon)
       } else {
         title = SidebarDisplayName.resolved(custom: row.customTitle, fallback: row.name) ?? row.name
-        subtitle = repositoryName
+        subtitle = row.role.map { "\(repositoryName) · \($0)" } ?? repositoryName
         style = .init(titleTint: row.customTint, repoTint: repoColor, hostInfo: hostInfo, icon: icon)
       }
       return CommandPaletteItem(

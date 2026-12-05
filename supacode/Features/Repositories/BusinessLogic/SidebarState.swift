@@ -232,24 +232,32 @@ nonisolated struct SidebarState: Equatable, Sendable, Codable {
     /// its repository section. `nil` means "not in a folder". Always stored
     /// normalized (see `SidebarFolderName.normalized`).
     var folder: String?
+    /// Optional short label saying what a pinned worktree is for (e.g.
+    /// "remote", "backlog"). Non-`nil` only inside the `.pinned` bucket: the
+    /// mutating API drops it when the item leaves. Always stored normalized
+    /// (see `SidebarRoleName.normalized`).
+    var role: String?
 
     private enum CodingKeys: String, CodingKey {
       case archivedAt
       case title
       case color
       case folder
+      case role
     }
 
     init(
       archivedAt: Date? = nil,
       title: String? = nil,
       color: RepositoryColor? = nil,
-      folder: String? = nil
+      folder: String? = nil,
+      role: String? = nil
     ) {
       self.archivedAt = archivedAt
       self.title = title
       self.color = color
       self.folder = folder
+      self.role = SidebarRoleName.normalized(role)
     }
 
     init(from decoder: any Decoder) throws {
@@ -265,6 +273,9 @@ nonisolated struct SidebarState: Equatable, Sendable, Codable {
       self.folder = SidebarFolderName.normalized(
         (try? container.decodeIfPresent(String.self, forKey: .folder)) ?? nil
       )
+      self.role = SidebarRoleName.normalized(
+        (try? container.decodeIfPresent(String.self, forKey: .role)) ?? nil
+      )
     }
 
     func encode(to encoder: any Encoder) throws {
@@ -275,6 +286,7 @@ nonisolated struct SidebarState: Equatable, Sendable, Codable {
       try container.encodeIfPresent(title, forKey: .title)
       try container.encodeIfPresent(color, forKey: .color)
       try container.encodeIfPresent(folder, forKey: .folder)
+      try container.encodeIfPresent(role, forKey: .role)
     }
   }
 
@@ -427,6 +439,9 @@ nonisolated extension SidebarState {
     if destination != .archived {
       item.archivedAt = nil
     }
+    if destination != .pinned {
+      item.role = nil
+    }
     var bucket = section.buckets[destination] ?? .init()
     insert(item: item, for: worktreeID, into: &bucket, position: position)
     section.buckets[destination] = bucket
@@ -499,6 +514,7 @@ nonisolated extension SidebarState {
         preferring: [.pinned, .unpinned, .archived]
       ) ?? .init()
     carried.archivedAt = nil
+    carried.role = nil
     insert(worktree: worktreeID, in: repositoryID, bucket: .unpinned, item: carried, position: 0)
   }
 
@@ -540,6 +556,16 @@ nonisolated extension SidebarState {
     sections[repositoryID] = section
   }
 
+  /// Label the pinned `worktreeID` with `role` (normalized; `nil` or blank
+  /// clears it). No-op unless the row sits in `.pinned`: a role belongs to the pin.
+  mutating func setRole(
+    _ role: String?,
+    worktree worktreeID: Worktree.ID,
+    in repositoryID: Repository.ID
+  ) {
+    sections[repositoryID]?.buckets[.pinned]?.items[worktreeID]?.role = SidebarRoleName.normalized(role)
+  }
+
   /// Archive `worktreeID`: drop from `from`, insert into `.archived`
   /// at the tail with the given timestamp. Materialises the section
   /// and the archived bucket when missing so a late-arriving
@@ -556,6 +582,7 @@ nonisolated extension SidebarState {
     // archive; fall back to a fresh Item when the source bucket didn't hold it.
     var carried = section.buckets[from]?.items.removeValue(forKey: worktreeID) ?? .init()
     carried.archivedAt = timestamp
+    carried.role = nil
     var archived = section.buckets[.archived] ?? .init()
     archived.items[worktreeID] = carried
     section.buckets[.archived] = archived
@@ -685,5 +712,19 @@ nonisolated enum SidebarFolderName {
     guard let raw else { return nil }
     let cleaned = raw.replacing("/", with: " ").trimmingCharacters(in: .whitespacesAndNewlines)
     return cleaned.isEmpty ? nil : cleaned
+  }
+}
+
+/// Normalization for the short role label on a pinned worktree.
+nonisolated enum SidebarRoleName {
+  static let maxLength = 24
+
+  /// Collapses whitespace runs to single spaces, trims, and caps the length.
+  /// Returns `nil` for blank input, meaning "no role".
+  static func normalized(_ raw: String?) -> String? {
+    guard let raw else { return nil }
+    let collapsed = raw.split(whereSeparator: \.isWhitespace).joined(separator: " ")
+    let capped = String(collapsed.prefix(maxLength)).trimmingCharacters(in: .whitespaces)
+    return capped.isEmpty ? nil : capped
   }
 }

@@ -49,6 +49,12 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **Prompts** go in as a bracketed paste, then a separate `\r` about 150 ms later. A single write drops the Return.
 - Follow-ups: streaming ([#19](https://github.com/breynol01/supacode/issues/19)); background tabs closing on their own ([#20](https://github.com/breynol01/supacode/issues/20)).
 
+## 2026-12-05: role labels on pinned worktrees
+- https://github.com/breynol01/supacode/issues/1 asked for faster returns to "home base" worktrees. Chosen: a short role label on a pinned worktree (badge on the row, `repo · role` subtitle in the ⌘P switcher). Set in the Customize Appearance sheet.
+- A role belongs to the pin: it is stored as `role` on the `.pinned` item in `sidebar.json` and dropped on unpin or archive.
+- Deferred: a Recents section (⌘P is already MRU-ordered, and `worktreeMRU` is not persisted) and a ⌘⌥1–9 pinned jump (⌃1–9 already selects by sidebar slot).
+- Written in the harness container, which has no Swift toolchain: the change was not compiled or tested there. Run `make build-app` and `make test` on a Mac before it goes into `personal`.
+
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).

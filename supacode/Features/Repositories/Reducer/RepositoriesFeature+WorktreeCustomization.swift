@@ -85,7 +85,9 @@ extension RepositoriesFeature {
           supportsFolder: repository.isGitRepository,
           folder: storedItem?.folder ?? "",
           existingFolders: repository.isGitRepository ? state.sidebar.folderNames(in: repositoryID) : [],
-          focusesFolderOnAppear: repository.isGitRepository && action.is(\.requestNewWorktreeFolder)
+          focusesFolderOnAppear: repository.isGitRepository && action.is(\.requestNewWorktreeFolder),
+          supportsRole: bucket == .pinned,
+          role: storedItem?.role ?? ""
         )
         return .none
 
@@ -94,7 +96,7 @@ extension RepositoriesFeature {
         return .none
 
       case .worktreeCustomization(
-        .presented(.delegate(.save(let worktreeID, let repositoryID, let title, let color, let folder)))
+        .presented(.delegate(.save(let worktreeID, let repositoryID, let title, let color, let folder, let role)))
       ):
         // Always overwrite (user save intent); falls back to `.unpinned` when the row hasn't been
         // seeded into a bucket yet (folder synthetic before first reconcile, deeplink/palette).
@@ -102,6 +104,7 @@ extension RepositoriesFeature {
         state.$sidebar.withLock { sidebar in
           sidebar.setCustomization(title: title, color: color, worktree: worktreeID, in: repositoryID)
           if isGit { sidebar.setFolder(folder, worktree: worktreeID, in: repositoryID) }
+          sidebar.setRole(role, worktree: worktreeID, in: repositoryID)
         }
         syncSidebar(&state)
         state.worktreeCustomization = nil

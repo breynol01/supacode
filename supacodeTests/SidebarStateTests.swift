@@ -541,6 +541,95 @@ struct SidebarStateTests {
     #expect(state.groupNames == ["Music", "work"])
   }
 
+  // MARK: - Role.
+
+  @Test func itemRoundTripPreservesRole() throws {
+    let original = SidebarState.Item(role: "remote")
+    let decoded = try JSONDecoder().decode(
+      SidebarState.Item.self,
+      from: JSONEncoder().encode(original)
+    )
+    #expect(decoded.role == "remote")
+  }
+
+  @Test func itemOmitsRoleKeyWhenUnset() throws {
+    let json = String(bytes: try JSONEncoder().encode(SidebarState.Item()), encoding: .utf8) ?? ""
+    #expect(!json.contains("role"))
+  }
+
+  @Test func itemWithoutRoleKeyDecodesWithNoRole() throws {
+    let decoded = try JSONDecoder().decode(SidebarState.Item.self, from: Data(#"{ "title": "T" }"#.utf8))
+    #expect(decoded.title == "T")
+    #expect(decoded.role == nil)
+  }
+
+  @Test func itemDecodingNormalizesHandEditedRole() throws {
+    let data = Data(#"{ "role": "  remote   control  " }"#.utf8)
+    let decoded = try JSONDecoder().decode(SidebarState.Item.self, from: data)
+    #expect(decoded.role == "remote control")
+    let blank = try JSONDecoder().decode(SidebarState.Item.self, from: Data(#"{ "role": "   " }"#.utf8))
+    #expect(blank.role == nil)
+  }
+
+  @Test func roleNameIsCappedAtMaxLength() {
+    let long = String(repeating: "a", count: SidebarRoleName.maxLength + 10)
+    #expect(SidebarRoleName.normalized(long)?.count == SidebarRoleName.maxLength)
+    #expect(SidebarRoleName.normalized(nil) == nil)
+  }
+
+  @Test func setRoleLabelsPinnedRowAndKeepsCustomization() {
+    var state = SidebarState()
+    state.insert(worktree: "wt-1", in: repoA, bucket: .pinned, item: .init(title: "T", color: .red))
+
+    state.setRole(" backlog ", worktree: "wt-1", in: repoA)
+
+    let item = state.sections[repoA]?.buckets[.pinned]?.items["wt-1"]
+    #expect(item?.role == "backlog")
+    #expect(item?.title == "T")
+    #expect(item?.color == .red)
+
+    state.setRole("", worktree: "wt-1", in: repoA)
+    #expect(state.sections[repoA]?.buckets[.pinned]?.items["wt-1"]?.role == nil)
+  }
+
+  @Test func setRoleIgnoresRowsThatAreNotPinned() {
+    var state = SidebarState()
+    state.insert(worktree: "wt-1", in: repoA, bucket: .unpinned)
+
+    state.setRole("backlog", worktree: "wt-1", in: repoA)
+    state.setRole("backlog", worktree: "missing", in: repoA)
+
+    #expect(state.sections[repoA]?.buckets[.unpinned]?.items["wt-1"]?.role == nil)
+    #expect(state.currentBucket(of: "missing", in: repoA) == nil)
+  }
+
+  @Test func roleIsDroppedWhenRowLeavesPinned() {
+    var state = SidebarState()
+    state.insert(worktree: "a", in: repoA, bucket: .pinned, item: .init(title: "T", role: "remote"))
+    state.insert(worktree: "b", in: repoA, bucket: .pinned, item: .init(role: "backlog"))
+    state.insert(worktree: "c", in: repoA, bucket: .pinned, item: .init(role: "review"))
+
+    state.unpin(worktree: "a", in: repoA)
+    state.archive(worktree: "b", in: repoA, from: .pinned, at: Date(timeIntervalSince1970: 1))
+    state.move(worktree: "c", in: repoA, from: .pinned, to: .unpinned)
+
+    let unpinned = state.sections[repoA]?.buckets[.unpinned]?.items
+    #expect(unpinned?["a"]?.role == nil)
+    #expect(unpinned?["a"]?.title == "T")
+    #expect(unpinned?["c"]?.role == nil)
+    #expect(state.sections[repoA]?.buckets[.archived]?.items["b"]?.role == nil)
+  }
+
+  @Test func roleSurvivesReorderWithinPinned() {
+    var state = SidebarState()
+    state.insert(worktree: "a", in: repoA, bucket: .pinned, item: .init(role: "remote"))
+    state.insert(worktree: "b", in: repoA, bucket: .pinned)
+
+    state.reorder(bucket: .pinned, in: repoA, to: ["b", "a"])
+
+    #expect(state.sections[repoA]?.buckets[.pinned]?.items["a"]?.role == "remote")
+  }
+
   // MARK: - Archive / unarchive customization carry.
 
   @Test func archiveCarriesTitleAndColorFromSourceBucket() {
