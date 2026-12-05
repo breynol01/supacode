@@ -129,6 +129,12 @@ git rev-parse -q --verify "refs/tags/$backup" >/dev/null || git tag "$backup" pe
 log "backup tag: $backup"
 
 for b in "${branches[@]}"; do
+  # Already on the target (a --rebuild, or a re-run after a conflict): skip the
+  # checkout. `git rebase` would check out the branch, which fails when another
+  # session's worktree holds it and churns this checkout's files for nothing.
+  if git merge-base --is-ancestor "$target" "$b"; then
+    log "$b already contains $target"; continue
+  fi
   log "rebasing $b onto $target"
   if ! git rebase -q "$target" "$b"; then
     if git diff --name-only --diff-filter=U | grep -q . ; then
