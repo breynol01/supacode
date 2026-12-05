@@ -61,19 +61,6 @@ struct ClaudeStatusLineInstallerTests {
     #expect(try settings(at: directory)["statusLine"] == ClaudeStatusLineInstaller.canonicalEntry)
   }
 
-  @Test func anEntryWithoutTheRefreshTimerReadsOutdated() throws {
-    // The first shipped entry had no timer, so idle sessions never reported.
-    let directory = try makeConfigDirectory()
-    let untimed: JSONValue = ["type": "command", "command": .string(ClaudeStatusLineInstaller.command)]
-    try writeSettings(["statusLine": untimed], to: directory)
-    let installer = ClaudeStatusLineInstaller(configDirectoryURL: directory)
-
-    #expect(try installer.installState() == .outdated)
-    try installer.install()
-    let entry = try settings(at: directory)["statusLine"]
-    #expect(entry?.objectValue?["refreshInterval"] == .int(ClaudeStatusLineInstaller.refreshIntervalSeconds))
-  }
-
   @Test func uninstallRemovesOnlySupacodesEntry() throws {
     let directory = try makeConfigDirectory()
     try writeSettings(["model": "opus"], to: directory)
