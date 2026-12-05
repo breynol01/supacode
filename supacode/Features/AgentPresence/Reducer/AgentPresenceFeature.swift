@@ -116,6 +116,8 @@ struct AgentPresenceFeature {
     /// A shell prompt came back on the surface, which ends its `working` and
     /// `blocked` program status records.
     case programStatusPromptReturned(surfaceID: UUID)
+    /// The agent's status line reported its context window usage on a surface.
+    case contextUsageReceived(AgentContextUsage)
     case livenessSweepTick
     case livenessSweepResult(snapshot: [PresenceKey: Set<pid_t>], alive: [PresenceKey: Set<pid_t>])
     case backgroundWorkResult([UUID: [String]])
@@ -135,6 +137,10 @@ struct AgentPresenceFeature {
       /// Surfaces whose presence record was added, removed, or had its activity flip.
       /// Parent fans out per-row `agentSnapshotChanged` via the `surfaceToItemID` reverse index.
       case surfacesChanged(Set<UUID>)
+      /// Surfaces whose context-used figure changed. Kept apart from
+      /// `surfacesChanged` because it ticks on every agent turn and must not
+      /// re-sort the sidebar the way a presence change does.
+      case contextUsageChanged(Set<UUID>)
     }
   }
 
@@ -150,6 +156,10 @@ struct AgentPresenceFeature {
     /// Per-surface commands an idle agent left running (see
     /// `BackgroundWorkProbe`); refreshed on the liveness sweep.
     var backgroundWork: [UUID: [String]] = [:]
+    /// Latest context-used percentage per (surface, agent), from the agent's
+    /// status line. Dropped with the surface, and with the agent's presence
+    /// record once that ends, so a finished session leaves no stale dial.
+    var contextUsed: [PresenceKey: Int] = [:]
   }
 
   /// Period between liveness sweeps. Cost scales with active sessions, not
@@ -163,8 +173,19 @@ struct AgentPresenceFeature {
       @Dependency(\.zmxClient) var zmxClient
       @Dependency(\.backgroundWorkClient) var backgroundWorkClient
       switch action {
+      case .delegate(.surfacesChanged(let surfaces)):
+        let pruned = Self.pruneContextUsage(on: surfaces, into: &state)
+        guard !pruned.isEmpty else { return .none }
+        return .send(.delegate(.contextUsageChanged(pruned)))
+
       case .delegate:
         return .none
+
+      case .contextUsageReceived(let usage):
+        let key = PresenceKey(agent: usage.agent, surfaceID: usage.surfaceID)
+        guard state.contextUsed[key] != usage.usedPercent else { return .none }
+        state.contextUsed[key] = usage.usedPercent
+        return .send(.delegate(.contextUsageChanged([usage.surfaceID])))
 
       case .hookEventReceived(let event):
         let changed = Self.apply(event: event, into: &state)
@@ -440,6 +461,20 @@ struct AgentPresenceFeature {
       state.backgroundWork.removeValue(forKey: id)
     }
     state.records = state.records.filter { !surfaces.contains($0.key.surfaceID) }
+    state.contextUsed = state.contextUsed.filter { !surfaces.contains($0.key.surfaceID) }
+  }
+
+  /// Drops the context figures on `surfaces` whose agent no longer has a
+  /// presence record (the session ended or was reaped). Returns the surfaces
+  /// that lost one. A figure that arrives before its record is kept until the
+  /// surface's next presence change, which is when the record would appear.
+  static func pruneContextUsage(on surfaces: Set<UUID>, into state: inout State) -> Set<UUID> {
+    var pruned: Set<UUID> = []
+    for key in state.contextUsed.keys where surfaces.contains(key.surfaceID) && state.records[key] == nil {
+      state.contextUsed.removeValue(forKey: key)
+      pruned.insert(key.surfaceID)
+    }
+    return pruned
   }
 
   /// Surfaces whose agent is mid-turn or parked on the user; their agent's
@@ -686,6 +721,18 @@ extension AgentPresenceFeature.State {
       hasError: hasError,
       backgroundCommands: backgroundCommands
     )
+  }
+
+  /// The deepest session on the listed surfaces: the highest context-used
+  /// percentage any agent there reported, or nil when none did. Gated by the
+  /// badge toggle like the rest of the row's agent chrome.
+  func contextUsedPercent(across surfaceIDs: some Sequence<UUID>, badgesEnabled: Bool) -> Int? {
+    guard badgesEnabled else { return nil }
+    let surfaceSet = Set(surfaceIDs)
+    return contextUsed.lazy
+      .filter { surfaceSet.contains($0.key.surfaceID) }
+      .map(\.value)
+      .max()
   }
 
   /// Any agent on the listed surfaces is working (`busy`, or compacting inside a
