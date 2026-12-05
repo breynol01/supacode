@@ -63,6 +63,12 @@ Durable facts and records of completed work. Historical; for current policy, `AG
   - `sync.sh` builds, tests and installs in a private shared clone at `.build/fork-sync-checkout`, with a pid lock (https://github.com/breynol01/supacode/pull/31).
   - A `--rebuild` skips fork branches already on the target, so another session's worktree holding one no longer stops the sync (https://github.com/breynol01/supacode/pull/32).
 
+## 2026-12-05: context dial on sidebar rows
+- Added `fork/context-dial`: a ring plus percentage on each worktree row showing how much of Claude Code's context window the deepest session there has used.
+- **Source is Claude Code's status line JSON** (`context_window.used_percentage`, measured against the auto-compact window). Hooks carry no token data. The Claude integration installs a `statusLine` command that writes `OSC 3008 kind=context;used=<n>` to the agent's tty.
+- **The dial fills when a row's terminal attaches.** Rows not opened since launch stay blank until clicked. A 30s `refreshInterval` was tried and reverted at Benjamin's call; filling unopened rows isn't wanted.
+- PR https://github.com/breynol01/supacode/pull/48 was merged into `main` by mistake (a stale memory note said fork PRs target `main`). `main` was reset to 3fe6257d and the work moved to the fork branch.
+
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).
@@ -84,3 +90,5 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **`grep -q` under `pipefail`:** `nm … | grep -q` fails when grep exits early and `nm` gets SIGPIPE. Use `awk … END { exit !found }`.
 - **`xcodebuild -exportArchive` with `manageAppVersionAndBuildNumber`** asks App Store Connect for the next build number and hangs without the API key. Check-only exports turn it off.
 - **Don't build installs in the main checkout:** other sessions build there too (`make test-ios-live`), and editors run `sourcekit-lsp`. Each regenerates or deletes the shared workspace and `.build/DerivedData` mid-build, which shows up as missing files, a missing SDK stat cache, or "no scheme named supacode". Let `sync.sh` build in its private checkout.
+- **Overlapping fork branches must stack:** `sync.sh` aborts when a merge into `personal` conflicts, even if rerere already resolved it (only rebases auto-continue). Two branches that touch the same hunk need the later one rebased onto the earlier, noted in `FORK.md`.
+- **Claude status line delivery:** Claude reloads `settings.json` mid-session and runs a new status line at once. That one report is dropped for a row whose terminal isn't attached yet, so an idle session reports only on its next turn.
