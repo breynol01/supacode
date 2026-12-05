@@ -1,0 +1,75 @@
+# Fork maintenance (breynol01/supacode)
+
+A personal fork of [supabitapp/supacode](https://github.com/supabitapp/supacode) (FSL-1.1, internal use).
+Canon: `AGENTS.md` (upstream's guidance plus a **Fork** section at the end), `CLAUDE.md` (pointer to `AGENTS.md`), `PRD.md`, `ARCHITECTURE.md`, `MEMORY.md`. This file is the maintenance runbook.
+
+## Public repo
+`breynol01/supacode` is **public**: GitHub forks of public repos can't be private. Never commit secrets, 1Password secret references, tokens, home paths, or client/work names or data.
+A local `pre-push` hook (`.git/hooks/pre-push`, not versioned) blocks pushes that match those markers or that gitleaks flags. Machine-specific config (the skill, the launchd plist) stays outside the repo.
+
+## Policy
+- Follow **upstream releases only**: `v*` tags. Never sync to `tip` or `main`.
+- Build on Supacode's own mechanisms (OSC 7501 program status, `AgentPresenceFeature`, the sidebar row snapshot, the kind-agnostic `TabContent` layer) before inventing a parallel path.
+- Each fork change lives on its own `fork/*` branch, small enough to offer upstream as a PR.
+
+## Branches
+| Branch | Purpose |
+|---|---|
+| `main` | Mirror of `upstream/main`. Never commit here. |
+| `fork/*` | One fork change each, rebased onto the current release tag. Listed in `.fork/branches.txt`, merged in that order. |
+| `personal` | Build/install branch. **Regenerated** on every sync (release tag + every `fork/*`). Never edit it directly. |
+| `backup/personal-<date>` (tag) | Snapshot taken before each sync. |
+
+## Fork changes
+- `fork/tooling`: this file plus `.fork/`.
+  - `sync.sh` signs builds with the local `Apple Development` identity when the keychain has one. Ad-hoc signatures change every rebuild, so macOS drops privacy grants (the repeating "access files in your Documents folder" prompt). Set `XCODEBUILD_FLAGS` to override. One-time per machine: let codesign use the key without a prompt (`security set-key-partition-list -S apple-tool:,apple:,codesign: -s ~/Library/Keychains/login.keychain-db`, asks for the login password); otherwise codesign fails with `errSecInternalComponent`.
+- `fork/no-auto-update`: Sparkle never checks or installs, so an upstream release can't replace the fork build.
+- `fork/browser-pane`: a `browser` `ContentKind` (`supacode/Features/Browser/BrowserContent.swift`). WKWebView on the default persistent data store, so one sign-in is shared across worktrees. Adds `--url` on `supacode tab new` / `pane split`, the `url=` deeplink param, and "Open Browser in Split" (⌘⇧L). It plugs into upstream's `TabContent` / `TabContentToolbar` / `TabChrome` protocols. Upstream wants a browser too (issue #500); prefer their design if they ship one. It also carries the Chrome sign-in bridge for passkeys, 1Password and Chrome sessions (`ChromeCookieBridge.swift`, `BrowserBridgeTrace.swift`), with QA tooling in `scripts/browser-bridge/` (harness, diagnose).
+- `fork/link-routing`: Settings > Terminal > Links > "Open links in" (`TerminalLinkTarget`). With "Browser split", a cmd-clicked http(s) link opens through `splitPaneWithBrowser` beside the clicked pane (`GhosttySurfaceBridge.onOpenURL`, wired in `LayoutSurfaceConduit`). It's a setting rather than a modifier because Ghostty only honors plain cmd for link clicks. Cmd-clicked file references (`path:line[:col]`) resolve against the shell's OSC 7 directory and go through the open-file script (`AppFeature.openFileFromTerminal`) with `SUPACODE_FILE_LINE` exported; with no script they open in the system default app. **Stacked on `fork/browser-pane`**, so keep it after that branch.
+- `fork/obsidian-open`: Obsidian as an editor (`obsidian://open?path=`), and vault notes (`.md`, `.canvas`, `.base`) open in Obsidian when the repo is a vault Obsidian has registered and its "Open notes in Obsidian" toggle is on (`ObsidianVaultClient`, `RepositorySettings.openNotesInObsidian`). The routing is a step inside link-routing's `openFileWithHook`, so it covers the file inspector and terminal cmd-clicks alike. Precedence: repo open-file script > Obsidian > global script > default app; remote worktrees go straight to the default app. Detection reads Obsidian's own vault registry, so git worktrees of a vault keep the normal chain. **Stacked on `fork/link-routing`**, so keep it after that branch.
+- `fork/hyperlinks-env`: adds `FORCE_HYPERLINK=1` to the `TERM_PROGRAM` overrides. `supports-hyperlinks` and Claude Code allowlist known terminals, so `TERM_PROGRAM=supacode` made them print plain-text URLs that cmd+click couldn't open once they wrapped. Drop it once those tools recognize `supacode`.
+- `fork/background-work`: a sidebar hourglass, and the row counts as Active, when an idle Claude session still has background shell commands running.
+  - `BackgroundWorkProbe` finds `claude` processes by `SUPACODE_SURFACE_ID` and looks for children carrying Claude Code's `~/.claude/shell-snapshots/` wrapper.
+  - The probe is injected as `BackgroundWorkClient`; its `testValue` is empty, because the test host is the live app.
+  - Known gap: daemon-hosted Claude sessions (`claude daemon` / `bg-spare`) aren't under the tab and their surface ID goes stale. The fallback idea is `~/.claude/sessions/*.json`.
+- `fork/ghostty-renderer-fixes`: upstream Ghostty renderer fixes not yet in Supacode's pin; drop once the pin passes ffaaf5d7a and 3e29fcd62.
+- `fork/remote-companion`: Supacode Remote, an iPhone/iPad companion. It reaches the Mac over SSH (Tailscale) and drives the bundled CLI, attaches to a tab's live zmx session, and gets APNs pushes the Mac sends directly with a `.p8` key in the Keychain.
+  - Mac side: `SupacodeRemoteKit/`, `supacode/Features/Remote/`, `supacode/Clients/RemotePush/`, `supacode remote …`. iOS side: `supacode-ios/`.
+  - Conflict-prone hunks are marked `Fork (remote companion)`: the `handleQuery` case, two `AppFeature` call sites, `SettingsSection.remote`, and the target/package blocks in `Project.swift` and `Tuist/Package.swift`.
+  - After a sync, run `make build-ios` and `make test-ios` as well as `make build-app`. Setup: `docs/remote-setup.md`.
+- `fork/sidebar-folders`: user-named folders that group worktrees inside one repository section (`SidebarState.Item.folder`, rendered through `SidebarBranchNesting`). Assigned from "Move to Folder" or the worktree Customize Appearance sheet.
+- `fork/sidebar-groups`: user-named groups that collect repositories under collapsible sidebar headers (`SidebarState.Section.group`, `SidebarState.collapsedGroups`, `SidebarStructure.Section.repositoryGroup`). Assigned from "Move to Group" in the repo "…" menu or a folder row's context menu, or from the Customize Appearance sheet. Drag-reorder stays inside a group. **Stacked on `fork/sidebar-folders`** (it reuses `SidebarFolderName` and the folder header's aggregated indicators), so keep it after that branch in `.fork/branches.txt`; the shared commits rebase to identical patches and merge cleanly.
+- `fork/defer-merged-archive`: the "When a pull request is merged" archive/delete waits while an agent session is open on the row (or a surface reports progress), and runs when the last agent exits (`RepositoriesFeature.deferredMergedWorktreeRepositoryIDs`, `isWorktreeOccupiedByAgent`). Post-merge agent work (deploy checks, QA) was being killed mid-run. The policy is re-read when it fires; the deferral is in memory, so a relaunch drops it. Upstream candidate.
+- `fork/context-dial`: a ring plus percentage on each sidebar worktree row showing how much of Claude Code's context window the deepest session there has used (orange from 60%, red from 85%).
+  - The source is Claude Code's status line JSON (`context_window.used_percentage`), the only exact figure Claude exposes. The Claude integration installs a `statusLine` command (`ClaudeStatusLineInstaller`) that prints nothing and writes `OSC 3008 kind=context;used=<n>` to the agent's tty. A user-authored status line is never replaced.
+  - App side: `AgentPresenceFeature.contextUsed` per (surface, agent), cleared when the presence record ends. Rows get a dedicated `contextUsageChanged` action with no cache invalidation, so per-turn ticks never rebuild the sidebar structure.
+  - **Stacked on `fork/background-work`** (both add `AgentPresenceFeature.State` fields at the same spot), so keep it after that branch.
+
+## Syncing to a new upstream release
+- Automatic: a launchd agent (`com.breynol01.supacode-fork-check`, Mondays 09:00) runs `.fork/check.sh`. When a new `v*` tag exists, it starts headless Claude with the `supacode-fork-sync` skill and posts a macOS notification with the result. The log is at `~/Library/Logs/supacode-fork-sync.log`.
+- Manual: `bash .fork/sync.sh` (`--target <ref>`, `--rebuild`, `--no-install`, `--no-push`). From a branch without `.fork/`: `git show fork/tooling:.fork/sync.sh > /tmp/fork-sync.sh && FORK_REPO=$PWD bash /tmp/fork-sync.sh`.
+- Exit codes:
+  - 0: synced and installed, or already up to date.
+  - 2: rebase conflict. The rebase is left paused.
+  - 3: build, lint or test failure.
+  - 1: preflight problem, including a fork branch whose origin copy has commits the local one lacks (reconcile it first).
+  - 4: push rejected because a branch changed on origin during the sync. Nothing was overwritten, and the build is installed; re-run to pick up the change.
+- Preflight fetches `origin`, fast-forwards any local `fork/*` (and `fork/tooling` before reading the branch list) that's behind, and records each branch's origin SHA. The push is atomic and forces each ref only if origin still holds that SHA (`--force-with-lease`), so another session's pushes are never reverted.
+- `bash .fork/test-sync.sh` exercises that, the build checkout and the lock, against throwaway repos (no build); run it after changing `sync.sh`.
+- Build, lint, test and the Release install run in a private checkout of `personal` at `.build/fork-sync-checkout` (override with `FORK_SYNC_BUILD_DIR`), not in the main checkout (#27). Other sessions and editors build in the main checkout, and each regenerates or deletes the shared workspace and `.build/DerivedData`. It's a `git clone --shared` (no new `git worktree` entry, so nothing appears in Supacode's sidebar), with submodules borrowed from the main checkout via `--reference`. It is kept between syncs so builds stay incremental; delete it to force a cold build. Logs stay at `/tmp/fork-sync-<repo>-<step>.log`, plus `-checkout.log`.
+- One sync at a time: `sync.sh` holds `.git/fork-sync.lock` (its pid inside). A second sync exits 1 while the holder is alive; a lock left by a dead process is taken over.
+- The installed app is a **Release** build (`.fork/install-release.sh`, #13); `make build-app` (Debug) is only for lint/test. The script fails the sync if the built app has a `*.debug.dylib`, a non-blank `PostHogAPIKey`/`SentryDSN`, or `SUEnableAutomaticChecks` not `false`, or if `SupacodeReleaseDay` isn't stamped. The script stamps it with the UTC day of the upstream `v*` tag the tree is based on, as upstream's release CI does. Without it the license reads "Updates expired" and each new worktree spends a free creation. Run it alone with `bash .fork/install-release.sh [--no-install]` from the repo root.
+- Release enforces the license: after the first Release install, activate it once in Settings › License. A license's `updatesThrough` date gates upstream releases published after it until renewal.
+- `git rerere` is on, so a conflict resolved once is re-applied automatically next time.
+
+## Resolving conflicts
+- Keep upstream's behavior and re-apply the fork's intent on top of it (see "Fork changes").
+- `AGENTS.md` / `CLAUDE.md` conflicts (both live on `fork/tooling`): take upstream's new `AGENTS.md` body, re-append our `## Fork (breynol01/supacode)` section at the end, and keep `CLAUDE.md` as the one-line pointer. Upstream's `CLAUDE.md` duplicates its `AGENTS.md`, so nothing is lost. rerere usually replays this.
+- If upstream now does what a fork change did, shrink or drop that branch, and remove it from `.fork/branches.txt` when it's empty.
+- After `git rebase --continue`, re-run `bash .fork/sync.sh`. Finished branches rebase as no-ops.
+- Build gotcha: clear `.build/.tuist-generated-stamps/development` before `make test` (and after switching branches). `make build-app` followed by `make test` otherwise hangs with "test runner hung before establishing connection". The sync script clears it before every step.
+
+## Starting new fork work
+1. `git checkout -b fork/<name> $(git tag -l 'v*' --sort=-v:refname | head -1)` (or the current base).
+2. Commit, and add the branch to `.fork/branches.txt` (on `fork/tooling`).
+3. `bash .fork/sync.sh --rebuild` to regenerate `personal`, build, test and install.
