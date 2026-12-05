@@ -21,6 +21,10 @@ struct WorktreeCustomizationFeature {
     /// Focus the Folder field instead of Title when the sheet appears
     /// ("New Folder…" from the context menu).
     var focusesFolderOnAppear: Bool = false
+    /// Whether the sheet offers the Role field (pinned worktrees only).
+    var supportsRole: Bool = false
+    /// Role label input; blank means "no role".
+    var role: String = ""
   }
 
   enum Action: BindableAction, Equatable {
@@ -39,6 +43,7 @@ struct WorktreeCustomizationFeature {
       title: String?,
       color: RepositoryColor?,
       folder: String? = nil,
+      role: String? = nil,
     )
   }
 
@@ -65,6 +70,7 @@ struct WorktreeCustomizationFeature {
               title: resolvedTitle,
               color: state.color,
               folder: state.supportsFolder ? SidebarFolderName.normalized(state.folder) : nil,
+              role: state.supportsRole ? SidebarRoleName.normalized(state.role) : nil,
             )
           )
         )

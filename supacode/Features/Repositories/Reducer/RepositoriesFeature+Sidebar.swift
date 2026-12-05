@@ -75,6 +75,7 @@ extension RepositoriesFeature {
         let customization = storedCustomization(for: id, in: repository.id, sidebar: state.sidebar)
         item.customTitle = customization.title
         item.customTint = customization.color
+        item.role = customization.role
         // Clear the PR query branch when the worktree was renamed.
         if let existing, existing.branchName != worktree.name {
           item.pullRequestBranchAtQueryTime = nil
@@ -152,20 +153,20 @@ extension RepositoriesFeature {
     return item
   }
 
-  /// User-set title / color for `worktreeID`, read through whichever bucket
+  /// User-set title / color / role for `worktreeID`, read through whichever bucket
   /// currently owns the row so the lookup survives pin / unpin / archive moves.
-  /// Both fields are `nil` when the row isn't bucketed yet.
+  /// Every field is `nil` when the row isn't bucketed yet.
   private static func storedCustomization(
     for worktreeID: Worktree.ID,
     in repositoryID: Repository.ID,
     sidebar: SidebarState
-  ) -> (title: String?, color: RepositoryColor?) {
+  ) -> (title: String?, color: RepositoryColor?, role: String?) {
     guard let bucketID = sidebar.currentBucket(of: worktreeID, in: repositoryID),
       let storedItem = sidebar.sections[repositoryID]?.buckets[bucketID]?.items[worktreeID]
     else {
-      return (nil, nil)
+      return (nil, nil, nil)
     }
-    return (storedItem.title, storedItem.color)
+    return (storedItem.title, storedItem.color, storedItem.role)
   }
 
   /// Pair with `reconcileSidebarItems`; recomputes `state.sidebarGrouping`.

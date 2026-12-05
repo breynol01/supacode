@@ -64,6 +64,7 @@ struct SidebarItemView: View {
           subtitle: resolved.subtitle,
           accent: resolved.accent,
           customTint: store.customTint,
+          role: store.role,
           isLifecycleBusy: store.lifecycle.isBusy,
           isTaskRunning: store.isTaskRunning
         )
@@ -273,6 +274,8 @@ private struct TitleView: View, Equatable {
   let accent: WorktreeAccent
   /// User-supplied row tint. When set, paints the title; otherwise the title uses the default.
   let customTint: RepositoryColor?
+  /// Role label of a pinned row, rendered as a badge after the title.
+  let role: String?
   let isLifecycleBusy: Bool
   let isTaskRunning: Bool
   // `==` ignores @Environment; SwiftUI tracks env changes separately.
@@ -283,6 +286,7 @@ private struct TitleView: View, Equatable {
       && lhs.subtitle == rhs.subtitle
       && lhs.accent == rhs.accent
       && lhs.customTint == rhs.customTint
+      && lhs.role == rhs.role
       && lhs.isLifecycleBusy == rhs.isLifecycleBusy
       && lhs.isTaskRunning == rhs.isTaskRunning
   }
@@ -295,10 +299,22 @@ private struct TitleView: View, Equatable {
       let titleText = Text(name)
         .appFont(.body)
         .lineLimit(1)
-      if let customTint, !isEmphasized {
-        titleText.foregroundStyle(customTint.color).shimmer(isActive: isBusy)
-      } else {
-        titleText.shimmer(isActive: isBusy)
+      HStack(spacing: 4) {
+        if let customTint, !isEmphasized {
+          titleText.foregroundStyle(customTint.color).shimmer(isActive: isBusy)
+        } else {
+          titleText.shimmer(isActive: isBusy)
+        }
+        if let role {
+          Text(role)
+            .appFont(.footnote)
+            .lineLimit(1)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 5)
+            .background(.quaternary, in: .capsule)
+            .help("Role: \(role)")
+            .accessibilityLabel("Role \(role)")
+        }
       }
       switch subtitle {
       case .none:
