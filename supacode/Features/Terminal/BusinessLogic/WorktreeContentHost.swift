@@ -44,6 +44,7 @@ final class WorktreeContentHost {
   @ObservationIgnored var onDormancyChanged: (() -> Void)?
   @ObservationIgnored var onAgentHookEvent: ((AgentHookEvent) -> Void)?
   @ObservationIgnored var onProgramStatus: ((UUID, ProgramStatusReport) -> Void)?
+  @ObservationIgnored var onAgentContextUsage: ((AgentContextUsage) -> Void)?
   @ObservationIgnored var onProgramStatusPromptReturned: ((UUID) -> Void)?
 
   var socketPath: String?
@@ -455,6 +456,8 @@ final class WorktreeContentHost {
   func handleContextSignal(surfaceID: UUID, id: String, metadata: String) {
     if AgentPresenceOSC.isNotifyMetadata(metadata) {
       handleNotifySignal(surfaceID: surfaceID, id: id, metadata: metadata)
+    } else if AgentPresenceOSC.isContextMetadata(metadata) {
+      handleContextUsageSignal(surfaceID: surfaceID, id: id, metadata: metadata)
     } else {
       handlePresenceSignal(surfaceID: surfaceID, id: id, metadata: metadata)
     }
@@ -473,6 +476,22 @@ final class WorktreeContentHost {
       Self.logger.debug("Dropped presence signal for unknown surface \(surfaceID)")
     case .failure(.parseFailed):
       Self.logger.warning("Dropped malformed presence signal (\(metadata.utf8.count) metadata bytes)")
+    }
+  }
+
+  private func handleContextUsageSignal(surfaceID: UUID, id: String, metadata: String) {
+    switch AgentSignal.contextUsage(
+      id: id,
+      metadata: metadata,
+      surfaceID: surfaceID,
+      surfaceExists: isKnownSurface(surfaceID)
+    ) {
+    case .success(let usage):
+      onAgentContextUsage?(usage)
+    case .failure(.unknownSurface):
+      Self.logger.debug("Dropped context usage signal for unknown surface \(surfaceID)")
+    case .failure(.parseFailed):
+      Self.logger.warning("Dropped malformed context usage signal (\(metadata.utf8.count) metadata bytes)")
     }
   }
 
