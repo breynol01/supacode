@@ -426,7 +426,9 @@ extension SidebarItemFeature.Action {
     // row's resolved pull-request glyph into that cache.
     case .pullRequestChanged, .pullRequestDetailApplied:
       return [.selectedWorktreeSlice, .toolbarNotificationGroups]
-    case .diffStatsChanged, .pullRequestQueryStarted,
+    // The dial is read straight off the row's own store; no cache projects it,
+    // and it ticks on every agent turn.
+    case .diffStatsChanged, .pullRequestQueryStarted, .contextUsageChanged,
       .dragSessionChanged,
       .focusTerminalRequested, .focusTerminalConsumed:
       return []
