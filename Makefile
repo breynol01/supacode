@@ -47,7 +47,7 @@ TEST_RESULT_BUNDLE := build/supacode-tests.xcresult
 SELECT_DEVELOPER_DIR = DEVELOPER_DIR="$$(./scripts/select-developer-dir.sh)"; export DEVELOPER_DIR
 
 .DEFAULT_GOAL := help
-.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream testflight
+.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream testflight install-ios-device
 
 ifdef CI
 TUIST_INSTALL_FLAGS := --force-resolved-versions
@@ -134,6 +134,19 @@ test-ios: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Run Supacode Remote's reducer 
 # IOS_SIMULATOR_ID also takes a cable-connected device's UDID.
 IOS_UI_DESTINATION = $(if $(IOS_SIMULATOR_ID),id=$(IOS_SIMULATOR_ID),platform=iOS Simulator$(comma)name=$(IOS_SIMULATOR))
 comma := ,
+# Fork (remote companion): build Debug for a cabled iPhone/iPad and install
+# and launch it in about two minutes; the everyday loop. TestFlight
+# (make testflight) is only for shipping. Replaces a TestFlight install.
+IOS_DEVICE_ID ?= $(shell xcrun devicectl list devices 2>/dev/null | awk '/physical/ && /connected/ { for (i = 1; i <= NF; i++) if ($$i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$$/) { print $$i; exit } }')
+install-ios-device: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Build Supacode Remote (Debug) and install it on the connected device
+	@test -n "$(IOS_DEVICE_ID)" || { echo "No connected device; plug one in or pass IOS_DEVICE_ID=<udid>"; exit 1; }
+	@$(SELECT_DEVELOPER_DIR); \
+	bash -o pipefail -c 'xcodebuild -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios -configuration Debug -destination "id=$(IOS_DEVICE_ID)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates build -skipMacroValidation -skipPackagePluginValidation $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }' && \
+	app="$(DERIVED_DATA_PATH)/Build/Products/Debug-iphoneos/SupacodeRemote.app" && \
+	xcrun devicectl device install app --device "$(IOS_DEVICE_ID)" "$$app" && \
+	bundle=$$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$$app/Info.plist") && \
+	{ xcrun devicectl device process launch --device "$(IOS_DEVICE_ID)" --terminate-existing "$$bundle" || echo "Installed; unlock the device and open Supacode Remote."; }
+
 # Fork (remote companion): checks a Release build (self-test, swift-atomics
 # link, push entitlement) and uploads it to TestFlight. See the script header
 # for the App Store Connect key variables; SKIP_UPLOAD=1 runs the checks only.
