@@ -125,6 +125,15 @@ run_sync --rebuild; code=$?
 check "stale lock: exit 0" [ "$code" -eq 0 ]
 check "lock released after the sync" [ ! -d "$lock" ]
 
+echo "8. a --rebuild leaves branches already on the target alone, even if another worktree holds one"
+setup
+git -C "$root/a" worktree add -q "$root/held" fork/a
+before="$(git -C "$root/a" rev-parse fork/a)"
+run_sync --rebuild; code=$?
+check "exit 0" [ "$code" -eq 0 ]
+check "fork/a not rewritten" sh -c "[ \"\$(git -C '$root/a' rev-parse fork/a)\" = '$before' ]"
+check "main checkout back on personal" sh -c "[ \"\$(git -C '$root/a' symbolic-ref --short HEAD)\" = personal ]"
+
 echo
 [ $failures -eq 0 ] && echo "all passed" || echo "$failures failed"
 exit $((failures > 0))
