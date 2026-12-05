@@ -177,6 +177,9 @@ nonisolated struct TerminalClient: Sendable {
     /// An OSC 7501 report from a surface, live or dormant.
     /// `AppFeature` translates this into `agentPresence(.programStatusReceived)`.
     case programStatusReceived(surfaceID: UUID, report: ProgramStatusReport)
+    /// An agent's context window usage on a surface, from its status line.
+    /// `AppFeature` translates this into `agentPresence(.contextUsageReceived)`.
+    case agentContextUsageReceived(AgentContextUsage)
     /// A shell prompt came back on a surface (OSC 133 command end).
     /// `AppFeature` translates this into `agentPresence(.programStatusPromptReturned)`.
     case programStatusPromptReturned(surfaceID: UUID)
