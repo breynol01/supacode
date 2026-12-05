@@ -43,6 +43,7 @@ A local `pre-push` hook (`.git/hooks/pre-push`, not versioned) blocks pushes tha
 - `fork/context-dial`: a ring plus percentage on each sidebar worktree row showing how much of Claude Code's context window the deepest session there has used (orange from 60%, red from 85%).
   - The source is Claude Code's status line JSON (`context_window.used_percentage`), the only exact figure Claude exposes. The Claude integration installs a `statusLine` command (`ClaudeStatusLineInstaller`) that prints nothing and writes `OSC 3008 kind=context;used=<n>` to the agent's tty. A user-authored status line is never replaced.
   - App side: `AgentPresenceFeature.contextUsed` per (surface, agent), cleared when the presence record ends. Rows get a dedicated `contextUsageChanged` action with no cache invalidation, so per-turn ticks never rebuild the sidebar structure.
+  - **Stacked on `fork/background-work`** (both add `AgentPresenceFeature.State` fields at the same spot), so keep it after that branch.
 
 ## Syncing to a new upstream release
 - Automatic: a launchd agent (`com.breynol01.supacode-fork-check`, Mondays 09:00) runs `.fork/check.sh`. When a new `v*` tag exists, it starts headless Claude with the `supacode-fork-sync` skill and posts a macOS notification with the result. The log is at `~/Library/Logs/supacode-fork-sync.log`.
