@@ -1,0 +1,271 @@
+import Foundation
+import SupacodeRemoteKit
+import Testing
+
+// Transcript fixtures are one JSON object per line, so they run long.
+// swiftlint:disable line_length
+
+/// Fork (remote companion): the native Claude view's transcript and screen parsing.
+struct ClaudeTranscriptTests {
+  /// Synthetic lines in the shape `supacode remote claude` emits.
+  static let jsonl = """
+    {"type":"permission-mode","permissionMode":"bypassPermissions"}
+    {"type":"ai-title","aiTitle":"Fix the build"}
+    {"type":"user","uuid":"u1","message":{"role":"user","content":"Fix the build"}}
+    {"type":"assistant","uuid":"a1","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"Looking."}]}}
+    {"type":"assistant","uuid":"a2","message":{"id":"m1","role":"assistant","model":"claude-opus-5-5","content":[{"type":"tool_use","id":"t1","name":"Bash","input":{"command":"make build","description":"Build the app"}}]}}
+    {"type":"user","uuid":"u2","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"error: missing file","is_error":true}]}}
+    {"type":"assistant","uuid":"a3","message":{"id":"m2","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"First part."}]}}
+    {"type":"assistant","uuid":"a4","message":{"id":"m2","role":"assistant","model":"claude-opus-5-5","content":[{"type":"text","text":"Second part."}]}}
+    {"type":"user","uuid":"u3","message":{"role":"user","content":"<command-name>/model</command-name>\\n<command-args>sonnet</command-args>"}}
+    {"type":"system","subtype":"compact_boundary","uuid":"s1"}
+    """
+
+  static func lines(_ text: String) throws -> [ClaudeTranscriptLine] {
+    try text.split(separator: "\n").map { try JSONDecoder().decode(ClaudeTranscriptLine.self, from: Data($0.utf8)) }
+  }
+
+  @Test func buildsChatItemsAndMetadata() throws {
+    var transcript = ClaudeTranscript()
+    transcript.append(try Self.lines(Self.jsonl))
+    #expect(transcript.title == "Fix the build")
+    #expect(transcript.permissionMode == "bypassPermissions")
+    #expect(transcript.model == "claude-opus-5-5")
+    #expect(
+      transcript.items == [
+        .user(id: "u1", text: "Fix the build"),
+        .assistant(id: "a1", text: "Looking."),
+        .tool(
+          ClaudeToolCall(
+            id: "t1", name: "Bash", summary: "Build the app", status: .failed, result: "error: missing file")),
+        .assistant(id: "a3", text: "First part.\n\nSecond part."),
+        .note(id: "u3", text: "/model sonnet"),
+        .compacted(id: "s1"),
+      ])
+    #expect(transcript.lastUserText == "Fix the build")
+  }
+
+  @Test func appendsIncrementallyAndPairsLateToolResults() throws {
+    let all = try Self.lines(Self.jsonl)
+    var transcript = ClaudeTranscript()
+    transcript.append(Array(all.prefix(5)))
+    guard case .tool(let running) = transcript.items.last else {
+      Issue.record("expected a tool row")
+      return
+    }
+    #expect(running.status == .running)
+    transcript.append(Array(all.dropFirst(5)))
+    guard case .tool(let finished) = transcript.items[2] else {
+      Issue.record("expected the tool row to stay in place")
+      return
+    }
+    #expect(finished.status == .failed)
+  }
+
+  @Test func readsModeBusyAndChoicesFromTheScreen() {
+    let screen = ClaudeScreen(lines: [
+      "⏺ Answered earlier:",
+      "  1. Not a prompt, just output",
+      "────────",
+      " ☐ Color",
+      "Which color do you prefer?",
+      "❯ 1. Red",
+      "     Pro: bold",
+      "  2. Blue",
+      "  3. Type something.",
+      "Enter to select · ↑/↓ to navigate · Esc to cancel",
+      "  ⏸ manual mode on · ? for shortcuts",
+    ])
+    #expect(screen.mode == .manual)
+    #expect(!screen.isBusy)
+    #expect(screen.choices.map(\.label) == ["Red", "Blue", "Type something."])
+    #expect(screen.prompt == "Which color do you prefer?")
+
+    let busy = ClaudeScreen(lines: [
+      "✻ Working… (12s · esc to interrupt)", "  ⏵⏵ bypass permissions on (shift+tab to cycle)",
+    ])
+    #expect(busy.mode == .bypass)
+    #expect(busy.isBusy)
+    #expect(busy.choices.isEmpty)
+  }
+
+  /// Captured from a live Claude Code session: the plan dialog's footer is
+  /// the editor hint, with none of the select/cancel hints.
+  static let planApprovalScreen = [
+    " 1. [ ] Capture a real plan-approval screen and turn it into a test fixture.",
+    " 2. [ ] Work in a fresh worktree off fork/remote-companion.",
+    " 3. [ ] ClaudeScreen parser (SupacodeRemoteKit/ClaudeTranscript.swift):",
+    "    - Also treat the plan dialog as choosing.",
+    "",
+    "────────────────────────────────────────",
+    " Claude has written up a plan and is ready to execute. Would you like to proceed?",
+    "",
+    " ❯ 1. Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session",
+    "   2. Yes, manually approve edits",
+    "   3. Tell Claude what to change",
+    "      shift+tab to approve with this feedback",
+    " ↑ 1 more line",
+    " ctrl+g to edit in Nvim · ~/.claude/plans/some-plan.md",
+  ]
+
+  @Test func readsThePlanApprovalPrompt() {
+    let screen = ClaudeScreen(lines: Self.planApprovalScreen)
+    #expect(screen.isPlanApproval)
+    #expect(screen.prompt == "Claude has written up a plan and is ready to execute. Would you like to proceed?")
+    #expect(
+      screen.choices.map(\.label) == [
+        "Yes, and switch to BYPASS PERMISSIONS (no further prompts) for this session",
+        "Yes, manually approve edits",
+        "Tell Claude what to change",
+      ])
+    #expect(screen.choices.map(\.isFreeText) == [false, false, true])
+    #expect(screen.choices[2].detail == "shift+tab to approve with this feedback")
+    #expect(screen.choices[0].detail == nil)
+  }
+
+  @Test func readsOptionDescriptionsAndKeepsLongQuestionsWhole() {
+    var lines = (0..<20).map { "output line \($0)" }
+    lines += [
+      "────────",
+      " ☐ Approach",
+      "Which approach should the fix take?",
+      "",
+      "❯ 1. Patch the parser (Recommended)",
+      "     Pro: smallest change; Con: still screen-scraped,",
+      "     wraps on narrow terminals",
+      "  2. Read the transcript",
+      "     Pro: exact text; Con: lags the screen",
+      "  3. Both",
+      "     Pro: robust; Con: more code",
+      "  4. Neither",
+      "     Pro: no work; Con: bug stays",
+      "  5. Type something.",
+      "",
+      "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ]
+    let screen = ClaudeScreen(lines: lines)
+    #expect(!screen.isPlanApproval)
+    #expect(screen.prompt == "Which approach should the fix take?")
+    #expect(screen.choices.count == 5)
+    #expect(screen.choices[0].detail == "Pro: smallest change; Con: still screen-scraped, wraps on narrow terminals")
+    #expect(screen.choices[3].detail == "Pro: no work; Con: bug stays")
+    #expect(screen.choices[4].detail == nil)
+    #expect(screen.choices[4].isFreeText)
+  }
+
+  @Test func pendingQuestionsFillChoiceDetailsFromTheTranscript() throws {
+    let jsonl = """
+      {"type":"assistant","uuid":"a1","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"q1","name":"AskUserQuestion","input":{"questions":[{"question":"Which color?","header":"Color","multiSelect":false,"options":[{"label":"Red","description":"Pro: bold; Con: loud"},{"label":"Blue (Recommended)","description":"Pro: calm; Con: common"}]}]}}]}}
+      """
+    var transcript = ClaudeTranscript()
+    transcript.append(try Self.lines(jsonl))
+    #expect(transcript.pendingQuestions.first?.options.map(\.label) == ["Red", "Blue (Recommended)"])
+
+    let screen = ClaudeScreen(lines: [
+      "Which color?",
+      "❯ 1. Red",
+      "     Pro: bold; Con:",
+      "  2. Blue (Recommen…",
+      "  3. Type something.",
+      "Enter to select · Esc to cancel",
+    ]).withDetails(from: transcript.pendingQuestions)
+    #expect(screen.choices.map(\.detail) == ["Pro: bold; Con: loud", "Pro: calm; Con: common", nil])
+
+    let answered = """
+      {"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"q1","content":"Red"}]}}
+      """
+    transcript.append(try Self.lines(answered))
+    #expect(transcript.pendingQuestions.isEmpty)
+  }
+
+  @Test func readsAMultiSelectQuestionAndItsReviewPage() {
+    let question = ClaudeScreen(lines: [
+      "────────",
+      "←  ☒ Fruits  ✔ Submit  →",
+      "Which fruits do you want?",
+      "❯ 1. [✔] Apple",
+      "         Pro: crisp; Con: mealy",
+      "  2. [ ] Banana",
+      "  3. [✔] Cherry",
+      "  4. [ ] Type something",
+      "     Submit",
+      "────────",
+      "  5. Chat about this",
+      "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ])
+    #expect(question.isMultiSelect)
+    #expect(question.prompt == "Which fruits do you want?")
+    #expect(question.choices.map(\.label) == ["Apple", "Banana", "Cherry", "Type something", "Chat about this"])
+    #expect(question.choices.map(\.isChecked) == [true, false, true, false, nil])
+    #expect(question.choices[0].detail == "Pro: crisp; Con: mealy")
+
+    // The review page has no footer hint.
+    let review = ClaudeScreen(lines: [
+      "←  ☒ Fruits  ✔ Submit  →",
+      "",
+      "Review your answers",
+      "",
+      " ● Which fruits do you want?",
+      "   → Apple, Cherry",
+      "",
+      "❯ 1. Submit answers",
+      "  2. Cancel",
+    ])
+    #expect(!review.isMultiSelect)
+    #expect(review.prompt == "Review your answers")
+    #expect(review.choices.map(\.label) == ["Submit answers", "Cancel"])
+  }
+
+  @Test func aWrappedPromptIsReadWhole() {
+    let screen = ClaudeScreen(lines: [
+      "Earlier output",
+      "",
+      "You picked A and C, then chose to clarify instead of submitting. What do",
+      "you want to clarify?",
+      "",
+      "❯ 1. Just testing",
+      "  2. Question was unclear",
+      "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ])
+    #expect(
+      screen.prompt == "You picked A and C, then chose to clarify instead of submitting. What do you want to clarify?")
+  }
+
+  @Test func aBarredPromptDropsItsBar() {
+    let screen = ClaudeScreen(lines: [
+      "←  ☐ Priorities  ✔ Submit  →",
+      "",
+      "│ Which features should we prioritize for the next release, given limited",
+      "│ engineering time?",
+      "",
+      "❯ 1. [ ] Push",
+      "  2. [ ] Voice",
+      "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ])
+    #expect(
+      screen.prompt == "Which features should we prioritize for the next release, given limited engineering time?")
+  }
+
+  @Test func numberedOutputWithoutAPromptIsNotAChoice() {
+    let screen = ClaudeScreen(lines: ["Steps:", "1. Build", "2. Test", "  ⏵⏵ accept edits on (shift+tab to cycle)"])
+    #expect(screen.choices.isEmpty)
+    #expect(screen.mode == .acceptEdits)
+  }
+
+  @Test func inputCommandsAreQuoted() {
+    let commands = RemoteCommandBuilder(cliPath: "/bin/supacode")
+    #expect(
+      commands.claudeInput(surfaceID: "S", text: "it's done")
+        == "'/bin/supacode' 'remote' 'input' '--surface' 'S' '--text' 'it'\\''s done'")
+    #expect(
+      commands.claudeKey(surfaceID: "S", key: .shiftTab)
+        == "'/bin/supacode' 'remote' 'input' '--surface' 'S' '--key' 'shift-tab'")
+    #expect(
+      commands.claudeKey(surfaceID: "S", key: .right)
+        == "'/bin/supacode' 'remote' 'input' '--surface' 'S' '--key' 'right'")
+    #expect(
+      commands.claudeSession(surfaceID: "S", since: 42)
+        == "'/bin/supacode' 'remote' 'claude' '--surface' 'S' '--since' '42'")
+  }
+}
+// swiftlint:enable line_length
