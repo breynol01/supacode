@@ -412,6 +412,8 @@ private struct ChoiceCard: View {
   /// Past this the options scroll, so the title and Submit stay visible.
   let maxChoicesHeight: CGFloat
   @State private var expanded: Set<Int> = []
+  /// The rows' natural height, measured inside the scroll view.
+  @State private var choicesHeight: CGFloat = 0
 
   private var hasDetails: Bool { screen.choices.contains { $0.detail != nil } }
   private var allExpanded: Bool { screen.choices.allSatisfy { $0.detail == nil || expanded.contains($0.number) } }
@@ -448,12 +450,15 @@ private struct ChoiceCard: View {
         .buttonStyle(.glass)
         .accessibilityIdentifier("choice-review-plan")
       }
-      ViewThatFits(in: .vertical) {
+      // Sized to the rows, capped at maxChoicesHeight. An explicit height (not
+      // ViewThatFits + maxHeight) so the card shrinks again when the next
+      // question is shorter, e.g. a multiselect's two-row review step.
+      ScrollView {
         choiceRows
-        ScrollView { choiceRows }
-          .scrollBounceBehavior(.basedOnSize)
+          .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { choicesHeight = $0 }
       }
-      .frame(maxHeight: maxChoicesHeight)
+      .scrollBounceBehavior(.basedOnSize)
+      .frame(height: min(choicesHeight, maxChoicesHeight))
       if screen.isMultiSelect {
         Button(action: submitMultiSelect) {
           Label("Submit", systemImage: "checkmark.circle.fill")
