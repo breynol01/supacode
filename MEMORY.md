@@ -55,6 +55,12 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **Diagnostics suite** ([#30](https://github.com/breynol01/supacode/pull/30)): the phone keeps breadcrumbs, an unclean-exit marker and MetricKit reports, and sends them to the Mac after each connection (`supacode remote diagnostics upload`, into `~/Library/Logs/SupacodeRemote/<device>/`). Settings → Diagnostics runs a step-by-step connection check that includes the Mac's `supacode remote doctor`. Failures stay on screen while retrying.
 - **`make testflight` guards:** a Release simulator self-test (`-supacode-self-test`), Bool's conformance in the archive dSYM, and `aps-environment`. `ITSAppUsesNonExemptEncryption=NO` skips export compliance.
 
+## 2026-12-04: license "Updates expired" + isolated sync builds
+- **License:** fork Release builds left `SUPACODE_RELEASE_DAY` blank. An active license then read "Updates expired" and every new worktree spent a free creation. `install-release.sh` now stamps the UTC day of the upstream `v*` tag the tree is based on and fails the install if it's missing (79832e29).
+- **Sync isolation** (https://github.com/breynol01/supacode/issues/27):
+  - `sync.sh` builds, tests and installs in a private shared clone at `.build/fork-sync-checkout`, with a pid lock (https://github.com/breynol01/supacode/pull/31).
+  - A `--rebuild` skips fork branches already on the target, so another session's worktree holding one no longer stops the sync (https://github.com/breynol01/supacode/pull/32).
+
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).
@@ -75,3 +81,4 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **Release-only link bugs need the device archive:** a simulator Release build kept the swift-atomics conformance even without `-ObjC`, so only the device archive reproduces the TestFlight crash. Check the archive's dSYM: the shipped binary is stripped, and `nm` on it finds nothing either way.
 - **`grep -q` under `pipefail`:** `nm … | grep -q` fails when grep exits early and `nm` gets SIGPIPE. Use `awk … END { exit !found }`.
 - **`xcodebuild -exportArchive` with `manageAppVersionAndBuildNumber`** asks App Store Connect for the next build number and hangs without the API key. Check-only exports turn it off.
+- **Don't build installs in the main checkout:** other sessions build there too (`make test-ios-live`), and editors run `sourcekit-lsp`. Each regenerates or deletes the shared workspace and `.build/DerivedData` mid-build, which shows up as missing files, a missing SDK stat cache, or "no scheme named supacode". Let `sync.sh` build in its private checkout.
