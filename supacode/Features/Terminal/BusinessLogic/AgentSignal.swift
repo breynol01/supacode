@@ -60,6 +60,21 @@ nonisolated enum AgentSignal {
         agent: signal.agent, event: signal.eventRawValue, surfaceID: surfaceID, pid: signal.pid))
   }
 
+  /// Pure decision for an OSC context-usage signal, attributed to the RECEIVING
+  /// surface like `presenceEvent`. Unknown agents are dropped as malformed.
+  static func contextUsage(
+    id: String,
+    metadata: String,
+    surfaceID: UUID,
+    surfaceExists: Bool
+  ) -> Result<AgentContextUsage, PresenceDrop> {
+    guard surfaceExists else { return .failure(.unknownSurface) }
+    guard let signal = AgentPresenceOSC.parseContext(id: id, metadata: metadata),
+      let agent = SkillAgent(rawValue: signal.agent)
+    else { return .failure(.parseFailed) }
+    return .success(AgentContextUsage(agent: agent, surfaceID: surfaceID, usedPercent: signal.usedPercent))
+  }
+
   /// Splits a raw OSC 3008 payload (`<action>=<id>[;<metadata>]`) into context id
   /// and raw metadata, mirroring libghostty's context-signal parser for the
   /// dormant channel that bypasses it. Returns nil without a `start=` / `end=`
