@@ -9,6 +9,8 @@ struct ClaudeChatScreen: View {
   @State private var isNearBottom = true
   @State private var confirmClear = false
   @FocusState private var composerFocused: Bool
+  /// The chat's visible height, to cap the choice card so its Submit button stays on screen.
+  @State private var viewHeight: CGFloat = 800
 
   var body: some View {
     NavigationStack {
@@ -62,6 +64,11 @@ struct ClaudeChatScreen: View {
         }
       }
       .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+      .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewHeight = $0 }
+      .onChange(of: store.screen.choices.isEmpty) { _, noQuestion in
+        // A question needs taps, not typing; the keyboard would squeeze the card.
+        if !noQuestion, store.freeTextChoice == nil { composerFocused = false }
+      }
       .navigationTitle(store.title)
       .navigationBarTitleDisplayMode(.inline)
       .toolbar {
@@ -108,7 +115,8 @@ struct ClaudeChatScreen: View {
           freeTextChoice: store.freeTextChoice,
           reviewPlan: store.plan == nil ? nil : { store.isShowingPlan = true },
           choose: choose,
-          submitMultiSelect: { store.send(.multiSelectSubmitTapped) }
+          submitMultiSelect: { store.send(.multiSelectSubmitTapped) },
+          maxChoicesHeight: max(160, viewHeight * 0.4)
         )
       }
       pills
@@ -401,6 +409,8 @@ private struct ChoiceCard: View {
   let reviewPlan: (() -> Void)?
   let choose: (ClaudeScreen.Choice) -> Void
   let submitMultiSelect: () -> Void
+  /// Past this the options scroll, so the title and Submit stay visible.
+  let maxChoicesHeight: CGFloat
   @State private var expanded: Set<Int> = []
 
   private var hasDetails: Bool { screen.choices.contains { $0.detail != nil } }
@@ -438,6 +448,31 @@ private struct ChoiceCard: View {
         .buttonStyle(.glass)
         .accessibilityIdentifier("choice-review-plan")
       }
+      ViewThatFits(in: .vertical) {
+        choiceRows
+        ScrollView { choiceRows }
+          .scrollBounceBehavior(.basedOnSize)
+      }
+      .frame(maxHeight: maxChoicesHeight)
+      if screen.isMultiSelect {
+        Button(action: submitMultiSelect) {
+          Label("Submit", systemImage: "checkmark.circle.fill")
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 8)
+        }
+        .buttonStyle(.glassProminent)
+        .disabled(!screen.choices.contains { $0.isChecked == true })
+        .accessibilityIdentifier("choice-multiselect-submit")
+      }
+    }
+    .padding(12)
+    .frame(maxWidth: .infinity, alignment: .leading)
+    .glassEffect(.regular, in: .rect(cornerRadius: 18))
+  }
+
+  private var choiceRows: some View {
+    VStack(alignment: .leading, spacing: 8) {
       ForEach(screen.choices) { choice in
         ChoiceRow(
           choice: choice,
@@ -455,21 +490,7 @@ private struct ChoiceCard: View {
           choose: { choose(choice) }
         )
       }
-      if screen.isMultiSelect {
-        Button(action: submitMultiSelect) {
-          Label("Submit", systemImage: "checkmark.circle.fill")
-            .font(.subheadline.weight(.semibold))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
-        }
-        .buttonStyle(.glassProminent)
-        .disabled(!screen.choices.contains { $0.isChecked == true })
-        .accessibilityIdentifier("choice-multiselect-submit")
-      }
     }
-    .padding(12)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .glassEffect(.regular, in: .rect(cornerRadius: 18))
   }
 }
 

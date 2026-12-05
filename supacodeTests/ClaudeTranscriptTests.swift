@@ -231,6 +231,21 @@ struct ClaudeTranscriptTests {
       screen.prompt == "You picked A and C, then chose to clarify instead of submitting. What do you want to clarify?")
   }
 
+  @Test func aBarredPromptDropsItsBar() {
+    let screen = ClaudeScreen(lines: [
+      "←  ☐ Priorities  ✔ Submit  →",
+      "",
+      "│ Which features should we prioritize for the next release, given limited",
+      "│ engineering time?",
+      "",
+      "❯ 1. [ ] Push",
+      "  2. [ ] Voice",
+      "Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ])
+    #expect(
+      screen.prompt == "Which features should we prioritize for the next release, given limited engineering time?")
+  }
+
   @Test func numberedOutputWithoutAPromptIsNotAChoice() {
     let screen = ClaudeScreen(lines: ["Steps:", "1. Build", "2. Test", "  ⏵⏵ accept edits on (shift+tab to cycle)"])
     #expect(screen.choices.isEmpty)
