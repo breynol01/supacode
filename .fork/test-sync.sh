@@ -99,6 +99,32 @@ run_sync --rebuild; code=$?
 check "next sync exit 0" [ "$code" -eq 0 ]
 check "origin personal is on v1.1.0" origin_has "$(git -C "$root/upstream" rev-parse v1.1.0)" personal
 
+echo "6. build steps run in the private build checkout, untouched by the main checkout (#27)"
+setup
+hook="pwd -P > '$root/test-cwd' && rm -f '$root/a/Makefile'"
+SYNC_TEST_HOOK="$hook" run_sync --rebuild; code=$?
+check "exit 0" [ "$code" -eq 0 ]
+check "make test ran in the build checkout" sh -c "[ \"\$(cat '$root/test-cwd')\" = \"\$(cd '$root/a/.build/fork-sync-checkout' && pwd -P)\" ]"
+check "build checkout is not a registered worktree" sh -c "[ \$(git -C '$root/a' worktree list | wc -l) -eq 1 ]"
+check "origin personal matches local personal" sh -c "[ \"\$(git -C '$root/origin.git' rev-parse personal)\" = \"\$(git -C '$root/a' rev-parse personal)\" ]"
+git -C "$root/a" checkout -q -- Makefile
+SYNC_TEST_HOOK="pwd -P > '$root/test-cwd2'" run_sync --rebuild; code=$?
+check "a second sync reuses the build checkout" [ "$code" -eq 0 ]
+
+echo "7. a live lock stops a second sync (exit 1); a stale one is taken over"
+setup
+lock="$root/a/.git/fork-sync.lock"
+mkdir "$lock" && echo $$ >"$lock/pid"
+before="$(git -C "$root/origin.git" rev-parse personal)"
+run_sync --rebuild; code=$?
+check "exit 1 while the lock holder is alive" [ "$code" -eq 1 ]
+check "origin personal untouched" sh -c "[ \"\$(git -C '$root/origin.git' rev-parse personal)\" = '$before' ]"
+check "live lock left in place" [ -d "$lock" ]
+echo 999999 >"$lock/pid"
+run_sync --rebuild; code=$?
+check "stale lock: exit 0" [ "$code" -eq 0 ]
+check "lock released after the sync" [ ! -d "$lock" ]
+
 echo
 [ $failures -eq 0 ] && echo "all passed" || echo "$failures failed"
 exit $((failures > 0))
