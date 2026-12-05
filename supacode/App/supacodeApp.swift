@@ -510,6 +510,11 @@ struct SupacodeApp: App {
       RemoteQueryHandler.handle(
         resource: remote, params: params, clientFD: clientFD,
         terminalManager: terminalManager, store: store)
+    case let browser where BrowserQueryHandler.handles(browser):
+      // Fork (agent browser access): see `Features/Browser/BrowserAutomation.swift`.
+      BrowserQueryHandler.handle(
+        resource: browser, params: params, clientFD: clientFD,
+        terminalManager: terminalManager, store: store)
     default:
       AgentHookSocketServer.sendCommandResponse(
         clientFD: clientFD, ok: false, error: "Unknown resource: \(resource)")

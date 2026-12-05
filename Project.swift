@@ -93,6 +93,7 @@ let sharedTestSupportSources: [Path] = [
 // Real git / shell subprocess suites.
 let gitTestSources: [Path] = [
   "supacodeTests/AgentHook*.swift",
+  "supacodeTests/BrowserCommandCLITests.swift",
   "supacodeTests/Git*.swift",
   "supacodeTests/RemoteSSHCommandTests.swift",
   "supacodeTests/RemoteCommandCLITests.swift",

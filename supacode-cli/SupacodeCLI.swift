@@ -15,6 +15,8 @@ struct SupacodeCLI: ParsableCommand {
       SettingsCommand.self,
       SocketCommand.self,
       RemoteCommand.self,
+      BrowserCommand.self,
+      MCPCommand.self,
     ],
     defaultSubcommand: OpenCommand.self
   )
