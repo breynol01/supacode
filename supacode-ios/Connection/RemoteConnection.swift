@@ -36,15 +36,37 @@ actor RemoteConnection {
   /// The address the live connection used (primary or fallback).
   private(set) var connectedHost: String?
 
+  /// Concurrent callers share one dial (#34): two dials at once used to
+  /// replace each other's client and fail the command running on the first.
+  private let dials = SingleFlight<HostConfig, Connected>()
+
+  private struct Connected: Sendable {
+    let client: SSHClient
+    let host: String
+  }
+
   /// Returns a live client for `config`, dialing if needed.
   func client(for config: HostConfig) async throws -> SSHClient {
     guard config.isComplete else { throw RemoteConnectionError.notConfigured }
     if let client, client.isConnected, connectedConfig == config {
       return client
     }
-    try? await client?.close()
+    let stale = client
     client = nil
+    connectedConfig = nil
     connectedHost = nil
+    let connected = try await dials.run(config) {
+      try? await stale?.close()
+      return try await Self.connect(config)
+    }
+    client = connected.client
+    connectedConfig = config
+    connectedHost = connected.host
+    return connected.client
+  }
+
+  /// Tries each candidate address in order.
+  private static func connect(_ config: HostConfig) async throws -> Connected {
     let identity = try SSHIdentity.loadOrCreate()
     var primaryError: (any Error)?
     for host in config.candidateHosts {
@@ -52,12 +74,9 @@ actor RemoteConnection {
       DiagnosticsStore.log(
         "ssh", "dialing \(host):\(config.port) as \(config.username) (\(identity.kind.rawValue) key)")
       do {
-        let newClient = try await Self.dial(host: host, config: config, identity: identity)
+        let newClient = try await dial(host: host, config: config, identity: identity)
         DiagnosticsStore.log("ssh", "connected to \(host) in \(started.duration(to: .now))")
-        client = newClient
-        connectedConfig = config
-        connectedHost = host
-        return newClient
+        return Connected(client: newClient, host: host)
       } catch SSHClientError.allAuthenticationOptionsFailed {
         DiagnosticsStore.log("ssh", "\(host) rejected this device's key")
         // Also what sshd's StrictModes produces when the home folder or ~/.ssh is
@@ -67,7 +86,7 @@ actor RemoteConnection {
         // The Mac answered and refused (pin mismatch, cancelled): say so, don't
         // quietly try another address.
         DiagnosticsStore.log("ssh", "\(host) failed after \(started.duration(to: .now)): \(String(describing: error))")
-        guard Self.shouldTryNextHost(after: error) else { throw error }
+        guard shouldTryNextHost(after: error) else { throw error }
         primaryError = primaryError ?? error
       }
     }
@@ -134,6 +153,7 @@ actor RemoteConnection {
   }
 
   func disconnect() async {
+    await dials.cancel()
     try? await client?.close()
     client = nil
     connectedConfig = nil
