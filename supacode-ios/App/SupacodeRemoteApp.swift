@@ -37,6 +37,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   let store: StoreOf<RemoteAppFeature>
 
   override init() {
+    if ReleaseSelfTest.isRequested { ReleaseSelfTest.run() }
+    // First, so a crash anywhere later still leaves a trail: the unclean-exit
+    // marker, breadcrumbs, and MetricKit reports of earlier crashes.
+    UIDeviceInfo.capture()
+    DiagnosticsStore.startSession()
+    MetricKitCollector.shared.start()
     // UI tests swap in fake dependencies; must run before the store reads any.
     UITestMode.prepareIfNeeded()
     store = Store(initialState: RemoteAppFeature.State()) {
@@ -55,6 +61,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     if let surfaceID = UITestMode.openSurfaceID {
       store.send(.pushTapped(RemotePushPayload(kind: .notification, worktreeID: nil, surfaceID: surfaceID)))
     }
+    // Background is a clean stop; only a session that dies in the foreground
+    // counts as a crash on the next launch.
+    NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil
+    ) { _ in DiagnosticsStore.markBackground() }
+    NotificationCenter.default.addObserver(
+      forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil
+    ) { _ in DiagnosticsStore.markForeground() }
     let center = UNUserNotificationCenter.current()
     center.delegate = self
     // The permission alert would block UI tests.
@@ -68,11 +82,17 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
 
   func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
     let token = deviceToken.map { String(format: "%02x", $0) }.joined()
+    let result = "Registered with APNs (\(PushEnvironment.current.rawValue))."
+    PushDiagnostics.lastResult.setValue(result)
+    DiagnosticsStore.log("push", result)
     store.send(.pushTokenReceived(token: token, deviceName: PushEnvironment.deviceName))
   }
 
   func application(_ application: UIApplication, didFailToRegisterForRemoteNotificationsWithError error: any Error) {
     // Push stays off; everything else works. Usually a missing aps-environment entitlement.
+    let result = "Failed to register with APNs: \(error.localizedDescription)"
+    PushDiagnostics.lastResult.setValue(result)
+    DiagnosticsStore.log("push", result)
   }
 
   // The completion-handler variants, finished on the main thread. The `async` variants

@@ -44,8 +44,15 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
     case enter
     /// → : moves a multi-select question on to Submit.
     case right
-    case one = "1", two = "2", three = "3", four = "4", five = "5"
-    case six = "6", seven = "7", eight = "8", nine = "9"
+    case one = "1"
+    case two = "2"
+    case three = "3"
+    case four = "4"
+    case five = "5"
+    case six = "6"
+    case seven = "7"
+    case eight = "8"
+    case nine = "9"
 
     public static func digit(_ number: Int) -> Key? { Key(rawValue: String(number)) }
   }
@@ -126,6 +133,20 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
 
   public func pushTest() -> String {
     line(["remote", "push-test"])
+  }
+
+  /// Stores one chunk of a phone diagnostics file under
+  /// `~/Library/Logs/SupacodeRemote/<device>/<name>` on the Mac. The first chunk
+  /// replaces the file; later ones pass `append`.
+  public func diagnosticsUpload(device: String, name: String, base64: String, append: Bool) -> String {
+    line(
+      ["remote", "diagnostics", "upload", "--device", device, "--name", name, "--data", base64]
+        + (append ? ["--append"] : []))
+  }
+
+  /// The Mac-side checks, as a `RemoteDoctorReport` JSON document.
+  public func doctor() -> String {
+    line(["remote", "doctor", "--json"])
   }
 
   // MARK: Quoting.
