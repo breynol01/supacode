@@ -49,6 +49,12 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **Prompts** go in as a bracketed paste, then a separate `\r` about 150 ms later. A single write drops the Return.
 - Follow-ups: streaming ([#19](https://github.com/breynol01/supacode/issues/19)); background tabs closing on their own ([#20](https://github.com/breynol01/supacode/issues/20)).
 
+## 2026-12-04: Supacode Remote on TestFlight, diagnostics suite
+- **Headless TestFlight:** an App Store Connect API key (App Manager) plus manual App Store signing; no Xcode GUI. `make testflight` checks a build and uploads it. Keys come from the environment, team and bundle from the gitignored `Configurations/RemoteLocal.xcconfig`. Build 2 shipped.
+- **Build 1 crashed on its first SSH connect** (null metadata in NIO's `ManagedAtomic`). Tuist links packages statically, and the linker dropped `Bool`'s swift-atomics `AtomicValue` conformance, which nothing references by symbol (tuist/tuist#5794). Fixed with `-ObjC` on the iOS target ([#28](https://github.com/breynol01/supacode/pull/28)).
+- **Diagnostics suite** ([#30](https://github.com/breynol01/supacode/pull/30)): the phone keeps breadcrumbs, an unclean-exit marker and MetricKit reports, and sends them to the Mac after each connection (`supacode remote diagnostics upload`, into `~/Library/Logs/SupacodeRemote/<device>/`). Settings → Diagnostics runs a step-by-step connection check that includes the Mac's `supacode remote doctor`. Failures stay on screen while retrying.
+- **`make testflight` guards:** a Release simulator self-test (`-supacode-self-test`), Bool's conformance in the archive dSYM, and `aps-environment`. `ITSAppUsesNonExemptEncryption=NO` skips export compliance.
+
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).
@@ -66,3 +72,6 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **zsh eats `$REF:path`:** in zsh, `git show $REF:supacode/...` breaks because `:s`, `:h` and friends are history modifiers. Write `${REF}:path`.
 - **Fork sync and concurrent sessions:** before the 2026-12-03 fix, `sync.sh` force-pushed whatever the local refs held. Never push a `fork/tooling` change from another ref name, and treat exit 4 as "someone pushed; re-run".
 - **`#expect` can't wrap a mutating call** ("cannot use mutating member on immutable value"). Assign the result to a `let` first.
+- **Release-only link bugs need the device archive:** a simulator Release build kept the swift-atomics conformance even without `-ObjC`, so only the device archive reproduces the TestFlight crash. Check the archive's dSYM: the shipped binary is stripped, and `nm` on it finds nothing either way.
+- **`grep -q` under `pipefail`:** `nm … | grep -q` fails when grep exits early and `nm` gets SIGPIPE. Use `awk … END { exit !found }`.
+- **`xcodebuild -exportArchive` with `manageAppVersionAndBuildNumber`** asks App Store Connect for the next build number and hangs without the API key. Check-only exports turn it off.
