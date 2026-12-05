@@ -1,0 +1,280 @@
+import ComposableArchitecture
+import Foundation
+import SupacodeRemoteKit
+
+/// Native view of a Claude Code session running in a Mac tab.
+///
+/// Reads the session's transcript and screen through `supacode remote claude`
+/// and types through `supacode remote input`, which never takes over the
+/// session's size: the Mac pane keeps its layout while the phone drives it.
+@Reducer
+struct ClaudeChatFeature {
+  @ObservableState
+  struct State: Equatable, Identifiable {
+    @Shared(.hostConfig) var host
+    var surfaceID: String
+    var tabTitle: String
+    var transcript = ClaudeTranscript()
+    var sessionID: String?
+    var status: String?
+    var offset: Int?
+    var screen = ClaudeScreen()
+    var hasLoaded = false
+    var draft = ""
+    /// Shown faded until the transcript echoes it.
+    var pendingPrompt: String?
+    var error: String?
+    var isSwitchingMode = false
+    /// The plan behind an on-screen plan-approval prompt, from the Mac.
+    var plan: String?
+    var isShowingPlan = false
+    /// A free-text choice ("Tell Claude what to change") was picked: the next
+    /// send is its answer.
+    var freeTextChoice: Int?
+
+    var id: String { surfaceID }
+    var isBusy: Bool { screen.isBusy || status == "busy" }
+    var mode: ClaudeMode? {
+      screen.mode ?? transcript.permissionMode.flatMap(ClaudeMode.init(transcriptValue:))
+    }
+    var title: String { transcript.title ?? tabTitle }
+    /// Loaded, but no Claude Code process runs in this tab (exited or closed).
+    var isSessionMissing: Bool { hasLoaded && sessionID == nil }
+    /// Claude is showing a question or permission prompt. Anything typed now
+    /// lands in that prompt (a slash command becomes its free-text answer),
+    /// so only the choice buttons and Stop work until it's answered.
+    var isAsking: Bool { !screen.choices.isEmpty }
+    var canSend: Bool {
+      (!isAsking || freeTextChoice != nil) && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        && pendingPrompt == nil
+    }
+
+    init(surfaceID: String, tabTitle: String) {
+      self.surfaceID = surfaceID
+      self.tabTitle = tabTitle
+    }
+  }
+
+  enum Action: BindableAction {
+    case binding(BindingAction<State>)
+    case task
+    case poll
+    case response(Result<ClaudeSessionResponse, any Error>)
+    case sendTapped
+    case inputFinished(prompt: String?, Result<String, any Error>)
+    case keyTapped(RemoteCommandBuilder.Key)
+    case choiceTapped(Int)
+    case multiSelectSubmitTapped
+    case modeSelected(ClaudeMode)
+    case modeSwitchFinished(ClaudeMode, reached: Bool)
+    case slashCommand(String)
+    case openTerminalTapped
+    case delegate(Delegate)
+
+    enum Delegate: Equatable {
+      case openTerminal(surfaceID: String, title: String)
+    }
+  }
+
+  @Dependency(\.remoteClient) var remoteClient
+  @Dependency(\.continuousClock) var clock
+
+  static let pollInterval: Duration = .milliseconds(1500)
+
+  private enum CancelID {
+    case polling
+    case poll
+    case mode
+  }
+
+  var body: some ReducerOf<Self> {
+    BindingReducer()
+    Reduce { state, action in
+      switch action {
+      case .binding, .delegate:
+        return .none
+
+      case .task:
+        return .run { [clock] send in
+          await send(.poll)
+          for await _ in clock.timer(interval: Self.pollInterval) {
+            await send(.poll)
+          }
+        }
+        .cancellable(id: CancelID.polling, cancelInFlight: true)
+
+      case .poll:
+        let command = state.host.commands.claudeSession(surfaceID: state.surfaceID, since: state.offset)
+        let host = state.host
+        return .run { send in
+          await send(.response(Result { try await Self.fetch(remoteClient, command, host) }))
+        }
+        .cancellable(id: CancelID.poll, cancelInFlight: true)
+
+      case .response(.success(let response)):
+        state.error = nil
+        if let sessionID = response.sessionID, let current = state.sessionID, sessionID != current {
+          // `/clear` or a restart: a new transcript. Start over from its tail.
+          state.transcript = ClaudeTranscript()
+          state.sessionID = sessionID
+          state.offset = nil
+          return .send(.poll)
+        }
+        state.hasLoaded = true
+        guard response.sessionID != nil else {
+          // Claude exited or the tab closed: drop live state that no longer applies.
+          state.sessionID = nil
+          state.status = nil
+          state.screen = ClaudeScreen()
+          state.pendingPrompt = nil
+          return .none
+        }
+        state.sessionID = response.sessionID
+        state.status = response.status
+        if let lines = response.lines { state.transcript.append(lines) }
+        if let offset = response.offset { state.offset = offset }
+        if let screen = response.screen {
+          state.screen = ClaudeScreen(lines: screen).withDetails(from: state.transcript.pendingQuestions)
+        }
+        if state.screen.isPlanApproval {
+          if let plan = response.plan { state.plan = plan }
+        } else {
+          state.plan = nil
+          state.isShowingPlan = false
+        }
+        if state.screen.choices.isEmpty { state.freeTextChoice = nil }
+        if let pending = state.pendingPrompt, state.transcript.lastUserText == pending {
+          state.pendingPrompt = nil
+        }
+        return .none
+
+      case .response(.failure(let error)):
+        state.hasLoaded = true
+        state.error = error.localizedDescription
+        return .none
+
+      case .sendTapped:
+        let text = state.draft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, state.pendingPrompt == nil else { return .none }
+        if state.isAsking {
+          // Only a picked free-text choice takes typed input; it answers the
+          // prompt rather than starting a turn, so no optimistic bubble.
+          guard state.freeTextChoice != nil else { return .none }
+          state.draft = ""
+          state.freeTextChoice = nil
+          state.isShowingPlan = false
+          return input(state, state.host.commands.claudeInput(surfaceID: state.surfaceID, text: text), prompt: nil)
+        }
+        state.draft = ""
+        state.pendingPrompt = text
+        return input(state, state.host.commands.claudeInput(surfaceID: state.surfaceID, text: text), prompt: text)
+
+      case .inputFinished(_, .success):
+        return .send(.poll)
+
+      case .inputFinished(let prompt, .failure(let error)):
+        state.error = error.localizedDescription
+        if let prompt, state.pendingPrompt == prompt {
+          state.pendingPrompt = nil
+          if state.draft.isEmpty { state.draft = prompt }
+        }
+        return .none
+
+      case .keyTapped(let key):
+        return input(state, state.host.commands.claudeKey(surfaceID: state.surfaceID, key: key), prompt: nil)
+
+      case .choiceTapped(let number):
+        guard let key = RemoteCommandBuilder.Key.digit(number) else { return .none }
+        if state.screen.choices.first(where: { $0.number == number })?.isFreeText == true {
+          // The prompt stays up with a text field; the composer feeds it.
+          state.freeTextChoice = number
+          state.isShowingPlan = false
+          return .send(.keyTapped(key))
+        }
+        if let index = state.screen.choices.firstIndex(where: { $0.number == number }),
+          let checked = state.screen.choices[index].isChecked
+        {
+          // A digit toggles a multi-select box; the card stays up until Submit.
+          state.screen.choices[index].isChecked = !checked
+          return .send(.keyTapped(key))
+        }
+        // Optimistically clear the card; the next poll shows what's really there.
+        state.screen.choices = []
+        state.screen.prompt = nil
+        state.isShowingPlan = false
+        return .send(.keyTapped(key))
+
+      case .multiSelectSubmitTapped:
+        guard state.screen.isMultiSelect else { return .none }
+        // → opens Claude's "Review your answers" page, which arrives as a
+        // plain choice card (Submit answers / Cancel) on the next poll.
+        state.screen.choices = []
+        state.screen.prompt = nil
+        return .send(.keyTapped(.right))
+
+      case .modeSelected(let target):
+        guard target != state.mode, !state.isAsking else { return .none }
+        state.isSwitchingMode = true
+        let host = state.host
+        let read = host.commands.claudeSession(surfaceID: state.surfaceID, since: Int.max)
+        let press = host.commands.claudeKey(surfaceID: state.surfaceID, key: .shiftTab)
+        return .run { [clock] send in
+          // Shift-Tab cycles modes, and which modes are in the cycle depends on
+          // the session's settings: press until the footer shows the target.
+          // An unreadable footer (Claude mid-redraw or printing a notice) is
+          // re-read, never pressed blind.
+          var presses = 0
+          for _ in 0..<12 {
+            let response = try? await Self.fetch(remoteClient, read, host)
+            if response != nil, response?.sessionID == nil { break }
+            let screen = ClaudeScreen(lines: response?.screen ?? [])
+            if screen.mode == target {
+              await send(.modeSwitchFinished(target, reached: true))
+              return
+            }
+            if screen.mode != nil {
+              guard presses <= ClaudeMode.allCases.count else { break }
+              _ = try? await remoteClient.run(press, host)
+              presses += 1
+            }
+            try await clock.sleep(for: .milliseconds(600))
+          }
+          await send(.modeSwitchFinished(target, reached: false))
+        }
+        .cancellable(id: CancelID.mode, cancelInFlight: true)
+
+      case .modeSwitchFinished(let target, let reached):
+        state.isSwitchingMode = false
+        if !reached { state.error = "Couldn't switch to \(target.label). Try again, or use the terminal." }
+        return .send(.poll)
+
+      case .slashCommand(let command):
+        guard !state.isAsking else { return .none }
+        return input(state, state.host.commands.claudeInput(surfaceID: state.surfaceID, text: command), prompt: nil)
+
+      case .openTerminalTapped:
+        return .send(.delegate(.openTerminal(surfaceID: state.surfaceID, title: state.tabTitle)))
+      }
+    }
+  }
+
+  private func input(_ state: State, _ command: String, prompt: String?) -> Effect<Action> {
+    let host = state.host
+    return .run { [clock] send in
+      let result = await Result { try await remoteClient.run(command, host) }
+      if case .failure = result {
+        // A hibernated tab can refuse the first write while it wakes.
+        try await clock.sleep(for: .seconds(1))
+        await send(.inputFinished(prompt: prompt, await Result { try await remoteClient.run(command, host) }))
+      } else {
+        await send(.inputFinished(prompt: prompt, result))
+      }
+    }
+  }
+
+  static func fetch(_ client: RemoteClient, _ command: String, _ host: HostConfig) async throws -> ClaudeSessionResponse
+  {
+    let output = try await client.run(command, host)
+    return try JSONDecoder().decode(ClaudeSessionResponse.self, from: Data(output.utf8))
+  }
+}
