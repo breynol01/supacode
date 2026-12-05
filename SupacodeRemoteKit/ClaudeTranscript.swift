@@ -614,9 +614,12 @@ public struct ClaudeScreen: Equatable, Sendable {
   /// The question above the first choice. A long one wraps over several
   /// lines; skip blank lines just above the list, then take lines up to the
   /// next blank line, rule, or question tab bar (`←  ☐ Fruits  ✔ Submit  →`).
+  /// A left bar (`│ `) on the question's lines is dropped.
   static func prompt(above first: Int, in tail: [String]) -> String? {
     var lines: [String] = []
-    for line in tail[..<first].reversed() {
+    for raw in tail[..<first].reversed() {
+      // A long question is drawn with a bar down its left edge (`│ `).
+      let line = raw.hasPrefix("│") ? raw.dropFirst().trimmingCharacters(in: .whitespaces) : raw
       let isRule = !line.isEmpty && line.allSatisfy { "─━-═".contains($0) }
       let isTabBar = line.hasPrefix("←") || line.hasPrefix("☐") || line.hasPrefix("☒") || line.hasPrefix("✔")
       if line.isEmpty {
