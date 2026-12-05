@@ -23,8 +23,19 @@ nonisolated struct ClaudeStatusLineInstaller {
 
   static var command: String { AgentPresenceOSC.emitContextShell(agent: .claude) }
 
+  /// Seconds between timer-driven runs. Claude otherwise re-runs the status line
+  /// only on session events, so an idle session would never report: its one run
+  /// on install can land before Supacode attaches the tab (at launch, or for a
+  /// row not opened yet). Each run is a shell plus one awk pass, and unchanged
+  /// figures are deduped app-side.
+  static let refreshIntervalSeconds = 30
+
   static var canonicalEntry: JSONValue {
-    .object(["type": .string("command"), "command": .string(command)])
+    .object([
+      "type": .string("command"),
+      "command": .string(command),
+      "refreshInterval": .int(refreshIntervalSeconds),
+    ])
   }
 
   /// The installed command when it is Supacode's, nil otherwise.
@@ -38,11 +49,11 @@ nonisolated struct ClaudeStatusLineInstaller {
   func installState() throws -> ComponentInstallState {
     let entry = try file.load(at: settingsURL)[Self.statusLineKey]
     guard let entry, entry != .null else { return .notInstalled }
-    guard let command = Self.managedCommand(in: entry) else {
+    guard Self.managedCommand(in: entry) != nil else {
       // The user's own status line: leave it, and don't nag for an upgrade.
       return .installed
     }
-    return command == Self.command ? .installed : .outdated
+    return entry == Self.canonicalEntry ? .installed : .outdated
   }
 
   func install() throws {
