@@ -50,6 +50,19 @@ if [ -z "${XCODEBUILD_FLAGS:-}" ] && security find-identity -v -p codesigning 2>
   rm -f "$probe"
 fi
 
+# One sync at a time: a second one would rebase and build under the first.
+lock="$(cd "$(git rev-parse --git-common-dir)" && pwd)/fork-sync.lock"
+if ! mkdir "$lock" 2>/dev/null; then
+  holder="$(cat "$lock/pid" 2>/dev/null)"
+  if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then
+    log "another sync is running (pid $holder); wait for it, then re-run"; exit 1
+  fi
+  log "taking over a stale sync lock (pid ${holder:-unknown})"
+  rm -rf "$lock" && mkdir "$lock" || { log "could not take the sync lock: $lock"; exit 1; }
+fi
+echo $$ >"$lock/pid"
+trap 'rm -rf "$lock"' EXIT
+
 # Preflight.
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then log "working tree has changes; commit or stash first"; exit 1; fi
 if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ] || [ -d "$(git rev-parse --git-dir)/rebase-merge" ]; then
@@ -134,18 +147,43 @@ for b in "${branches[@]}"; do
   git merge -q --no-ff --no-edit "$b" || { log "merge of $b into personal conflicted (branches overlap)"; exit 2; }
 done
 
+# Build, test and install from a private checkout of `personal` (#27). Other
+# sessions and editors build in this checkout too, and each regenerates or
+# deletes the shared workspace and .build/DerivedData mid-build. A shared clone
+# (not `git worktree add`, which would show up in Supacode's own sidebar)
+# borrows this repo's objects; it is kept between syncs so builds stay warm.
+build_dir="${FORK_SYNC_BUILD_DIR:-$FORK_REPO/.build/fork-sync-checkout}"
+prepare_build_checkout() {
+  if [ ! -d "$build_dir/.git" ]; then
+    rm -rf "$build_dir"; mkdir -p "$(dirname "$build_dir")"
+    git clone -q --shared --no-checkout "$FORK_REPO" "$build_dir" || return 1
+  fi
+  git -C "$build_dir" fetch -q --force --tags "$FORK_REPO" personal || return 1
+  git -C "$build_dir" checkout -q --force --detach FETCH_HEAD || return 1
+  git -C "$build_dir" clean -fdq || return 1  # ignored build caches stay
+  [ -f "$build_dir/.gitmodules" ] || return 0
+  local path
+  while IFS= read -r path; do
+    git -C "$build_dir" submodule update -q --init --reference "$FORK_REPO/$path" -- "$path" 2>/dev/null \
+      || git -C "$build_dir" submodule update -q --init -- "$path" || return 1
+  done < <(git -C "$build_dir" config -f .gitmodules --get-regexp '\.path$' | awk '{print $2}')
+  git -C "$build_dir" submodule update -q --init --recursive
+}
+log "preparing build checkout: $build_dir"
+prepare_build_checkout > "$(logfile checkout)" 2>&1 || { log "build checkout failed; see $(logfile checkout)"; exit 3; }
+
 for step in build-app lint test; do
   # A project generated for one step leaves `make test` hanging ("test runner
   # hung before establishing connection"); regenerate before each step.
-  rm -f .build/.tuist-generated-stamps/development
+  rm -f "$build_dir/.build/.tuist-generated-stamps/development"
   log "make $step"
-  make "$step" > "$(logfile "$step")" 2>&1 || { log "make $step failed; see $(logfile "$step")"; exit 3; }
+  (cd "$build_dir" && make "$step") > "$(logfile "$step")" 2>&1 || { log "make $step failed; see $(logfile "$step")"; exit 3; }
 done
 
 if [ $install -eq 1 ]; then
   # Installs a Release build; the Debug build above is only for lint/test (#13).
   log "building Release and installing to /Applications"
-  bash .fork/install-release.sh > "$(logfile install)" 2>&1 || { log "install failed; see $(logfile install)"; exit 3; }
+  (cd "$build_dir" && bash .fork/install-release.sh) > "$(logfile install)" 2>&1 || { log "install failed; see $(logfile install)"; exit 3; }
 fi
 if [ $push -eq 1 ]; then
   # Each ref is forced only if origin still holds what preflight saw.
