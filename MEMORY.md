@@ -49,6 +49,14 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **Prompts** go in as a bracketed paste, then a separate `\r` about 150 ms later. A single write drops the Return.
 - Follow-ups: streaming ([#19](https://github.com/breynol01/supacode/issues/19)); background tabs closing on their own ([#20](https://github.com/breynol01/supacode/issues/20)).
 
+## 2026-12-05: agent browser access
+- Built for https://github.com/breynol01/supacode/issues/3 by the harness on `harness/issue-3`. Design: `docs/design/agent-browser-access.md`.
+- **CLI plus MCP, one path.** `supacode mcp` wraps the same socket queries as `supacode browser …`, following "the CLI is the API".
+- **Scope comes from the caller's surface id**, resolved to a worktree by the app, not from `SUPACODE_WORKTREE_ID` (upstream has deprecated it).
+- **Eval is off by default** because every pane shares one signed-in profile. Enable with `defaults write app.supabit.supacode browserAutomationAllowEvaluate -bool true`.
+- Written in the Linux harness with no Swift toolchain: `make build-app` and `make test` have not been run on it yet.
+- To ship, the work still has to move to a `fork/*` branch listed in `.fork/branches.txt`; a merge into `personal` alone is lost at the next sync.
+
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).

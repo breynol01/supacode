@@ -30,6 +30,14 @@ How the fork's features plug into upstream Supacode. For upstream's own architec
     - `scripts/browser-bridge/diagnose.sh <host>` shows the trace next to Chrome's and the pane's cookies.
     - `scripts/browser-bridge/run-harness.sh` drives real Chrome against a local fake site; `run-harness.sh popup <url>` traces a real site's popup redirects.
 
+## Agent browser access
+The agent in a worktree's terminal reads and drives that worktree's browser panes. Design and security scope: `docs/design/agent-browser-access.md`.
+- **CLI:** `supacode browser list | info | text | snapshot | navigate | screenshot | eval`. `supacode mcp` serves the same operations as a stdio MCP server; both go through `BrowserClient` (`supacode-cli/Transport/`).
+- **Mac queries** (`Features/Browser/BrowserAutomation.swift`), hooked in from `supacodeApp.handleQuery`:
+  - `BrowserAutomation` (pure): the caller's `SUPACODE_SURFACE_ID` resolves to the worktree whose layout holds it, and panes resolve only inside that layout. `-w` is the explicit override.
+  - `BrowserQueryHandler`: runs the request on the pane's `WKWebView` (`ContentRuntime` → `BrowserContent.automationWebView`). Nothing is added to `LayoutFeature`.
+- **Eval gate:** `browserEvaluate` is refused unless `browserAutomationAllowEvaluate` is set in the app's defaults.
+
 ## Obsidian notes (`fork/obsidian-open`, stacked on `fork/link-routing`)
 - Obsidian is an `OpenWorktreeAction` (opened via `obsidian://open?path=` so the right vault and note activate). `ObsidianVaultClient` finds a file's vault in Obsidian's own registry, so git worktrees of a vault (unknown to Obsidian) keep the normal open chain.
 - The routing is a step inside link-routing's `AppFeature.openFileWithHook`, so it covers file-inspector double-clicks and terminal cmd-clicks alike. Precedence:
