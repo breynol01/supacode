@@ -36,6 +36,7 @@ let appBuildableFolders: [BuildableFolder] = [
 
 let appDependencies: [TargetDependency] = [
   .target(name: "SupacodeRemoteKit"),
+  .target(name: "SupacodeUI"),  // Fork (shared sidebar)
   .target(name: "SupacodeSettingsShared"),
   .target(name: "SupacodeSettingsFeature"),
   .target(name: "GhosttyKit"),
@@ -55,6 +56,7 @@ let appDependencies: [TargetDependency] = [
 let testDependencies: [TargetDependency] = [
   .target(name: "GhosttyKit"),
   .target(name: "SupacodeRemoteKit"),
+  .target(name: "SupacodeUI"),  // Fork (shared sidebar)
   .target(name: "SupacodeSettingsShared"),
   .target(name: "SupacodeSettingsFeature"),
   .target(name: "supacode"),
@@ -251,6 +253,30 @@ let project = Project(
         defaultSettings: .essential
       )
     ),
+    // Fork (shared sidebar): SwiftUI components both the Mac sidebar and the
+    // iOS companion draw rows with, from SupacodeRemoteKit's
+    // `SidebarRowPresentation`. No TCA: the components can only draw values.
+    // Images (agent marks, git glyphs) come from each host app's catalog.
+    .target(
+      name: "SupacodeUI",
+      destinations: [.mac, .iPhone, .iPad],
+      product: .staticFramework,
+      bundleId: "app.supabit.supacode.ui",
+      deploymentTargets: .multiplatform(iOS: "26.0", macOS: "26.0"),
+      infoPlist: .default,
+      buildableFolders: [
+        "SupacodeUI",
+      ],
+      dependencies: [
+        .target(name: "SupacodeRemoteKit"),
+      ],
+      settings: .settings(
+        base: [
+          "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
+        ],
+        defaultSettings: .essential
+      )
+    ),
     .target(
       name: "SupacodeSettingsShared",
       destinations: .macOS,
@@ -397,6 +423,7 @@ let project = Project(
       entitlements: .variable("$(SUPACODE_REMOTE_ENTITLEMENTS)"),
       dependencies: [
         .target(name: "SupacodeRemoteKit"),
+        .target(name: "SupacodeUI"),  // Fork (shared sidebar)
         .external(name: "ComposableArchitecture"),
         .external(name: "Dependencies"),
         .external(name: "Sharing"),
