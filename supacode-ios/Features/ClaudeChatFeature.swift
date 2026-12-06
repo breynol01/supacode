@@ -31,6 +31,14 @@ struct ClaudeChatFeature {
     /// A free-text choice ("Tell Claude what to change") was picked: the next
     /// send is its answer.
     var freeTextChoice: Int?
+    /// Fork (remote send): files sent from the Mac, by ID.
+    var attachments: IdentifiedArrayOf<RemoteAttachment> = []
+    /// Downloaded previews, by attachment ID.
+    var previews: [RemoteAttachment.ID: URL] = [:]
+    /// Attachments whose original is downloading for the viewer.
+    var openingAttachments: Set<RemoteAttachment.ID> = []
+    var failedPreviews: Set<RemoteAttachment.ID> = []
+    var viewer: AttachmentViewer?
 
     var id: String { surfaceID }
     var isBusy: Bool { screen.isBusy || status == "busy" }
@@ -55,6 +63,13 @@ struct ClaudeChatFeature {
     }
   }
 
+  /// A sent file open full screen.
+  struct AttachmentViewer: Equatable, Identifiable {
+    var attachment: RemoteAttachment
+    var url: URL
+    var id: RemoteAttachment.ID { attachment.id }
+  }
+
   enum Action: BindableAction {
     case binding(BindingAction<State>)
     case task
@@ -69,6 +84,9 @@ struct ClaudeChatFeature {
     case modeSwitchFinished(ClaudeMode, reached: Bool)
     case slashCommand(String)
     case openTerminalTapped
+    case attachmentAppeared(RemoteAttachment.ID)
+    case attachmentTapped(RemoteAttachment.ID)
+    case attachmentLoaded(RemoteAttachment.ID, RemoteAttachment.Variant, Result<URL, any Error>)
     case delegate(Delegate)
 
     enum Delegate: Equatable {
@@ -77,14 +95,16 @@ struct ClaudeChatFeature {
   }
 
   @Dependency(\.remoteClient) var remoteClient
+  @Dependency(\.attachmentClient) var attachmentClient
   @Dependency(\.continuousClock) var clock
 
   static let pollInterval: Duration = .milliseconds(1500)
 
-  private enum CancelID {
+  private enum CancelID: Hashable {
     case polling
     case poll
     case mode
+    case preview(RemoteAttachment.ID)
   }
 
   var body: some ReducerOf<Self> {
@@ -132,6 +152,10 @@ struct ClaudeChatFeature {
         state.sessionID = response.sessionID
         state.status = response.status
         if let lines = response.lines { state.transcript.append(lines) }
+        if let attachments = response.attachments {
+          state.transcript.merge(attachments)
+          for attachment in attachments { state.attachments[id: attachment.id] = attachment }
+        }
         if let offset = response.offset { state.offset = offset }
         if let screen = response.screen {
           state.screen = ClaudeScreen(lines: screen).withDetails(from: state.transcript.pendingQuestions)
@@ -254,7 +278,51 @@ struct ClaudeChatFeature {
 
       case .openTerminalTapped:
         return .send(.delegate(.openTerminal(surfaceID: state.surfaceID, title: state.tabTitle)))
+
+      case .attachmentAppeared(let id):
+        guard let attachment = state.attachments[id: id], attachment.hasPreview, state.previews[id] == nil,
+          !state.failedPreviews.contains(id)
+        else { return .none }
+        return load(attachment, .preview, state)
+          .cancellable(id: CancelID.preview(id), cancelInFlight: false)
+
+      case .attachmentTapped(let id):
+        guard let attachment = state.attachments[id: id], !state.openingAttachments.contains(id) else {
+          return .none
+        }
+        state.openingAttachments.insert(id)
+        return load(attachment, .original, state)
+
+      case .attachmentLoaded(let id, .preview, .success(let url)):
+        state.previews[id] = url
+        return .none
+
+      case .attachmentLoaded(let id, .preview, .failure):
+        // The card falls back to an icon; tapping still opens the original.
+        state.failedPreviews.insert(id)
+        return .none
+
+      case .attachmentLoaded(let id, .original, let result):
+        state.openingAttachments.remove(id)
+        switch result {
+        case .success(let url):
+          if let attachment = state.attachments[id: id] { state.viewer = AttachmentViewer(attachment: attachment, url: url) }
+        case .failure(let error):
+          state.error = "Couldn't open the file: \(error.localizedDescription)"
+        }
+        return .none
       }
+    }
+  }
+
+  private func load(
+    _ attachment: RemoteAttachment, _ variant: RemoteAttachment.Variant, _ state: State
+  ) -> Effect<Action> {
+    let host = state.host
+    let surfaceID = state.surfaceID
+    return .run { send in
+      let result = await Result { try await attachmentClient.load(attachment, variant, surfaceID, host) }
+      await send(.attachmentLoaded(attachment.id, variant, result))
     }
   }
 
