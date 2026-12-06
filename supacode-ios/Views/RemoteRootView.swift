@@ -66,6 +66,8 @@ struct RepositoryListView: View {
     .overlay { connectionOverlay }
     .refreshable { store.send(.refresh) }
     .navigationTitle(store.snapshot?.hostName ?? "Supacode")
+    // Under the title rather than a floating bottom bar, which covered rows.
+    .navigationSubtitle(updatedSubtitle)
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Button("Settings", systemImage: "gearshape") { store.send(.settingsTapped) }
@@ -78,10 +80,17 @@ struct RepositoryListView: View {
         .toggleStyle(.button)
         .help("Show archived worktrees")
       }
-      ToolbarItem(placement: .status) {
-        ConnectionStatusLabel(state: store.connection, lastUpdated: store.lastUpdated)
+      if case .failed = store.connection {
+        ToolbarItem(placement: .status) {
+          ConnectionStatusLabel(state: store.connection, lastUpdated: store.lastUpdated)
+        }
       }
     }
+  }
+
+  private var updatedSubtitle: Text {
+    guard case .connected = store.connection, let lastUpdated = store.lastUpdated else { return Text("") }
+    return Text("Updated \(lastUpdated, style: .relative) ago")
   }
 
   @ViewBuilder
