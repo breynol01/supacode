@@ -57,6 +57,11 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **Concurrent connects share one dial** ([#36](https://github.com/breynol01/supacode/pull/36), fixes [#34](https://github.com/breynol01/supacode/issues/34)), found in the first phone breadcrumbs. `RemoteConnection.client(for:)` re-entered across its dial `await`, so the poll, push registration and diagnostics each dialed and dropped each other's client. `SingleFlight` coalesces them.
 - **Local first:** the everyday loop is `make install-ios-device` (Debug onto the cabled device, about 2 min; [#37](https://github.com/breynol01/supacode/pull/37)). TestFlight takes about 20 min per change (archive, upload, Apple processing) and is only for shipping a tested batch.
 
+## 2026-12-06: remote companion, Mac-style agent activity
+- **Sidebar indicators on the phone** (https://github.com/breynol01/supacode/issues/11): the status text line gave way to the agent's own mark, a shimmering title while working and an orange attention dot. A Pinned section sits above Active; `status == .pinned` was already on the wire, so the protocol is unchanged.
+- **Shared, not copied:** `ShimmerModifier`, `CompactingPulse` and the agent marks moved to `SupacodeSharedUI/`, compiled into both app targets. `AgentBadgeView` stays Mac-only (it needs `SkillAgent` and `AgentPresenceFeature`); the iOS `AgentMarkBadge` mirrors it.
+- **Written in the Linux harness with no Swift toolchain:** nothing was compiled or run there. The first macOS build and `make test-ios` / `make test-ios-ui` are the real check, the iOS branch of `ShimmerModifier` most of all.
+
 ## 2026-12-04: license "Updates expired" + isolated sync builds
 - **License:** fork Release builds left `SUPACODE_RELEASE_DAY` blank. An active license then read "Updates expired" and every new worktree spent a free creation. `install-release.sh` now stamps the UTC day of the upstream `v*` tag the tree is based on and fails the install if it's missing (79832e29).
 - **Sync isolation** (https://github.com/breynol01/supacode/issues/27):

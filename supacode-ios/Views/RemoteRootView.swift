@@ -1,6 +1,7 @@
 import ComposableArchitecture
 import SupacodeRemoteKit
 import SwiftUI
+import UIKit
 
 /// Split view on iPad (repositories | worktree), a stack on iPhone: the same
 /// `NavigationSplitView` collapses automatically.
@@ -56,6 +57,15 @@ struct RepositoryListView: View {
         Label(banner, systemImage: "exclamationmark.triangle")
           .foregroundStyle(.red)
           .font(.footnote)
+      }
+      if !store.pinnedWorktrees.isEmpty {
+        Section {
+          ForEach(store.pinnedWorktrees) { pinned in
+            row(pinned.worktree, repositoryName: pinned.repositoryName)
+          }
+        } header: {
+          Text("Pinned").accessibilityIdentifier("pinned-section")
+        }
       }
       if !store.activeWorktrees.isEmpty {
         Section {
@@ -177,17 +187,17 @@ struct ConnectionStatusLabel: View {
 
 struct WorktreeRow: View {
   let worktree: RemoteWorktree
-  /// Set in the Active section, where rows from different repositories mix.
+  /// Set in the Pinned and Active sections, where rows from different repositories mix.
   var repositoryName: String?
 
   var body: some View {
     HStack(spacing: 10) {
-      AgentBadge(activity: worktree.headlineActivity, isWorking: worktree.isWorking)
       VStack(alignment: .leading, spacing: 2) {
         HStack(spacing: 4) {
           Text(worktree.name)
             .font(.body.monospaced())
             .lineLimit(1)
+            .shimmer(isActive: worktree.isWorking)
           if worktree.status == .pinned {
             Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
           }
@@ -206,6 +216,14 @@ struct WorktreeRow: View {
           .foregroundStyle(.secondary)
           .accessibilityLabel("Background commands running")
       }
+      if let spokenStatus = worktree.spokenAgentStatus {
+        AgentIndicators(worktree: worktree)
+          // One element: the marks and the dot carry no text of their own.
+          .accessibilityElement(children: .ignore)
+          .accessibilityLabel(spokenStatus)
+          .accessibilityAddTraits(.isImage)
+          .accessibilityIdentifier("agent-status-\(worktree.name)")
+      }
     }
   }
 
@@ -215,17 +233,85 @@ struct WorktreeRow: View {
   }
 
   private var summary: String? {
-    if let agent = worktree.agents.first(where: { $0.activity == .awaitingInput }) {
-      return "\(agent.displayName) is waiting for you"
-    }
-    if let agent = worktree.agents.first(where: { $0.activity == .error }) {
-      return "\(agent.displayName) hit an error"
-    }
-    if let agent = worktree.agents.first(where: { $0.activity == .busy || $0.activity == .compacting }) {
-      return "\(agent.displayName) is working"
-    }
     if worktree.status == .archived { return "Archived" }
     return worktree.tabs.isEmpty ? nil : "\(worktree.tabs.count) tab\(worktree.tabs.count == 1 ? "" : "s")"
+  }
+}
+
+/// The Mac sidebar's trailing indicators: the attention dot, then the agents' marks.
+private struct AgentIndicators: View {
+  let worktree: RemoteWorktree
+
+  private static let maxVisible = 3
+  private static let badgeSize: CGFloat = 20
+
+  var body: some View {
+    let overflow = worktree.agents.count - Self.maxVisible
+    HStack(spacing: 6) {
+      if worktree.showsAttentionDot {
+        Circle().fill(.orange).frame(width: 8, height: 8)
+      }
+      HStack(spacing: -Self.badgeSize * 0.35) {
+        ForEach(Array(worktree.agents.prefix(Self.maxVisible).enumerated()), id: \.offset) { index, agent in
+          AgentMarkBadge(agent: agent, size: Self.badgeSize)
+            // Leftmost on top.
+            .zIndex(Double(Self.maxVisible - index))
+        }
+      }
+      if overflow > 0 {
+        Text("+\(overflow)")
+          .font(.caption2.weight(.semibold))
+          .monospacedDigit()
+          .foregroundStyle(.secondary)
+      }
+    }
+  }
+}
+
+/// Circular badge with the agent's own mark, styled by its activity like the
+/// Mac's `AgentBadgeView`: contrast-flipped while it waits on the user, red
+/// with the mark knocked out after an error, pulsing while it compacts.
+struct AgentMarkBadge: View {
+  let agent: RemoteAgent
+  let size: CGFloat
+  @Environment(\.pixelLength) private var pixelLength
+  @Environment(\.colorScheme) private var colorScheme
+
+  var body: some View {
+    let isError = agent.activity == .error
+    let resolvedScheme: ColorScheme =
+      agent.activity == .awaitingInput
+      ? (colorScheme == .dark ? .light : .dark)
+      : colorScheme
+    let markColor: Color =
+      isError
+      ? (resolvedScheme == .dark ? .black : .white)
+      : (resolvedScheme == .dark ? .white : .black)
+
+    mark(forcingTemplate: isError)
+      .padding(size * 0.18)
+      .frame(width: size, height: size)
+      .foregroundStyle(markColor)
+      .background(isError ? AnyShapeStyle(.red) : AnyShapeStyle(.background), in: .circle)
+      .overlay(Circle().strokeBorder(.separator, lineWidth: pixelLength))
+      .environment(\.colorScheme, resolvedScheme)
+      .animation(.smooth, value: agent.activity)
+      .modifier(CompactingPulse(isActive: agent.activity == .compacting))
+  }
+
+  /// An agent this build has no mark for (a newer Mac) falls back to a symbol.
+  @ViewBuilder
+  private func mark(forcingTemplate: Bool) -> some View {
+    if let image = UIImage(named: agent.markAssetName) {
+      Image(agent.markAssetName)
+        .renderingMode(forcingTemplate || image.renderingMode == .alwaysTemplate ? .template : .original)
+        .resizable()
+        .aspectRatio(contentMode: .fit)
+    } else {
+      Image(systemName: "sparkle")
+        .resizable()
+        .aspectRatio(contentMode: .fit)
+    }
   }
 }
 

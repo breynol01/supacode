@@ -76,6 +76,7 @@ Supacode Remote, an iPhone/iPad app, drives the Mac over SSH. Setup: `docs/remot
 - **iOS app** (`supacode-ios/`): TCA `RemoteAppFeature` (3s polling, `pendingOpen` for new tabs and push taps), `NewWorktreeFeature`, `RemoteSettingsFeature`; `RemoteConnection` actor (one SSH session, exec channel per command); `SSHIdentity` (Secure Enclave P-256); `HostKeyStore` (TOFU).
   - Citadel and NIO are Tuist externals; SwiftTerm uses Xcode's native package integration (`.package.resolved`) because its build plugin generates sources.
   - Signing from git-ignored `Configurations/RemoteLocal.xcconfig`.
+- **Shared UI:** `SupacodeSharedUI/`, compiled into both app targets (not a framework): `Sources/` (`ShimmerModifier`, `CompactingPulse`) and `AgentMarks.xcassets` (the agent marks). The companion's list mirrors the sidebar: Pinned and Active sections on top, agent marks by `RemoteAgent.markAssetName`, a shimmering title while working, an attention dot.
 - **Not on this branch:** the hourglass list. `RowSnapshot.backgroundCommands` exists only on `fork/background-work`, so the snapshot sends `[]`.
 
 ## No auto-update (`fork/no-auto-update`)

@@ -145,6 +145,20 @@ public struct RemoteWorktree: Codable, Equatable, Identifiable, Sendable {
     agents.contains { $0.activity == .awaitingInput || $0.activity == .error }
   }
 
+  /// Shows the attention dot: an agent is parked on the user, or the worktree errored.
+  public var showsAttentionDot: Bool { needsAttention || hasError }
+
+  /// What VoiceOver announces for the row's agent indicators, e.g.
+  /// "Claude Code, needs your attention"; `nil` when there is nothing to show.
+  public var spokenAgentStatus: String? {
+    var parts: [String] = []
+    for status in agents.map(\.spokenStatus) where !parts.contains(status) {
+      parts.append(status)
+    }
+    if parts.isEmpty, hasError { parts.append("Error, needs your attention") }
+    return parts.isEmpty ? nil : parts.joined(separator: "; ")
+  }
+
   /// Belongs in the companion's Active section, mirroring the Mac sidebar's
   /// `SidebarActiveClassification`: any agent (idle included), an error, or
   /// commands left running. The Mac's unread signal isn't on the wire.
@@ -224,6 +238,23 @@ public struct RemoteAgent: Codable, Equatable, Hashable, Sendable {
     self.agent = agent
     self.displayName = displayName
     self.activity = activity
+  }
+
+  /// Asset catalog name of the agent's mark, mirroring `SkillAgent.assetName`
+  /// (the Mac asserts they match in `RemoteCompanionTests`).
+  public var markAssetName: String {
+    agent == "claude" ? "claude-code-mark" : "\(agent)-mark"
+  }
+
+  /// The agent and its state as VoiceOver reads them.
+  public var spokenStatus: String {
+    switch activity {
+    case .awaitingInput: "\(displayName), needs your attention"
+    case .error: "\(displayName), stopped on an error, needs your attention"
+    case .busy: "\(displayName), working"
+    case .compacting: "\(displayName), compacting context"
+    case .idle: "\(displayName), idle"
+    }
   }
 
   /// Most urgent rank among `agents`: 0 needs you, 1 working, 2 idle; `nil` when empty.

@@ -18,9 +18,15 @@ let ghosttyFingerprintInputScript = """
 "./\(ghosttyBuildScriptPath.pathString)" --print-fingerprint
 """
 
+// Fork (remote companion): views and agent marks compiled into both the Mac app
+// and Supacode Remote, so the companion renders the sidebar's own indicators.
+let sharedUISources: SourceFilesList = ["SupacodeSharedUI/Sources/**"]
+let sharedUIAssetsPath: Path = "SupacodeSharedUI/AgentMarks.xcassets"
+
 let appResources: ResourceFileElements = [
   "supacode/AppIcon.icon",
   "supacode/Assets.xcassets",
+  .glob(pattern: sharedUIAssetsPath),
   "supacode/notification.wav",
 ]
 
@@ -307,6 +313,7 @@ let project = Project(
       bundleId: "app.supabit.supacode",
       deploymentTargets: .macOS("26.0"),
       infoPlist: .file(path: "supacode/Info.plist"),
+      sources: sharedUISources,
       resources: appResources,
       buildableFolders: appBuildableFolders,
       scripts: [
@@ -381,8 +388,10 @@ let project = Project(
           "UIInterfaceOrientationLandscapeRight",
         ],
       ]),
+      sources: sharedUISources,
       resources: [
         "supacode-ios/Resources/**",
+        .glob(pattern: sharedUIAssetsPath),
       ],
       buildableFolders: [
         "supacode-ios/App",
