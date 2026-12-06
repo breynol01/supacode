@@ -29,6 +29,17 @@ nonisolated struct RemotePushClient: Sendable {
     var worktreeName: String?
   }
 
+  /// Fork (remote send): `supacode remote send` stored a file for a tab.
+  struct AttachmentSent: Equatable, Sendable {
+    var surfaceID: UUID
+    var name: String
+    var mime: String
+    var caption: String?
+    var agentName: String?
+    var worktreeID: String?
+    var worktreeName: String?
+  }
+
   struct PushError: Error, Equatable, Sendable {
     var message: String
   }
@@ -37,6 +48,8 @@ nonisolated struct RemotePushClient: Sendable {
   var presenceChanged: @Sendable ([SurfaceUpdate]) async -> Void
   /// Mirror a terminal notification the Mac just showed (or would have).
   var terminalNotification: @Sendable (TerminalNotification) async -> Void
+  /// Fork (remote send): tells the phone a file arrived in a tab's chat.
+  var attachmentSent: @Sendable (AttachmentSent) async -> Void
   /// Sends a test push to every registered device; returns how many accepted it.
   var sendTest: @Sendable () async -> Result<Int, PushError>
 }
@@ -47,6 +60,7 @@ nonisolated extension RemotePushClient: DependencyKey {
     return RemotePushClient(
       presenceChanged: { await service.presenceChanged($0) },
       terminalNotification: { await service.terminalNotification($0) },
+      attachmentSent: { await service.attachmentSent($0) },
       sendTest: { await service.sendTest() }
     )
   }()
@@ -56,6 +70,7 @@ nonisolated extension RemotePushClient: DependencyKey {
   static let testValue = RemotePushClient(
     presenceChanged: { _ in },
     terminalNotification: { _ in },
+    attachmentSent: { _ in },
     sendTest: { .failure(PushError(message: "Remote push is disabled in tests.")) }
   )
 }
@@ -106,6 +121,24 @@ nonisolated extension RemotePushClient {
   }
 }
 
+// MARK: - Attachments.
+
+nonisolated extension RemotePushClient {
+  /// "Claude sent a photo: Grid editor". Pure, for tests.
+  static func alert(for sent: AttachmentSent) -> APNsRequestBuilder.Alert {
+    let agent = sent.agentName ?? "Your Mac"
+    let what = sent.mime.hasPrefix("image/") ? "a photo" : "“\(sent.name)”"
+    let caption = sent.caption.flatMap { $0.isEmpty ? nil : $0 }
+    return APNsRequestBuilder.Alert(
+      title: sent.worktreeName ?? "Supacode",
+      body: "\(agent) sent \(what)" + (caption.map { ": \($0)" } ?? "."),
+      payload: RemotePushPayload(
+        kind: .notification, worktreeID: sent.worktreeID, surfaceID: sent.surfaceID.uuidString),
+      threadID: sent.worktreeID
+    )
+  }
+}
+
 // MARK: - Live service.
 
 private actor RemotePushService {
@@ -138,6 +171,12 @@ private actor RemotePushService {
     await deliver(RemotePushClient.alert(for: notification), surfaceID: notification.surfaceID)
   }
 
+  /// Someone asked for this file, so it skips the per-surface dedupe, and it
+  /// claims the slot so a "finished" push right after it doesn't buzz again.
+  func attachmentSent(_ sent: RemotePushClient.AttachmentSent) async {
+    await deliver(RemotePushClient.alert(for: sent), surfaceID: sent.surfaceID, deduplicate: false)
+  }
+
   func sendTest() async -> Result<Int, RemotePushClient.PushError> {
     let alert = APNsRequestBuilder.Alert(
       title: "Supacode Remote",
@@ -150,10 +189,11 @@ private actor RemotePushService {
 
   // MARK: Delivery.
 
-  private func deliver(_ alert: APNsRequestBuilder.Alert, surfaceID: UUID) async {
+  private func deliver(_ alert: APNsRequestBuilder.Alert, surfaceID: UUID, deduplicate: Bool = true) async {
     @Shared(.remoteSettings) var settings
     guard settings.pushEnabled, settings.wantsPush(for: alert.payload.kind) else { return }
-    guard tracker.claimSend(surfaceID: surfaceID, now: Date()) else { return }
+    let claimed = tracker.claimSend(surfaceID: surfaceID, now: Date())
+    guard claimed || !deduplicate else { return }
     if case .failure(let error) = await send(alert, ignoringAwayRule: false) {
       Self.logger.warning("Remote push failed: \(error.message)")
     }

@@ -40,6 +40,25 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
     line(["remote", "view", "--surface", surfaceID])
   }
 
+  /// Fork (remote send): `length` bytes of a sent file from `offset`, printed
+  /// as base64 (`RemoteAttachment`). The reverse of `diagnosticsUpload`.
+  public func outboxRead(
+    surfaceID: String,
+    id: String,
+    variant: RemoteAttachment.Variant,
+    offset: Int,
+    length: Int
+  ) -> String {
+    line([
+      "remote", "outbox", "read",
+      "--surface", surfaceID,
+      "--id", id,
+      "--variant", variant.rawValue,
+      "--offset", String(offset),
+      "--length", String(length),
+    ])
+  }
+
   // MARK: Writes.
 
   /// Keys `supacode remote input --key` accepts.
