@@ -577,6 +577,148 @@ struct RemoteAppFeatureTests {
     #expect(commands.value[2].contains("'--since' '10'"))
   }
 
+  @Test func chatStreamsFramesAndDoesNotPollMeanwhile() async {
+    let (lines, continuation) = AsyncThrowingStream<String, any Error>.makeStream()
+    let commands = LockIsolated<[String]>([])
+    let store = TestStore(initialState: ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")) {
+      ClaudeChatFeature()
+    } withDependencies: {
+      $0.continuousClock = TestClock()
+      $0.remoteClient.stream = { command, _ in
+        commands.withValue { $0.append(command) }
+        return lines
+      }
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        return ""
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    let task = await store.send(.task) { $0.isStreaming = true }
+    continuation.yield(Self.claudeResponse(offset: 10, lines: [Self.userLine("first")]))
+    await store.receive(\.response.success) {
+      $0.offset = 10
+      $0.hasLoaded = true
+    }
+    continuation.yield("")  // heartbeat
+    continuation.yield(Self.claudeResponse(offset: 20, lines: [Self.userLine("hello")]))
+    await store.receive(\.response.success) { $0.offset = 20 }
+    #expect(store.state.transcript.lastUserText == "hello")
+
+    await store.send(.poll)
+    #expect(commands.value.count == 1)
+    #expect(commands.value.first?.hasSuffix("'remote' 'claude' '--surface' 'S1' '--follow'") == true)
+    await task.cancel()
+  }
+
+  @Test func chatFallsBackToPollingWhenTheMacCannotStream() async {
+    let clock = TestClock()
+    let commands = LockIsolated<[String]>([])
+    let streamAttempts = LockIsolated(0)
+    let store = TestStore(initialState: ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")) {
+      ClaudeChatFeature()
+    } withDependencies: {
+      $0.continuousClock = clock
+      $0.remoteClient.stream = { _, _ in
+        streamAttempts.withValue { $0 += 1 }
+        return AsyncThrowingStream {
+          $0.finish(throwing: RemoteConnectionError.commandFailed(exitCode: 64, message: "Unknown option '--follow'"))
+        }
+      }
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        return Self.claudeResponse(offset: 10, lines: [])
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    await store.send(.task) { $0.isStreaming = true }
+    await store.receive(\.streamEnded) { $0.isStreaming = false }
+    await store.receive(\.response.success) { $0.offset = 10 }
+    #expect(store.state.error == nil)
+    await clock.advance(by: ClaudeChatFeature.pollInterval)
+    await store.receive(\.response.success)
+    #expect(commands.value.count == 2)
+    #expect(commands.value.allSatisfy { !$0.contains("--follow") })
+    #expect(commands.value.last?.contains("'--since' '10'") == true)
+
+    // Streaming is tried again after a spell of polling.
+    #expect(streamAttempts.value == 1)
+    await clock.advance(by: ClaudeChatFeature.pollInterval * ClaudeChatFeature.pollsBeforeStreamRetry)
+    await store.receive(\.task)
+    await store.receive(\.streamEnded)
+    #expect(streamAttempts.value == 2)
+    await store.skipInFlightEffects()
+  }
+
+  @Test func chatResumesARecycledStreamFromItsOffset() async {
+    let commands = LockIsolated<[String]>([])
+    let (open, openContinuation) = AsyncThrowingStream<String, any Error>.makeStream()
+    let store = TestStore(initialState: ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")) {
+      ClaudeChatFeature()
+    } withDependencies: {
+      $0.continuousClock = TestClock()
+      $0.remoteClient.stream = { command, _ in
+        let attempt = commands.withValue {
+          $0.append(command)
+          return $0.count
+        }
+        guard attempt == 1 else { return open }
+        return AsyncThrowingStream {
+          $0.yield(Self.claudeResponse(offset: 10, lines: [Self.userLine("first")]))
+          $0.finish()
+        }
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    await store.send(.task)
+    await store.receive(\.response.success) { $0.offset = 10 }
+    await store.receive(\.streamEnded)
+    openContinuation.yield(Self.claudeResponse(offset: 20, lines: [Self.userLine("second")]))
+    await store.receive(\.response.success) { $0.offset = 20 }
+    #expect(store.state.isStreaming)
+    #expect(commands.value.count == 2)
+    #expect(commands.value.last?.hasSuffix("'--since' '10' '--follow'") == true)
+    await store.skipInFlightEffects()
+  }
+
+  @Test func chatPollsWhenTheStreamGoesSilent() async {
+    let clock = TestClock()
+    let (lines, continuation) = AsyncThrowingStream<String, any Error>.makeStream()
+    let polls = LockIsolated(0)
+    let store = TestStore(initialState: ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")) {
+      ClaudeChatFeature()
+    } withDependencies: {
+      $0.continuousClock = clock
+      $0.remoteClient.stream = { _, _ in lines }
+      $0.remoteClient.run = { _, _ in
+        polls.withValue { $0 += 1 }
+        return Self.claudeResponse(offset: 10, lines: [])
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    await store.send(.task)
+    // A heartbeat inside the window keeps the stream.
+    await clock.advance(by: ClaudeChatFeature.streamTimeout - .seconds(1))
+    continuation.yield("")
+    await clock.advance(by: .seconds(1))
+    #expect(store.state.isStreaming)
+    #expect(polls.value == 0)
+
+    await clock.advance(by: ClaudeChatFeature.streamTimeout)
+    await store.receive(\.streamEnded) { $0.isStreaming = false }
+    await store.receive(\.response.success) { $0.offset = 10 }
+    #expect(polls.value == 1)
+    await store.skipInFlightEffects()
+  }
+
   @Test func choiceTapSendsItsDigit() async {
     let commands = LockIsolated<[String]>([])
     var state = ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")

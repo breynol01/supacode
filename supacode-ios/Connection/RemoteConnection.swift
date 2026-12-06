@@ -152,6 +152,32 @@ actor RemoteConnection {
     return stdout
   }
 
+  /// Runs a long-lived command and yields its stdout a line at a time, as it
+  /// arrives. Ends when the command exits (throwing on a non-zero exit) or the
+  /// connection drops; stops reading when the consumer stops.
+  nonisolated func lines(_ command: String, config: HostConfig) -> AsyncThrowingStream<String, any Error> {
+    AsyncThrowingStream { continuation in
+      let task = Task {
+        do {
+          let client = try await self.client(for: config)
+          let streams = try await client.executeCommandPair(command)
+          var buffer = Data()
+          for try await chunk in streams.stdout {
+            buffer.append(contentsOf: chunk.readableBytesView)
+            while let newline = buffer.firstIndex(of: 0x0A) {
+              continuation.yield(String(decoding: buffer[..<newline], as: UTF8.self))
+              buffer.removeSubrange(...newline)
+            }
+          }
+          continuation.finish()
+        } catch {
+          continuation.finish(throwing: error)
+        }
+      }
+      continuation.onTermination = { _ in task.cancel() }
+    }
+  }
+
   func disconnect() async {
     await dials.cancel()
     try? await client?.close()

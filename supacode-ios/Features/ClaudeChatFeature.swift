@@ -4,9 +4,11 @@ import SupacodeRemoteKit
 
 /// Native view of a Claude Code session running in a Mac tab.
 ///
-/// Reads the session's transcript and screen through `supacode remote claude`
-/// and types through `supacode remote input`, which never takes over the
-/// session's size: the Mac pane keeps its layout while the phone drives it.
+/// Reads the session's transcript and screen through `supacode remote claude`:
+/// one long-lived `--follow` stream that pushes changes as they happen, with
+/// polling as the fallback (an older Mac, a stream that drops). Types through
+/// `supacode remote input`, which never takes over the session's size: the
+/// Mac pane keeps its layout while the phone drives it.
 @Reducer
 struct ClaudeChatFeature {
   @ObservableState
@@ -20,6 +22,8 @@ struct ClaudeChatFeature {
     var offset: Int?
     var screen = ClaudeScreen()
     var hasLoaded = false
+    /// The `--follow` stream feeds this chat, so nothing polls.
+    var isStreaming = false
     var draft = ""
     /// Shown faded until the transcript echoes it.
     var pendingPrompt: String?
@@ -74,6 +78,9 @@ struct ClaudeChatFeature {
     case binding(BindingAction<State>)
     case task
     case poll
+    /// The stream stopped. `resume`: it ended cleanly after delivering (the
+    /// Mac recycles followers), so start another instead of polling.
+    case streamEnded(resume: Bool)
     case response(Result<ClaudeSessionResponse, any Error>)
     case sendTapped
     case inputFinished(prompt: String?, Result<String, any Error>)
@@ -99,6 +106,11 @@ struct ClaudeChatFeature {
   @Dependency(\.continuousClock) var clock
 
   static let pollInterval: Duration = .milliseconds(1500)
+  /// Polls between attempts to stream again after the stream failed.
+  static let pollsBeforeStreamRetry = 20
+  /// The Mac sends a heartbeat every 10 s; this long without a line means the
+  /// stream is dead.
+  static let streamTimeout: Duration = .seconds(30)
 
   private enum CancelID: Hashable {
     case polling
@@ -115,15 +127,27 @@ struct ClaudeChatFeature {
         return .none
 
       case .task:
+        return follow(&state)
+
+      case .streamEnded(let resume):
+        state.isStreaming = false
+        if resume { return follow(&state) }
         return .run { [clock] send in
           await send(.poll)
+          var polls = 1
           for await _ in clock.timer(interval: Self.pollInterval) {
+            guard polls < Self.pollsBeforeStreamRetry else { break }
             await send(.poll)
+            polls += 1
           }
+          await send(.task)
         }
         .cancellable(id: CancelID.polling, cancelInFlight: true)
 
       case .poll:
+        // The stream already carries every change, and a poll's lines would
+        // land twice.
+        guard !state.isStreaming else { return .none }
         let command = state.host.commands.claudeSession(surfaceID: state.surfaceID, since: state.offset)
         let host = state.host
         return .run { send in
@@ -138,7 +162,7 @@ struct ClaudeChatFeature {
           state.transcript = ClaudeTranscript()
           state.sessionID = sessionID
           state.offset = nil
-          return .send(.poll)
+          return state.isStreaming ? follow(&state) : .send(.poll)
         }
         state.hasLoaded = true
         guard response.sessionID != nil else {
@@ -313,6 +337,51 @@ struct ClaudeChatFeature {
         return .none
       }
     }
+  }
+
+  /// Starts (or restarts) the stream from the current offset.
+  private func follow(_ state: inout State) -> Effect<Action> {
+    state.isStreaming = true
+    let command = state.host.commands.claudeFollow(surfaceID: state.surfaceID, since: state.offset)
+    let host = state.host
+    return .merge(
+      .cancel(id: CancelID.poll),
+      .run { [clock, remoteClient] send in
+        let lineCount = LockIsolated(0)
+        let delivered = LockIsolated(false)
+        let endedCleanly = await withTaskGroup(of: Bool.self) { group in
+          group.addTask {
+            do {
+              for try await line in remoteClient.stream(command, host) {
+                lineCount.withValue { $0 += 1 }
+                // Blank lines are heartbeats.
+                guard let response = try? JSONDecoder().decode(ClaudeSessionResponse.self, from: Data(line.utf8))
+                else { continue }
+                delivered.setValue(true)
+                await send(.response(.success(response)))
+              }
+              return true
+            } catch {
+              return false
+            }
+          }
+          group.addTask {
+            var seen = lineCount.value
+            while (try? await clock.sleep(for: Self.streamTimeout)) != nil {
+              let count = lineCount.value
+              if count == seen { break }
+              seen = count
+            }
+            return false
+          }
+          let first = await group.next() ?? false
+          group.cancelAll()
+          return first
+        }
+        await send(.streamEnded(resume: endedCleanly && delivered.value))
+      }
+      .cancellable(id: CancelID.polling, cancelInFlight: true)
+    )
   }
 
   private func load(

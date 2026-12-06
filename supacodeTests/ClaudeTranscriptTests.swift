@@ -266,6 +266,12 @@ struct ClaudeTranscriptTests {
     #expect(
       commands.claudeSession(surfaceID: "S", since: 42)
         == "'/bin/supacode' 'remote' 'claude' '--surface' 'S' '--since' '42'")
+    #expect(
+      commands.claudeFollow(surfaceID: "S", since: 42)
+        == "'/bin/supacode' 'remote' 'claude' '--surface' 'S' '--since' '42' '--follow'")
+    #expect(
+      commands.claudeFollow(surfaceID: "S", since: nil)
+        == "'/bin/supacode' 'remote' 'claude' '--surface' 'S' '--follow'")
   }
 }
 // swiftlint:enable line_length
