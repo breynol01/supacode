@@ -84,10 +84,7 @@ struct RepositoryListView: View {
     }
   }
 
-  private var updatedSubtitle: Text {
-    guard case .connected = store.connection, let lastUpdated = store.lastUpdated else { return Text("") }
-    return Text("Updated \(lastUpdated, style: .relative) ago")
-  }
+  private var updatedSubtitle: Text { UpdatedSubtitle.text(store.freshness) }
 
   @ViewBuilder
   private func sectionView(_ section: RemoteSidebarSection) -> some View {
@@ -222,5 +219,13 @@ struct ConnectionStatusLabel: View {
     case .idle, .connecting:
       EmptyView()
     }
+  }
+}
+
+/// "Updated N sec ago" under a navigation title, while connected.
+enum UpdatedSubtitle {
+  static func text(_ date: Date?) -> Text {
+    guard let date else { return Text("") }
+    return Text("Updated \(date, style: .relative) ago")
   }
 }

@@ -81,6 +81,7 @@ struct WorktreeDetailView: View {
       .disabled(store.actionInFlight)
     }
     .navigationTitle(worktree.name)
+    .navigationSubtitle(UpdatedSubtitle.text(store.freshness))
     .navigationBarTitleDisplayMode(.inline)
     .overlay(alignment: .bottom) {
       if store.actionInFlight {
