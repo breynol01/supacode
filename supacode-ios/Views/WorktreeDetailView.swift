@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import SupacodeRemoteKit
+import SupacodeUI
 import SwiftUI
 
 /// One worktree: its tabs (tap to attach), agents, and quick actions.
@@ -17,7 +18,7 @@ struct WorktreeDetailView: View {
         Section("Agents") {
           ForEach(Array(worktree.agents.enumerated()), id: \.offset) { _, agent in
             HStack {
-              AgentBadge(activity: agent.activity, isWorking: worktree.isWorking)
+              SidebarAgentBadge(agent: RemoteSidebarLayout.legacyAgent(agent), size: 22)
               Text(agent.displayName)
               Spacer()
               Text(Self.label(for: agent.activity)).foregroundStyle(.secondary)
