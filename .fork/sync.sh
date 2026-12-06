@@ -147,6 +147,20 @@ for b in "${branches[@]}"; do
   fi
 done
 
+# Fork (shared sidebar): Supacode Remote draws rows from SidebarRowPresentation,
+# so upstream row changes need a look even when the rebase was clean.
+previous_base="$(git merge-base "$backup" "$target" 2>/dev/null || true)"
+if [ -n "$previous_base" ]; then
+  row_changes="$(git diff --name-only "$previous_base" "$target" -- \
+    supacode/Features/Repositories/Views/SidebarItemView.swift \
+    supacode/Features/Repositories/Reducer/SidebarItemFeature.swift)"
+  if [ -n "$row_changes" ]; then
+    log "WARNING: upstream changed the sidebar row. Map any new row UI into SidebarRowPresentation"
+    log "  (SharedSidebarPresentationTests flags new fields) so Supacode Remote shows it too:"
+    printf '%s\n' "$row_changes" | sed 's/^/  changed: /'
+  fi
+fi
+
 log "regenerating personal"
 git checkout -q -B personal "$target"
 for b in "${branches[@]}"; do
