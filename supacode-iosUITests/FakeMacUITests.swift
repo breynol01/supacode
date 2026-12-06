@@ -149,6 +149,22 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(app.buttons["pill-model"].isEnabled)
   }
 
+  /// A file the Mac sent with `supacode remote send` shows as a card and opens full screen.
+  func testSentPhotoShowsInChatAndOpensFullScreen() {
+    app.staticTexts["working-y"].tap()
+    let card = app.buttons["attachment-card"]
+    XCTAssertTrue(card.waitForExistence(timeout: 10), "sent photo never showed")
+    XCTAssertTrue(card.label.contains("Grid screenshot"), "card label was \(card.label)")
+    card.tap()
+    let done = app.buttons["attachment-viewer-done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 10), "viewer never opened")
+    XCTAssertTrue(app.navigationBars["Grid screenshot"].exists)
+    XCTAssertTrue(app.buttons["Share"].exists)
+    done.tap()
+    XCTAssertTrue(waitForNonExistence(done, timeout: 5), "viewer didn't close")
+    XCTAssertTrue(card.exists)
+  }
+
   func testSendStopAndSwitchModeFromChat() {
     app.staticTexts["working-y"].tap()
     let stop = app.buttons["pill-stop"]
