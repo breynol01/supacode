@@ -87,6 +87,15 @@ The Mac sidebar and Supacode Remote draw rows from one model, so a row feature b
 - **Wire:** `RemoteSnapshot.sidebar` plus `protocolRevision = 2`, both optional. `protocolVersion` stays 1 because installed phones reject anything higher. The legacy `repositories` tree still ships for detail screens and old phones; iOS uses `RemoteSidebarLayout.legacySections` when `sidebar` is nil.
 - **Not yet shared:** folders and branch nesting inside a repository show as flat rows on iOS; tabs, the detail screen and chat are still separate views.
 
+## Remote pager (`fork/remote-pager`, top of the linear stack)
+Supacode Remote opens a worktree's tabs as one swipeable pager instead of a cover per tab.
+
+- **One cover:** `RemoteAppFeature.State.pager` (`WorktreePagerFeature`) replaced the separate terminal and chat covers. Pages are the worktree's `RemoteTab`s in the Mac's pane order. Only the selected page is live (one chat poller, one side-panel poller, or one attached SSH terminal); neighbours draw a placeholder, so Mac panes aren't all resized to the phone. A page's mode: a supported `RemoteTab.view` → side panel; a Claude agent → chat (toolbar toggle to terminal); otherwise terminal. Terminals don't take focus until tapped.
+- **One tap:** `selectWorktree` opens the pager directly when the worktree has exactly one Claude tab; Done returns to its tab list.
+- **Published views:** a tab's process may write `~/.supacode/remote-views/<SUPACODE_SURFACE_ID>.json` = `{"kind","source"}` (`RemoteViewDescriptor`). `RemoteViewRegistry` reads the directory once per snapshot (stale sources and non-UUID names skipped) and sets `RemoteTab.view` (protocol revision 3, additive; unknown kinds decode and fall back to the terminal). `supacode remote view --surface <id>` prints the source file. The claude-mods sidebar (≥ 0.10.0) publishes `claude-sidebar` for `/side`; iOS draws it natively (`SidePanelView`, polled every 2s).
+- **Push routing:** a push tap retargets an open pager or replaces it. A pending open that never resolves expires after 15s or two snapshot misses with the banner "That tab is no longer open on your Mac."
+- **Names:** tabs titled with a launch command show a short name (`RemoteTab.displayTitle`): the script's basename, or "Side panel" for a published view.
+
 ## No auto-update (`fork/no-auto-update`)
 - `UpdaterClient.liveValue` forces Sparkle's automatic checks and downloads off, and makes `checkForUpdates` a no-op.
 
