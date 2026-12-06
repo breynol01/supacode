@@ -197,10 +197,12 @@ nonisolated struct RemoteOutbox {
   private func append(_ record: [String: Any], to index: URL) throws {
     var line = try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys])
     line.append(0x0A)
-    let fd = open(index.path(percentEncoded: false), O_WRONLY | O_APPEND | O_CREAT, 0o644)
-    guard fd >= 0 else { throw ValidationError("Couldn't open the outbox index: \(String(cString: strerror(errno)))") }
-    defer { close(fd) }
-    let written = line.withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+    let descriptor = open(index.path(percentEncoded: false), O_WRONLY | O_APPEND | O_CREAT, 0o644)
+    guard descriptor >= 0 else {
+      throw ValidationError("Couldn't open the outbox index: \(String(cString: strerror(errno)))")
+    }
+    defer { close(descriptor) }
+    let written = line.withUnsafeBytes { write(descriptor, $0.baseAddress, $0.count) }
     guard written == line.count else { throw ValidationError("Couldn't write the outbox index.") }
   }
 
@@ -250,8 +252,8 @@ nonisolated struct RemoteOutbox {
 
   /// The surface's records, oldest first. Malformed lines are skipped.
   func attachments(surfaceID: UUID) -> [[String: Any]] {
-    guard let data = FileManager.default.contents(atPath: folder(surfaceID).appending(path: Self.indexName).path(percentEncoded: false))
-    else { return [] }
+    let index = folder(surfaceID).appending(path: Self.indexName)
+    guard let data = FileManager.default.contents(atPath: index.path(percentEncoded: false)) else { return [] }
     return data.split(separator: 0x0A).compactMap { line in
       guard let record = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any],
         let id = record[Key.id] as? String, Self.isSafeID(id)
