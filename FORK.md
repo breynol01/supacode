@@ -37,7 +37,10 @@ A local `pre-push` hook (`.git/hooks/pre-push`, not versioned) blocks pushes tha
   - Mac side: `SupacodeRemoteKit/`, `supacode/Features/Remote/`, `supacode/Clients/RemotePush/`, `supacode remote …`. iOS side: `supacode-ios/`.
   - Conflict-prone hunks are marked `Fork (remote companion)`: the `handleQuery` case, two `AppFeature` call sites, `SettingsSection.remote`, and the target/package blocks in `Project.swift` and `Tuist/Package.swift`.
   - After a sync, run `make build-ios` and `make test-ios` as well as `make build-app`. Setup: `docs/remote-setup.md`.
-- `fork/shared-sidebar`: **Top of the linear stack.** One sidebar row model for the Mac and Supacode Remote.
+- `fork/remote-pager`: **Top of the linear stack.** Supacode Remote opens a worktree's only Claude tab in one tap, swipes across its tabs in one pager (`WorktreePagerFeature`, only the visible page is live), and lands push taps on their tab (retargeting an open pager; a closed tab gives up with a banner).
+  - Published views: a tab's process writes `~/.supacode/remote-views/<surface>.json` (`RemoteViewDescriptor`); the Mac sets `RemoteTab.view` (protocol revision 3, additive) and `supacode remote view --surface` prints the source. The sidebar mod's `/side` (claude-mods sidebar ≥ 0.10.0) publishes `claude-sidebar`, drawn by `SidePanelView`.
+  - Tests: `supacodeTests/RemotePagerTests.swift`, the pager and push cases in `RemoteAppFeatureTests`, and the pager UI tests in `FakeMacUITests`.
+- `fork/shared-sidebar`: **Stacked under `fork/remote-pager`.** One sidebar row model for the Mac and Supacode Remote.
   - `SupacodeRemoteKit/SidebarPresentation.swift`: `SidebarRowPresentation` and `SidebarPresentation` (sections and rows), semantic tokens only. The Mac sends it as `RemoteSnapshot.sidebar` (protocol revision 2, additive; v1 phones ignore it, and new phones fall back to their own layout on older Macs).
   - `SupacodeUI/`: shared SwiftUI leaves (title, leading glyph, badges, context dial, agent stack). Images come from each app's asset catalog; the iOS catalog holds copies of the `*-mark` and `git-*` sets.
   - Mac projection: `supacode/Features/Repositories/Presentation/` (`rowPresentation(_:)` per leaf, `sidebarPresentation()` with the menu bar's forced hoists). `SidebarItemView.body` delegates in one hunk; upstream's private subviews stay so its edits still rebase.
@@ -51,7 +54,7 @@ A local `pre-push` hook (`.git/hooks/pre-push`, not versioned) blocks pushes tha
   - **Stacked on `fork/background-work`** (both add `AgentPresenceFeature.State` fields at the same spot), so keep it after that branch.
 
 ### Linear stack
-Since 2026-12-05 these branches form one chain, each containing the one before it: `fork/background-work` → `fork/context-dial` → `fork/sidebar-folders` → `fork/sidebar-groups` → `fork/remote-companion` → `fork/shared-sidebar`. The shared sidebar presentation needs fields from all of them, so they can no longer be offered upstream on their own. Keep them consecutive and in this order in `.fork/branches.txt`. To change a lower branch, commit there, then rebase each branch above it with `git rebase --onto <new lower> <old lower> <branch>`.
+Since 2026-12-05 these branches form one chain, each containing the one before it: `fork/background-work` → `fork/context-dial` → `fork/sidebar-folders` → `fork/sidebar-groups` → `fork/remote-companion` → `fork/shared-sidebar` → `fork/remote-pager`. The shared sidebar presentation needs fields from all of them, so they can no longer be offered upstream on their own. Keep them consecutive and in this order in `.fork/branches.txt`. To change a lower branch, commit there, then rebase each branch above it with `git rebase --onto <new lower> <old lower> <branch>`.
 
 ## Syncing to a new upstream release
 - Automatic: a launchd agent (`com.breynol01.supacode-fork-check`, Mondays 09:00) runs `.fork/check.sh`. When a new `v*` tag exists, it starts headless Claude with the `supacode-fork-sync` skill and posts a macOS notification with the result. The log is at `~/Library/Logs/supacode-fork-sync.log`.
