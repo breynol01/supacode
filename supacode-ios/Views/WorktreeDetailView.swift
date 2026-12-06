@@ -40,13 +40,13 @@ struct WorktreeDetailView: View {
         // Agent tabs first, most urgent on top; otherwise the Mac's tab order.
         ForEach(worktree.tabs.sortedByActivity) { tab in
           Button {
-            store.send(.openTab(tab))
+            store.send(.openTab(tab, worktreeID: worktree.id))
           } label: {
             TabRow(tab: tab)
           }
           .disabled(tab.kind != .terminal)
           .contextMenu {
-            Button("Open Terminal", systemImage: "terminal") { store.send(.openTab(tab)) }
+            Button("Open Terminal", systemImage: "terminal") { store.send(.openTab(tab, worktreeID: worktree.id)) }
             Button("Send a Line…", systemImage: "paperplane") { sendTarget = tab }
           }
           .swipeActions {
@@ -136,7 +136,7 @@ struct TabRow: View {
 
   var body: some View {
     HStack {
-      Image(systemName: tab.kind == .browser ? "globe" : "terminal")
+      Image(systemName: tab.kind == .browser ? "globe" : tab.view?.isSupported == true ? "sidebar.right" : "terminal")
         .foregroundStyle(.secondary)
       VStack(alignment: .leading) {
         Text(tab.title.isEmpty ? "Terminal" : tab.title)

@@ -2,10 +2,10 @@ import SwiftTerm
 import SwiftUI
 import UIKit
 
-/// Full-screen live terminal for one Mac tab.
-struct TerminalScreen: View {
+/// Live terminal for one Mac tab: one page of the worktree pager, which owns
+/// the navigation bar. Attached only while it is the selected page.
+struct TerminalPage: View {
   @State private var session: TerminalSession
-  @Environment(\.dismiss) private var dismiss
   @Environment(\.scenePhase) private var scenePhase
 
   init(config: HostConfig, surfaceID: String, title: String) {
@@ -13,35 +13,16 @@ struct TerminalScreen: View {
   }
 
   var body: some View {
-    NavigationStack {
-      TerminalViewRepresentable(session: session)
-        .ignoresSafeArea(.container, edges: .bottom)
-        .overlay { statusOverlay }
-        .navigationTitle(session.title)
-        .navigationBarTitleDisplayMode(.inline)
-        .toolbar {
-          ToolbarItem(placement: .cancellationAction) {
-            Button("Done") {
-              session.stop()
-              dismiss()
-            }
-            .help("Detach from the session. It keeps running on the Mac.")
-          }
-          ToolbarItem(placement: .primaryAction) {
-            if case .ended = session.phase {
-              Button("Reconnect", systemImage: "arrow.clockwise") { session.start() }
-                .help("Attach to the session again")
-            }
-          }
-        }
-    }
-    .onAppear { session.start() }
-    .onDisappear { session.stop() }
-    .onChange(of: scenePhase) { _, phase in
-      // iOS suspends sockets in the background; reattach on return. zmx keeps
-      // the session alive, so nothing on the Mac is lost.
-      if phase == .active, case .ended = session.phase { session.start() }
-    }
+    TerminalViewRepresentable(session: session)
+      .ignoresSafeArea(.container, edges: .bottom)
+      .overlay { statusOverlay }
+      .onAppear { session.start() }
+      .onDisappear { session.stop() }
+      .onChange(of: scenePhase) { _, phase in
+        // iOS suspends sockets in the background; reattach on return. zmx keeps
+        // the session alive, so nothing on the Mac is lost.
+        if phase == .active, case .ended = session.phase { session.start() }
+      }
   }
 
   @ViewBuilder
