@@ -78,6 +78,15 @@ Supacode Remote, an iPhone/iPad app, drives the Mac over SSH. Setup: `docs/remot
   - Signing from git-ignored `Configurations/RemoteLocal.xcconfig`.
 - **Not on this branch:** the hourglass list. `RowSnapshot.backgroundCommands` exists only on `fork/background-work`, so the snapshot sends `[]`.
 
+## Shared sidebar presentation (`fork/shared-sidebar`)
+The Mac sidebar and Supacode Remote draw rows from one model, so a row feature built on the Mac reaches iOS and iPad without iOS code.
+
+- **Model:** `SidebarRowPresentation` (per row) and `SidebarPresentation` (Pinned, Active, repository groups, repositories, in the Mac's order) live in `SupacodeRemoteKit`, which both platforms link. Fields are semantic tokens (`Tint`, `Accent`, `ContextUsage.Level`), never colors; the 60/85 context thresholds live there only.
+- **Projection, not re-derivation:** `SidebarItemFeature.State.rowPresentation(_:)` reuses the row's existing resolvers (`ResolvedRowDisplay`, `WorktreePullRequestDisplay`, `SidebarPullRequestIcon`, `SidebarCheckBadgeState`). Each row view computes it from its own leaf store, so the sidebar invalidation rule holds: nothing new in `sidebarStructure` or `CacheInvalidations`. `RepositoriesFeature.State.sidebarPresentation()` runs `computeSidebarStructure` with the menu bar's forced hoists, only when the phone asks for a snapshot.
+- **Views:** `SupacodeUI` (macOS, iOS, iPadOS; depends only on RemoteKit, no TCA) holds the leaves: `SidebarRowTitle`, `SidebarRowLeading`, `SidebarRowTrailing`, and the badges. Platform shells stay native: the Mac keeps hover, drag, hotkeys, the notification popover (wrapped in through `wrapUnread`) and its font and shimmer (environment `sidebarFont` / `sidebarShimmer`); iOS keeps `NavigationSplitView`, swipe actions and pull-to-refresh.
+- **Wire:** `RemoteSnapshot.sidebar` plus `protocolRevision = 2`, both optional. `protocolVersion` stays 1 because installed phones reject anything higher. The legacy `repositories` tree still ships for detail screens and old phones; iOS uses `RemoteSidebarLayout.legacySections` when `sidebar` is nil.
+- **Not yet shared:** folders and branch nesting inside a repository show as flat rows on iOS; tabs, the detail screen and chat are still separate views.
+
 ## No auto-update (`fork/no-auto-update`)
 - `UpdaterClient.liveValue` forces Sparkle's automatic checks and downloads off, and makes `checkForUpdates` a no-op.
 

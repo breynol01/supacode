@@ -13,3 +13,4 @@ fork/context-dial
 fork/sidebar-folders
 fork/sidebar-groups
 fork/remote-companion
+fork/shared-sidebar

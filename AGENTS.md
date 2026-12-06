@@ -67,4 +67,5 @@ This checkout is a personal fork. Everything above is upstream's guidance and st
 - Before `make test`, clear `.build/.tuist-generated-stamps/development`; otherwise the test runner hangs.
 - A fork feature ships only once its branch is listed in `.fork/branches.txt` (merged into `personal`). A PR against `main` never ships; promote the work to a `fork/*` branch instead.
 - Don't strip or bypass license gating (`Features/License`, `LicenseBuild.isEnforced`). The fork owner holds a paid Supacode license, so fork builds are licensed, not cracked.
+- Sidebar row UI goes into `SidebarRowPresentation` (`SupacodeRemoteKit`) plus a `SupacodeUI` component, never straight into `SidebarItemView`. The Mac sidebar and Supacode Remote both draw that model, so a row feature built this way reaches the iPhone and iPad with no iOS work. `SharedSidebarPresentationTests` must pass: it fails on any `SidebarItemFeature.State` field nobody classified.
 - Record durable decisions in `MEMORY.md`.
