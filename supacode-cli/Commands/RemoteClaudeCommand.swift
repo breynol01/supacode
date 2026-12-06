@@ -351,6 +351,8 @@ nonisolated enum ClaudeTranscriptReader {
   static let initialLineLimit = 300
   static let maxChunk = 32 * 1024 * 1024
   static let maxToolResult = 2000
+  static let maxDiffLines = 400
+  static let maxDiffLineLength = 500
 
   struct Chunk {
     var offset: Int
@@ -412,10 +414,37 @@ nonisolated enum ClaudeTranscriptReader {
       }
       var out: [String: Any] = ["type": type, "message": slim(message)]
       for key in ["uuid", "timestamp"] { if let value = line[key] { out[key] = value } }
+      if let result = compactResult(line["toolUseResult"]) { out["toolUseResult"] = result }
       return out
     default:
       return nil
     }
+  }
+
+  /// An Edit/Write result's patch, capped: the rest of `toolUseResult` (whole
+  /// file contents, stdout the `tool_result` block already has) stays behind.
+  static func compactResult(_ value: Any?) -> [String: Any]? {
+    guard let result = value as? [String: Any], let patch = result["structuredPatch"] as? [[String: Any]],
+      !patch.isEmpty
+    else { return nil }
+    var hunks: [[String: Any]] = []
+    var budget = maxDiffLines
+    for hunk in patch {
+      guard budget > 0, let lines = hunk["lines"] as? [String] else { continue }
+      var out: [String: Any] = [
+        "lines": lines.prefix(budget).map { line in
+          line.count > maxDiffLineLength ? String(line.prefix(maxDiffLineLength)) + "…" : line
+        }
+      ]
+      for key in ["oldStart", "newStart"] { if let number = hunk[key] as? NSNumber { out[key] = number } }
+      budget -= min(budget, lines.count)
+      hunks.append(out)
+    }
+    guard !hunks.isEmpty else { return nil }
+    var out: [String: Any] = ["structuredPatch": hunks]
+    let total = patch.reduce(0) { $0 + (($1["lines"] as? [String])?.count ?? 0) }
+    if total > maxDiffLines { out["truncated"] = true }
+    return out
   }
 
   private static func slim(_ message: [String: Any]) -> [String: Any] {
