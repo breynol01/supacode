@@ -96,3 +96,5 @@ struct RemoteSendTests {
     #expect(file.body == "Your Mac sent “spec.pdf”.")
   }
 }
+
+// swiftlint:enable line_length
