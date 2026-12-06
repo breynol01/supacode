@@ -4,11 +4,12 @@ fork/no-auto-update
 fork/browser-pane
 fork/link-routing
 fork/obsidian-open
-fork/background-work
 fork/ghostty-renderer-fixes
+fork/hyperlinks-env
+fork/defer-merged-archive
+# Linear stack (2026-12-05): each branch contains the one above it.
+fork/background-work
+fork/context-dial
 fork/sidebar-folders
 fork/sidebar-groups
-fork/hyperlinks-env
 fork/remote-companion
-fork/defer-merged-archive
-fork/context-dial
