@@ -76,6 +76,12 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **"Updated N sec ago"** shows on the worktree list and each worktree's tab list, not inside the pager (Benjamin's call).
 - Next: make the chat page copy the Claude iOS chat UX, https://github.com/breynol01/supacode/issues/52.
 
+## 2026-12-06: Claude chat color and formatting
+- **What the Mac shows that the chat dropped** ([#22](https://github.com/breynol01/supacode/issues/22)): Edit/Write diffs, TodoWrite lists, tables, block quotes, nested and numbered lists, rules, colored tool status, and syntax highlighting in code blocks. All but highlighting now render natively.
+- **Diffs:** `remote claude` passes a compact `toolUseResult` (only `structuredPatch`, capped at 400 lines) on the user line that carries the `tool_result`. Until the result lands, and against an older Mac CLI, the phone builds the diff from the call's own `old_string` / `new_string` / `content`, without line numbers.
+- **Markdown:** `ChatMarkdown` (`SupacodeRemoteKit`) splits a reply into blocks; inline syntax still goes through `AttributedString(markdown:)`. The plan sheet uses the same renderer.
+- **Not done:** syntax highlighting. It needs a tokenizer per language; build over buy says no highlighter dependency for it yet.
+
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).

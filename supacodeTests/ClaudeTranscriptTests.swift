@@ -45,6 +45,126 @@ struct ClaudeTranscriptTests {
     #expect(transcript.lastUserText == "Fix the build")
   }
 
+  @Test func anEditShowsItsInputDiffThenTheResultPatch() throws {
+    let all = try Self.lines(
+      """
+      {"type":"assistant","uuid":"a1","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Edit","input":{"file_path":"/tmp/app/main.swift","old_string":"let a = 1\\nlet b = 2","new_string":"let a = 3"}}]}}
+      {"type":"user","uuid":"u1","toolUseResult":{"structuredPatch":[{"oldStart":10,"newStart":10,"lines":[" import Foundation","-let a = 1","-let b = 2","+let a = 3","\\\\ No newline at end of file"]}],"truncated":true},"message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"Updated"}]}}
+      """)
+    var transcript = ClaudeTranscript()
+    transcript.append(Array(all.prefix(1)))
+    guard case .tool(let running) = transcript.items.last else {
+      Issue.record("expected a tool row")
+      return
+    }
+    #expect(running.summary == "main.swift")
+    #expect(running.diff == [ClaudeDiffHunk(lines: ["-let a = 1", "-let b = 2", "+let a = 3"])])
+    #expect(running.diff[0].rows.map(\.number) == [nil, nil, nil])
+    #expect(!running.isDiffTruncated)
+
+    transcript.append(Array(all.dropFirst()))
+    guard case .tool(let finished) = transcript.items.last else {
+      Issue.record("expected a tool row")
+      return
+    }
+    #expect(finished.status == .succeeded)
+    #expect(finished.isDiffTruncated)
+    #expect(
+      finished.diff[0].rows == [
+        .init(kind: .context, number: 10, text: "import Foundation"),
+        .init(kind: .removed, number: 11, text: "let a = 1"),
+        .init(kind: .removed, number: 12, text: "let b = 2"),
+        .init(kind: .added, number: 11, text: "let a = 3"),
+      ])
+    #expect(finished.diffStat.added == 1)
+    #expect(finished.diffStat.removed == 2)
+  }
+
+  @Test func aWriteShowsItsContentAsAddedLinesAndAResultWithoutAPatchKeepsThem() throws {
+    var transcript = ClaudeTranscript()
+    transcript.append(
+      try Self.lines(
+        """
+        {"type":"assistant","uuid":"a1","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"Write","input":{"file_path":"/tmp/a.txt","content":"one\\ntwo\\n"}}]}}
+        {"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"tool_result","tool_use_id":"t1","content":"Created"}]}}
+        """))
+    guard case .tool(let call) = transcript.items.last else {
+      Issue.record("expected a tool row")
+      return
+    }
+    #expect(call.diff == [ClaudeDiffHunk(lines: ["+one", "+two"])])
+  }
+
+  @Test func aTodoWriteCarriesItsList() throws {
+    var transcript = ClaudeTranscript()
+    transcript.append(
+      try Self.lines(
+        """
+        {"type":"assistant","uuid":"a1","message":{"id":"m1","role":"assistant","content":[{"type":"tool_use","id":"t1","name":"TodoWrite","input":{"todos":[{"content":"Read the code","status":"completed","activeForm":"Reading"},{"content":"Fix it","status":"in_progress","activeForm":"Fixing"},{"content":"Test","status":"pending","activeForm":"Testing"}]}}]}}
+        """))
+    guard case .tool(let call) = transcript.items.last else {
+      Issue.record("expected a tool row")
+      return
+    }
+    #expect(call.summary == "1 of 3 done")
+    #expect(
+      call.todos == [
+        ClaudeTodo(content: "Read the code", status: .completed),
+        ClaudeTodo(content: "Fix it", status: .inProgress),
+        ClaudeTodo(content: "Test", status: .pending),
+      ])
+    #expect(call.diff.isEmpty)
+  }
+
+  @Test func markdownSplitsIntoBlocks() {
+    let text = """
+      # Title
+      Intro **bold**
+      second line
+
+      > quoted
+      > more
+
+      - one
+        wrapped
+        - nested
+      - [x] done
+      1. first
+      2) second
+
+      ---
+      | Name | Value |
+      |------|:-----:|
+      | a \\| b | 1 |
+      | c |
+
+      ```swift
+      let x = 1
+      - not a list
+      ```
+      after
+      """
+    #expect(
+      ChatMarkdown.blocks(text) == [
+        .heading(level: 1, text: "Title"),
+        .paragraph("Intro **bold**\nsecond line"),
+        .quote("quoted\nmore"),
+        .listItem(depth: 0, marker: "•", text: "one wrapped"),
+        .listItem(depth: 1, marker: "•", text: "nested"),
+        .listItem(depth: 0, marker: "☑", text: "done"),
+        .listItem(depth: 0, marker: "1.", text: "first"),
+        .listItem(depth: 0, marker: "2.", text: "second"),
+        .rule,
+        .table(header: ["Name", "Value"], rows: [["a | b", "1"], ["c", ""]]),
+        .code("let x = 1\n- not a list"),
+        .paragraph("after"),
+      ])
+  }
+
+  @Test func markdownLeavesLookalikesAsProse() {
+    #expect(ChatMarkdown.blocks("**Note** this | that\n#hashtag") == [.paragraph("**Note** this | that\n#hashtag")])
+  }
+
   @Test func appendsIncrementallyAndPairsLateToolResults() throws {
     let all = try Self.lines(Self.jsonl)
     var transcript = ClaudeTranscript()

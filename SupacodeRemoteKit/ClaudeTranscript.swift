@@ -47,6 +47,9 @@ public struct ClaudeTranscriptLine: Codable, Equatable, Sendable {
   public var message: Message?
   /// ISO 8601, on user and assistant lines; places sent attachments in order.
   public var timestamp: String?
+  /// The CLI's compact form of an Edit/Write result, on the user line that
+  /// carries its `tool_result`. Absent from older Macs.
+  public var toolUseResult: ToolUseResult?
 
   public init(
     type: String,
@@ -55,7 +58,8 @@ public struct ClaudeTranscriptLine: Codable, Equatable, Sendable {
     permissionMode: String? = nil,
     aiTitle: String? = nil,
     message: Message? = nil,
-    timestamp: String? = nil
+    timestamp: String? = nil,
+    toolUseResult: ToolUseResult? = nil
   ) {
     self.type = type
     self.uuid = uuid
@@ -64,6 +68,18 @@ public struct ClaudeTranscriptLine: Codable, Equatable, Sendable {
     self.aiTitle = aiTitle
     self.message = message
     self.timestamp = timestamp
+    self.toolUseResult = toolUseResult
+  }
+
+  public struct ToolUseResult: Codable, Equatable, Sendable {
+    public var structuredPatch: [ClaudeDiffHunk]?
+    /// The CLI cut the patch short.
+    public var truncated: Bool?
+
+    public init(structuredPatch: [ClaudeDiffHunk]? = nil, truncated: Bool? = nil) {
+      self.structuredPatch = structuredPatch
+      self.truncated = truncated
+    }
   }
 
   public struct Message: Codable, Equatable, Sendable {
@@ -225,6 +241,12 @@ public struct ClaudeToolCall: Equatable, Identifiable, Sendable {
   public var result: String?
   /// `AskUserQuestion`'s questions, with each option's description.
   public var questions: [ClaudeQuestion]
+  /// An Edit/Write call's change: the result's patch once it lands, the
+  /// call's own old/new text until then (and from older Macs).
+  public var diff: [ClaudeDiffHunk]
+  public var isDiffTruncated: Bool
+  /// `TodoWrite`'s list.
+  public var todos: [ClaudeTodo]
 
   public init(
     id: String,
@@ -232,7 +254,10 @@ public struct ClaudeToolCall: Equatable, Identifiable, Sendable {
     summary: String,
     status: Status,
     result: String? = nil,
-    questions: [ClaudeQuestion] = []
+    questions: [ClaudeQuestion] = [],
+    diff: [ClaudeDiffHunk] = [],
+    isDiffTruncated: Bool = false,
+    todos: [ClaudeTodo] = []
   ) {
     self.id = id
     self.name = name
@@ -240,6 +265,148 @@ public struct ClaudeToolCall: Equatable, Identifiable, Sendable {
     self.status = status
     self.result = result
     self.questions = questions
+    self.diff = diff
+    self.isDiffTruncated = isDiffTruncated
+    self.todos = todos
+  }
+
+  /// Lines added and removed across the diff.
+  public var diffStat: (added: Int, removed: Int) {
+    var added = 0
+    var removed = 0
+    for row in diff.flatMap(\.rows) {
+      switch row.kind {
+      case .added: added += 1
+      case .removed: removed += 1
+      case .context: break
+      }
+    }
+    return (added, removed)
+  }
+}
+
+/// One hunk of a unified diff: `lines` start with `+`, `-` or a space.
+public struct ClaudeDiffHunk: Codable, Equatable, Sendable {
+  public struct Row: Equatable, Sendable {
+    public enum Kind: Equatable, Sendable {
+      case context
+      case added
+      case removed
+    }
+
+    public var kind: Kind
+    /// Line number in the old file for a removed line, in the new file otherwise.
+    public var number: Int?
+    public var text: String
+
+    public init(kind: Kind, number: Int?, text: String) {
+      self.kind = kind
+      self.number = number
+      self.text = text
+    }
+  }
+
+  /// First line in the old and new file; nil when built from a call's input.
+  public var oldStart: Int?
+  public var newStart: Int?
+  public var lines: [String]
+
+  public init(oldStart: Int? = nil, newStart: Int? = nil, lines: [String]) {
+    self.oldStart = oldStart
+    self.newStart = newStart
+    self.lines = lines
+  }
+
+  public var rows: [Row] {
+    var old = oldStart
+    var new = newStart
+    var rows: [Row] = []
+    for line in lines {
+      let text = String(line.dropFirst())
+      switch line.first ?? " " {
+      case "+":
+        rows.append(Row(kind: .added, number: new, text: text))
+        new = new.map { $0 + 1 }
+      case "-":
+        rows.append(Row(kind: .removed, number: old, text: text))
+        old = old.map { $0 + 1 }
+      case "\\":
+        // "\ No newline at end of file".
+        continue
+      default:
+        rows.append(Row(kind: .context, number: new, text: text))
+        old = old.map { $0 + 1 }
+        new = new.map { $0 + 1 }
+      }
+    }
+    return rows
+  }
+
+  static let maxInputLines = 200
+
+  /// The change an Edit/Write call asks for, read from its input: old text
+  /// removed, new text added. No line numbers; the result's patch has those.
+  static func parse(name: String, input: JSONValue?) -> (hunks: [ClaudeDiffHunk], isTruncated: Bool) {
+    var edits: [(old: String, new: String)] = []
+    switch name {
+    case "Edit":
+      edits = [(input?["old_string"]?.stringValue ?? "", input?["new_string"]?.stringValue ?? "")]
+    case "MultiEdit":
+      if case .array(let list) = input?["edits"] {
+        edits = list.map { ($0["old_string"]?.stringValue ?? "", $0["new_string"]?.stringValue ?? "") }
+      }
+    case "Write":
+      edits = [("", input?["content"]?.stringValue ?? "")]
+    default:
+      break
+    }
+    var hunks: [ClaudeDiffHunk] = []
+    var budget = maxInputLines
+    var isTruncated = false
+    for edit in edits {
+      var lines = split(edit.old).map { "-" + $0 } + split(edit.new).map { "+" + $0 }
+      guard !lines.isEmpty else { continue }
+      if lines.count > budget {
+        lines = Array(lines.prefix(budget))
+        isTruncated = true
+      }
+      budget -= lines.count
+      if !lines.isEmpty { hunks.append(ClaudeDiffHunk(lines: lines)) }
+    }
+    return (hunks, isTruncated)
+  }
+
+  private static func split(_ text: String) -> [String] {
+    guard !text.isEmpty else { return [] }
+    var lines = text.components(separatedBy: "\n")
+    if lines.last == "" { lines.removeLast() }
+    return lines
+  }
+}
+
+/// One `TodoWrite` entry.
+public struct ClaudeTodo: Equatable, Sendable {
+  public enum Status: String, Equatable, Sendable {
+    case pending
+    case inProgress = "in_progress"
+    case completed
+  }
+
+  public var content: String
+  public var status: Status
+
+  public init(content: String, status: Status) {
+    self.content = content
+    self.status = status
+  }
+
+  static func parse(_ input: JSONValue?) -> [ClaudeTodo] {
+    guard case .array(let todos) = input?["todos"] else { return [] }
+    return todos.compactMap { value in
+      guard let content = value["content"]?.stringValue else { return nil }
+      let status = value["status"]?.stringValue.flatMap(Status.init(rawValue:)) ?? .pending
+      return ClaudeTodo(content: content, status: status)
+    }
   }
 }
 
@@ -381,6 +548,10 @@ public struct ClaudeTranscript: Equatable, Sendable {
           }
           call.status = block.isError == true ? .failed : .succeeded
           call.result = block.content
+          if let patch = line.toolUseResult?.structuredPatch, !patch.isEmpty {
+            call.diff = patch
+            call.isDiffTruncated = line.toolUseResult?.truncated == true
+          }
           items[index] = .tool(call)
         case "text":
           if let text = block.text, let shown = Self.displayPrompt(text) {
@@ -418,11 +589,13 @@ public struct ClaudeTranscript: Equatable, Sendable {
         let name = block.name ?? "Tool"
         toolIndex[toolID] = items.count
         let questions = name == "AskUserQuestion" ? ClaudeQuestion.parse(block.input) : []
+        let diff = ClaudeDiffHunk.parse(name: name, input: block.input)
         items.append(
           .tool(
             ClaudeToolCall(
               id: toolID, name: name, summary: Self.summary(name: name, input: block.input), status: .running,
-              questions: questions)))
+              questions: questions, diff: diff.hunks, isDiffTruncated: diff.isTruncated,
+              todos: name == "TodoWrite" ? ClaudeTodo.parse(block.input) : [])))
       default:
         break
       }
@@ -443,9 +616,14 @@ public struct ClaudeTranscript: Equatable, Sendable {
       case "Task", "Agent": string("description")
       case "AskUserQuestion": input?["questions"].flatMap { Self.firstQuestion($0) }
       case "ExitPlanMode": "Plan ready for review"
+      case "TodoWrite": todoSummary(ClaudeTodo.parse(input))
       default: nil
       }
     return (value ?? "").replacingOccurrences(of: "\n", with: " ")
+  }
+
+  private static func todoSummary(_ todos: [ClaudeTodo]) -> String {
+    "\(todos.count(where: { $0.status == .completed })) of \(todos.count) done"
   }
 
   private static func firstQuestion(_ value: JSONValue) -> String? {
