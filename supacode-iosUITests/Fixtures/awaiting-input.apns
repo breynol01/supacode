@@ -1,0 +1,12 @@
+{
+  "Simulator Target Bundle": "com.example.supacode-remote",
+  "aps": {
+    "alert": { "title": "Claude Code is waiting for you", "body": "demo-repo › feature-x" },
+    "sound": "default"
+  },
+  "supacode": {
+    "kind": "awaitingInput",
+    "worktreeID": "%2Ffake%2Fdemo-repo%2Ffeature-x%2F",
+    "surfaceID": "T-AGENT"
+  }
+}
