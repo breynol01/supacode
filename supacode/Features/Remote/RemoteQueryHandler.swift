@@ -41,12 +41,14 @@ enum RemoteQueryHandler {
   ) {
     switch resource {
     case RemoteProtocol.Query.snapshot:
+      @Shared(.appStorage("worktreeRowHideSubtitleOnMatch")) var hideSubtitleOnMatch = true
       let snapshot = RemoteSnapshotBuilder.build(
         repositories: store.repositories,
         presence: store.agentPresence,
         layout: { terminalManager.layoutState(for: $0)?.layout },
         hostName: computerName,
-        now: Date()
+        now: Date(),
+        hideSubtitleOnMatch: hideSubtitleOnMatch
       )
       reply(clientFD: clientFD, encoding: snapshot)
 
