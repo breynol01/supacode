@@ -456,6 +456,18 @@ struct RemoteAppFeatureTests {
     }
   }
 
+  @Test func commandTitledTabsGetAShortName() {
+    let side = "node '/Users/me/Documents/claude-mods/sidebar/bin/sidebar-watch.mjs' '/Users/me/.claude/sidebar/s.json'"
+    #expect(RemoteTab.displayTitle(title: side, view: nil) == "sidebar-watch")
+    #expect(RemoteTab.displayTitle(title: side, view: .claudeSidebar) == "Side panel")
+    #expect(RemoteTab.displayTitle(title: "/usr/local/bin/htop -d 5", view: nil) == "htop")
+    #expect(RemoteTab.displayTitle(title: "python3 scripts/serve.py --port 8000", view: nil) == "serve")
+    #expect(RemoteTab.displayTitle(title: "Claude Code", view: nil) == "Claude Code")
+    #expect(RemoteTab.displayTitle(title: "  ", view: nil) == "Terminal")
+    // Unknown view kinds aren't drawn natively, so they keep their own name.
+    #expect(RemoteTab.displayTitle(title: "zsh", view: RemoteTabView(rawValue: "future")) == "zsh")
+  }
+
   @Test func pagerKeepsAClosedTabUntilYouMoveOn() {
     var pager = WorktreePagerFeature.State(
       worktreeID: Self.worktreeID, worktreeName: "feature", pages: [Self.claudeTab, Self.tab], selection: "S1")

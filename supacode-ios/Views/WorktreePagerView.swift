@@ -36,8 +36,7 @@ struct WorktreePagerView: View {
 
   private var title: String {
     if let chat = store.live?.chat { return chat.title }
-    let name = store.selectedTab?.title ?? ""
-    return name.isEmpty ? store.worktreeName : name
+    return store.selectedTab?.displayTitle ?? store.worktreeName
   }
 
   @ViewBuilder
@@ -117,9 +116,7 @@ struct WorktreePagerView: View {
     }
   }
 
-  static func label(_ tab: RemoteTab) -> String {
-    tab.title.isEmpty ? "Terminal" : tab.title
-  }
+  static func label(_ tab: RemoteTab) -> String { tab.displayTitle }
 
   static func icon(_ tab: RemoteTab, mode: WorktreePagerFeature.PageMode) -> String {
     switch mode {
