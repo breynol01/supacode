@@ -67,6 +67,13 @@ struct RemoteAppFeature {
       return snapshot?.repositories.lazy.flatMap(\.worktrees).first { $0.id == selectedWorktreeID }
     }
 
+    /// When the data on screen was last fetched, while connected; nil otherwise
+    /// (the root's bottom bar shows "Offline" instead).
+    var freshness: Date? {
+      guard case .connected = connection else { return nil }
+      return lastUpdated
+    }
+
     var attentionCount: Int {
       snapshot?.repositories.flatMap(\.worktrees).filter(\.needsAttention).count ?? 0
     }
