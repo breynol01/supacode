@@ -19,7 +19,10 @@ extension RemoteCommand {
         from the previous call); without it, the newest few hundred. `screen` \
         is the tab's visible screen text, for the live mode and choice prompts. \
         `plan` is the plan file's Markdown while a plan-approval prompt shows. \
-        `attachments` are the files sent with `supacode remote send`.
+        `attachments` are the files sent with `supacode remote send`. With \
+        --follow the command keeps running and prints another JSON line each \
+        time the transcript, screen, status or attachments change (`screen` \
+        and `attachments` only when they did), and a blank line as a heartbeat.
         """
     )
 
@@ -29,6 +32,16 @@ extension RemoteCommand {
     @Option(name: .long, help: "Byte offset returned by the previous call.")
     var since: Int?
 
+    @Flag(name: .long, help: "Keep running and print a JSON line on every change.")
+    var follow = false
+
+    // Hidden: the follow tests shorten these; the phone never passes them.
+    @Option(name: .long, help: .hidden)
+    var heartbeat: Double = ClaudeFollower.heartbeatInterval
+
+    @Option(name: .long, help: .hidden)
+    var lifetime: Double = ClaudeFollower.maxLifetime
+
     @OptionGroup var timeoutOption: TimeoutOption
 
     func validate() throws {
@@ -37,31 +50,18 @@ extension RemoteCommand {
     }
 
     func run() throws {
-      var output: [String: Any] = [:]
-      var transcript: URL?
-      if let session = ClaudeSessionFinder.session(surfaceID: surface) {
-        output["sessionID"] = session.sessionID
-        output["status"] = session.status
-        if let path = ClaudeSessionFinder.transcriptPath(sessionID: session.sessionID) {
-          transcript = path
-          let chunk = ClaudeTranscriptReader.read(path: path, since: since)
-          output["offset"] = chunk.offset
-          output["lines"] = chunk.lines
-        }
-      }
-      if let attach = try? ZmxSession.fetch(surface: surface, timeout: timeoutOption.timeout) {
-        let screen = attach.screen()
-        output["screen"] = screen
-        if let plan = ClaudePlanReader.plan(screen: screen, transcript: transcript) { output["plan"] = plan }
-      }
-      // Fork (remote send): files sent to this tab's chat, oldest first.
-      if let surfaceID = UUID(uuidString: surface) {
-        let attachments = RemoteOutbox().attachments(surfaceID: surfaceID)
-        if !attachments.isEmpty { output["attachments"] = attachments }
-      }
-      let data = try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])
-      FileHandle.standardOutput.write(data)
-      FileHandle.standardOutput.write(Data("\n".utf8))
+      var follower = ClaudeFollower(
+        surface: surface,
+        timeout: timeoutOption.timeout,
+        offset: since,
+        heartbeatInterval: heartbeat,
+        maxLifetime: lifetime
+      )
+      follower.refresh()
+      let first = follower.frame() ?? [:]
+      try follower.write(first)
+      guard follow else { return }
+      try follower.run()
     }
   }
 
@@ -105,6 +105,174 @@ extension RemoteCommand {
       } else if let key {
         try session.send(key.bytes)
       }
+    }
+  }
+}
+
+// MARK: - Follow.
+
+/// Builds `remote claude` frames: the first is the whole session, later ones
+/// only what changed since the last frame written.
+nonisolated struct ClaudeFollower {
+  /// How often the transcript is checked (one `fstat`), and the screen too
+  /// while either keeps changing.
+  static let interval: TimeInterval = 0.25
+  /// How often the screen is read (a `zmx` run) once nothing has changed for
+  /// `idleAfter`. A new transcript line ends the idle spell at once.
+  static let idleScreenInterval: TimeInterval = 1
+  static let idleAfter: TimeInterval = 5
+  /// How often the session, attachments and a lost zmx session are looked up.
+  static let refreshInterval: TimeInterval = 1.5
+  /// A blank line this often makes a closed channel surface as a failed write.
+  static let heartbeatInterval: TimeInterval = 10
+  /// A follower whose channel never closes must not outlive the phone for
+  /// long: it exits cleanly and the phone starts a new one.
+  static let maxLifetime: TimeInterval = 300
+
+  let surface: String
+  let timeout: Int
+  var offset: Int?
+  let heartbeatInterval: TimeInterval
+  let maxLifetime: TimeInterval
+
+  private var session: ClaudeSessionFinder.Session?
+  private var lastSessionID: String?
+  private var transcript: URL?
+  private var zmx: ZmxSession?
+  private var screen: [String]?
+  private var attachments: [[String: Any]] = []
+  private var written: Written?
+
+  private struct Written {
+    var sessionID: String?
+    var status: String?
+    var screen: [String]
+    var attachmentCount: Int
+  }
+
+  init(surface: String, timeout: Int, offset: Int?, heartbeatInterval: TimeInterval, maxLifetime: TimeInterval) {
+    self.surface = surface
+    self.timeout = timeout
+    self.offset = offset
+    self.heartbeatInterval = heartbeatInterval
+    self.maxLifetime = maxLifetime
+  }
+
+  /// Looks up what's too costly to check on every tick.
+  mutating func refresh() {
+    let found = ClaudeSessionFinder.session(surfaceID: surface)
+    if let found {
+      if found.sessionID != lastSessionID {
+        // A new transcript (`/clear`, a restart): read it from its tail. The
+        // caller's --since only applies to the session it started with.
+        if lastSessionID != nil { offset = nil }
+        lastSessionID = found.sessionID
+        transcript = nil
+      }
+      if transcript == nil { transcript = ClaudeSessionFinder.transcriptPath(sessionID: found.sessionID) }
+    } else {
+      transcript = nil
+    }
+    session = found
+    if zmx == nil { zmx = try? ZmxSession.fetch(surface: surface, timeout: timeout) }
+    // Fork (remote send): files sent to this tab's chat, oldest first.
+    if let surfaceID = UUID(uuidString: surface) {
+      attachments = RemoteOutbox().attachments(surfaceID: surfaceID)
+    }
+  }
+
+  /// The next frame, or nil when nothing changed since the last one.
+  mutating func frame(readingScreen: Bool = true) -> [String: Any]? {
+    var output: [String: Any] = [:]
+    var changed = written == nil
+    if let session {
+      output["sessionID"] = session.sessionID
+      output["status"] = session.status
+      if let transcript {
+        let chunk = ClaudeTranscriptReader.read(path: transcript, since: offset)
+        offset = chunk.offset
+        output["offset"] = chunk.offset
+        output["lines"] = chunk.lines
+        if !chunk.lines.isEmpty { changed = true }
+      }
+    }
+    if session?.sessionID != written?.sessionID || session?.status != written?.status { changed = true }
+    if readingScreen || changed {
+      screen = zmx?.screen()
+      // An empty screen can be a closed tab or a zmx session that moved.
+      if screen?.isEmpty == true { zmx = nil }
+    }
+    if written == nil ? screen != nil : (screen ?? []) != written?.screen {
+      output["screen"] = screen ?? []
+      if let plan = ClaudePlanReader.plan(screen: screen ?? [], transcript: transcript) { output["plan"] = plan }
+      changed = true
+    }
+    if written == nil ? !attachments.isEmpty : attachments.count != written?.attachmentCount {
+      output["attachments"] = attachments
+      changed = true
+    }
+    guard changed else { return nil }
+    written = Written(
+      sessionID: session?.sessionID,
+      status: session?.status,
+      screen: screen ?? [],
+      attachmentCount: attachments.count
+    )
+    return output
+  }
+
+  func write(_ frame: [String: Any]) throws {
+    var data = try JSONSerialization.data(withJSONObject: frame, options: [.sortedKeys])
+    data.append(0x0A)
+    try Self.write(data)
+  }
+
+  /// Runs until the reader goes away or `maxLifetime` passes.
+  mutating func run() throws {
+    // A closed channel must end the loop as a failed write, not kill it mid-frame.
+    signal(SIGPIPE, SIG_IGN)
+    let started = Date()
+    var lastChange = started
+    var lastWrite = started
+    var lastRefresh = started
+    var lastScreen = started
+    while Date().timeIntervalSince(started) < maxLifetime {
+      usleep(useconds_t(Self.interval * 1_000_000))
+      let now = Date()
+      if now.timeIntervalSince(lastRefresh) >= Self.refreshInterval {
+        refresh()
+        lastRefresh = now
+      }
+      let readingScreen =
+        now.timeIntervalSince(lastChange) < Self.idleAfter
+        || now.timeIntervalSince(lastScreen) >= Self.idleScreenInterval
+      if readingScreen { lastScreen = now }
+      do {
+        if let frame = frame(readingScreen: readingScreen) {
+          try write(frame)
+          lastChange = now
+          lastWrite = now
+        } else if now.timeIntervalSince(lastWrite) >= heartbeatInterval {
+          try Self.write(Data([0x0A]))
+          lastWrite = now
+        }
+      } catch is ReaderGone {
+        return
+      }
+    }
+  }
+
+  private struct ReaderGone: Error {}
+
+  private static func write(_ data: Data) throws {
+    var remaining = data[...]
+    while !remaining.isEmpty {
+      let count = remaining.withUnsafeBytes { Darwin.write(STDOUT_FILENO, $0.baseAddress, $0.count) }
+      if count < 0 {
+        if errno == EINTR { continue }
+        throw ReaderGone()
+      }
+      remaining = remaining.dropFirst(count)
     }
   }
 }
