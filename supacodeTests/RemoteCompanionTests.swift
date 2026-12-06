@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import SupacodeRemoteKit
+import SupacodeSettingsShared
 import Testing
 
 @testable import supacode
@@ -54,6 +55,14 @@ struct RemoteCompanionTests {
     #expect(!tooSoon)
     #expect(otherSurface)
     #expect(afterWindow)
+  }
+
+  /// The companion resolves agent marks by name from the shared catalog.
+  @Test func remoteAgentMarkNamesMatchTheMacAssets() {
+    for agent in SkillAgent.allCases {
+      let remote = RemoteAgent(agent: agent.rawValue, displayName: agent.displayName, activity: .idle)
+      #expect(remote.markAssetName == agent.assetName)
+    }
   }
 
   @Test func headlinePicksTheMostUrgentActivity() {

@@ -138,6 +138,8 @@ enum UITestMode {
                 )
               ]
             ),
+            // Listed last and idle: the Pinned section still puts it above Active.
+            Self.worktree(name: "pinned-z", status: .pinned, tabs: [Self.tab(id: "T-PINNED", title: "notes")]),
           ]
         )
       ]

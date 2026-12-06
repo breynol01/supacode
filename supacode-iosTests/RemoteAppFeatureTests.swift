@@ -200,6 +200,55 @@ struct RemoteAppFeatureTests {
     #expect(Self.worktree("old", status: .archived, agents: [.awaitingInput]).isActive == false)
   }
 
+  @Test func agentMarkAndSpokenStatusFollowActivity() {
+    let claude = RemoteAgent(agent: "claude", displayName: "Claude Code", activity: .awaitingInput)
+    #expect(claude.markAssetName == "claude-code-mark")
+    #expect(RemoteAgent(agent: "codex", displayName: "Codex", activity: .busy).markAssetName == "codex-mark")
+    #expect(claude.spokenStatus == "Claude Code, needs your attention")
+
+    let waiting = Self.worktree("waiting", agents: [.awaitingInput])
+    #expect(waiting.spokenAgentStatus == "Claude Code, needs your attention")
+    #expect(waiting.showsAttentionDot)
+    let busy = Self.worktree("busy", agents: [.busy, .busy])
+    #expect(busy.spokenAgentStatus == "Claude Code, working")
+    #expect(!busy.showsAttentionDot)
+    let mixed = Self.worktree("mixed", agents: [.error, .compacting, .idle])
+    #expect(
+      mixed.spokenAgentStatus
+        == "Claude Code, stopped on an error, needs your attention; Claude Code, compacting context; Claude Code, idle"
+    )
+    #expect(mixed.showsAttentionDot)
+    let errored = Self.worktree("errored", hasError: true)
+    #expect(errored.spokenAgentStatus == "Error, needs your attention")
+    #expect(errored.showsAttentionDot)
+    #expect(Self.worktree("plain").spokenAgentStatus == nil)
+    #expect(!Self.worktree("plain").showsAttentionDot)
+  }
+
+  @Test func pinnedWorktreesLeaveActiveAndTheirRepo() {
+    var state = RemoteAppFeature.State()
+    state.snapshot = RemoteSnapshot(
+      hostName: "Test Mac",
+      generatedAt: Date(timeIntervalSince1970: 0),
+      repositories: [
+        RemoteRepository(
+          id: "%2Fa", name: "a", path: "/a", remoteHost: nil, isGitRepository: true,
+          worktrees: [
+            Self.worktree("main", status: .main),
+            Self.worktree("plain"),
+            Self.worktree("zulu", status: .pinned),
+            Self.worktree("busy", agents: [.busy]),
+            Self.worktree("Alpha", status: .pinned, agents: [.awaitingInput]),
+          ]
+        )
+      ]
+    )
+    #expect(state.pinnedWorktrees.map(\.worktree.name) == ["Alpha", "zulu"])
+    #expect(state.pinnedWorktrees.map(\.repositoryName) == ["a", "a"])
+    #expect(state.activeWorktrees.map(\.worktree.name) == ["busy"])
+    #expect(state.visibleRepositories.map { $0.worktrees.map(\.name) } == [["main", "plain"]])
+  }
+
   @Test func activeWorktreesSortByUrgencyThenNameAndLeaveTheirRepo() {
     var state = RemoteAppFeature.State()
     state.snapshot = RemoteSnapshot(
@@ -218,7 +267,7 @@ struct RemoteAppFeatureTests {
           id: "%2Fb", name: "b", path: "/b", remoteHost: nil, isGitRepository: true,
           worktrees: [
             Self.worktree("alpha", agents: [.idle]),
-            Self.worktree("gamma", status: .pinned, agents: [.awaitingInput]),
+            Self.worktree("gamma", agents: [.awaitingInput]),
           ]
         ),
       ]

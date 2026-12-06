@@ -13,11 +13,11 @@ struct RemoteAppFeature {
     var id: String { surfaceID }
   }
 
-  /// A row in the Active section; keeps its repository name for the caption.
-  struct ActiveWorktree: Equatable, Identifiable, Sendable {
+  /// A row hoisted into the Pinned or Active section; keeps its repository
+  /// name for the caption.
+  struct HoistedWorktree: Equatable, Identifiable, Sendable {
     var repositoryName: String
     var worktree: RemoteWorktree
-    var rank: Int
     var id: String { worktree.id }
   }
 
@@ -58,32 +58,45 @@ struct RemoteAppFeature {
     /// through a `@Bindable` store would go through its deprecated setter.
     var hostConfig: HostConfig { host }
 
-    /// Repository sections, minus worktrees hoisted into `activeWorktrees`.
+    /// Repository sections, minus worktrees hoisted into `pinnedWorktrees`
+    /// and `activeWorktrees`.
     var visibleRepositories: [RemoteRepository] {
       guard let snapshot else { return [] }
       return snapshot.repositories.map { repository in
         var repository = repository
         repository.worktrees = repository.worktrees.filter {
-          !$0.isActive && (showArchived || $0.status != .archived)
+          $0.status != .pinned && !$0.isActive && (showArchived || $0.status != .archived)
         }
         return repository
       }
     }
 
+    /// The Pinned section, above Active as on the Mac sidebar: across
+    /// repositories, by name. A pinned worktree stays here even while active.
+    var pinnedWorktrees: [HoistedWorktree] {
+      hoisted { $0.status == .pinned ? 0 : nil }
+    }
+
     /// The Active section, as on the Mac sidebar: across repositories, most
     /// urgent first, then by name.
-    var activeWorktrees: [ActiveWorktree] {
+    var activeWorktrees: [HoistedWorktree] {
+      hoisted { $0.status == .pinned ? nil : $0.activityRank }
+    }
+
+    /// Worktrees `rank` keeps, lowest rank first, then by name.
+    private func hoisted(rank: (RemoteWorktree) -> Int?) -> [HoistedWorktree] {
       guard let snapshot else { return [] }
       return snapshot.repositories
         .flatMap { repository in
           repository.worktrees.compactMap { worktree in
-            worktree.activityRank.map { ActiveWorktree(repositoryName: repository.name, worktree: worktree, rank: $0) }
+            rank(worktree).map { (rank: $0, row: HoistedWorktree(repositoryName: repository.name, worktree: worktree)) }
           }
         }
         .sorted {
-          ($0.rank, $0.worktree.name.lowercased(), $0.worktree.id)
-            < ($1.rank, $1.worktree.name.lowercased(), $1.worktree.id)
+          ($0.rank, $0.row.worktree.name.lowercased(), $0.row.worktree.id)
+            < ($1.rank, $1.row.worktree.name.lowercased(), $1.row.worktree.id)
         }
+        .map(\.row)
     }
 
     var selectedWorktree: RemoteWorktree? {

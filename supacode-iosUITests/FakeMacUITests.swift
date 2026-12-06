@@ -4,8 +4,9 @@ import XCTest
 /// `supacode-ios/App/UITestSupport.swift`). Deterministic: no SSH, no Mac.
 ///
 /// Fake fixture: repository `demo-repo` with worktrees `main` (tab `zsh`),
-/// `working-y` (tabs `shell`, then `Busy Agent` with a working agent) and
-/// `feature-x` (tab `Claude Code`, agent waiting for input).
+/// `working-y` (tabs `shell`, then `Busy Agent` with a working agent),
+/// `feature-x` (tab `Claude Code`, agent waiting for input) and the pinned,
+/// idle `pinned-z` (tab `notes`).
 @MainActor
 final class FakeMacUITests: XCTestCase {
   private var app: XCUIApplication!
@@ -18,9 +19,36 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["main"].waitForExistence(timeout: 10), "snapshot never loaded")
   }
 
-  func testListShowsWorktreesAndAgentStatus() {
+  /// Agent state is the Mac's indicators (agent mark, attention dot), not a
+  /// text line; VoiceOver still hears it from the indicators' label.
+  func testListShowsAgentIndicatorsInsteadOfStatusText() {
     XCTAssertTrue(app.staticTexts["feature-x"].exists)
-    XCTAssertTrue(app.staticTexts["demo-repo · Claude Code is waiting for you"].exists)
+    XCTAssertTrue(app.staticTexts["demo-repo · 2 tabs"].exists, "working-y's caption should be repo and tabs")
+    let statusText = NSPredicate(
+      format: "label CONTAINS 'is waiting for you' OR label CONTAINS 'is working' OR label CONTAINS 'hit an error'")
+    XCTAssertEqual(app.staticTexts.matching(statusText).count, 0, "the status text line should be gone")
+
+    let waiting = app.descendants(matching: .any)["agent-status-feature-x"]
+    XCTAssertTrue(waiting.exists, "no agent indicators on feature-x")
+    XCTAssertEqual(waiting.label, "Claude Code, needs your attention")
+    let working = app.descendants(matching: .any)["agent-status-working-y"]
+    XCTAssertTrue(working.exists, "no agent indicators on working-y")
+    XCTAssertEqual(working.label, "Claude Code, working")
+    // The busy title shimmers but is still one readable label.
+    XCTAssertEqual(app.staticTexts.matching(identifier: "working-y").count, 1)
+    XCTAssertFalse(app.descendants(matching: .any)["agent-status-main"].exists)
+    XCTAssertFalse(app.descendants(matching: .any)["agent-status-pinned-z"].exists)
+  }
+
+  /// Pinned sits above Active, as on the Mac, even when the pinned worktree is idle.
+  func testPinnedSectionIsAboveActive() {
+    let pinnedHeader = app.staticTexts["pinned-section"]
+    XCTAssertTrue(pinnedHeader.exists, "no Pinned section")
+    let pinned = app.staticTexts["pinned-z"]
+    let active = app.staticTexts["active-section"]
+    XCTAssertTrue(pinned.exists)
+    XCTAssertLessThan(pinnedHeader.frame.minY, pinned.frame.minY)
+    XCTAssertLessThan(pinned.frame.minY, active.frame.minY, "pinned rows should sit above the Active section")
   }
 
   /// Active worktrees float into a top section, most urgent first; idle ones
