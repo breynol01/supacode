@@ -69,6 +69,13 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **The dial fills when a row's terminal attaches.** Rows not opened since launch stay blank until clicked. A 30s `refreshInterval` was tried and reverted at Benjamin's call; filling unopened rows isn't wanted.
 - PR https://github.com/breynol01/supacode/pull/48 was merged into `main` by mistake (a stale memory note said fork PRs target `main`). `main` was reset to 3fe6257d and the work moved to the fork branch.
 
+## 2026-12-05: remote pager and native /side
+- Added `fork/remote-pager` on top of `fork/shared-sidebar`: one tap to a worktree's only Claude tab, swipe across its tabs, `/side` drawn natively, push taps land on their tab. QA passed on Benjamin's iPhone.
+- **The push already carried the surface.** The "wrong spot" bug was two fighting covers and a pending open that never expired, not the Mac payload.
+- **Native over reflow:** `/side` is structured JSON behind the scenes, so the mod publishes a descriptor and the phone reads the JSON. Reflowing the ANSI box art was rejected.
+- **"Updated N sec ago"** shows on the worktree list and each worktree's tab list, not inside the pager (Benjamin's call).
+- Next: make the chat page copy the Claude iOS chat UX, https://github.com/breynol01/supacode/issues/52.
+
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).
