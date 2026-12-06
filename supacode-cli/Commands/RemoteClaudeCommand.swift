@@ -14,11 +14,12 @@ extension RemoteCommand {
       commandName: "claude",
       abstract: "Print the Claude Code session running in a tab, as JSON.",
       discussion: """
-        Prints {sessionID, status, offset, lines, screen, plan}. `lines` are the \
+        Prints {sessionID, status, offset, lines, screen, plan, attachments}. `lines` are the \
         session transcript's renderable JSONL lines after --since (a byte offset \
         from the previous call); without it, the newest few hundred. `screen` \
         is the tab's visible screen text, for the live mode and choice prompts. \
-        `plan` is the plan file's Markdown while a plan-approval prompt shows.
+        `plan` is the plan file's Markdown while a plan-approval prompt shows. \
+        `attachments` are the files sent with `supacode remote send`.
         """
     )
 
@@ -52,6 +53,11 @@ extension RemoteCommand {
         let screen = attach.screen()
         output["screen"] = screen
         if let plan = ClaudePlanReader.plan(screen: screen, transcript: transcript) { output["plan"] = plan }
+      }
+      // Fork (remote send): files sent to this tab's chat, oldest first.
+      if let surfaceID = UUID(uuidString: surface) {
+        let attachments = RemoteOutbox().attachments(surfaceID: surfaceID)
+        if !attachments.isEmpty { output["attachments"] = attachments }
       }
       let data = try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])
       FileHandle.standardOutput.write(data)
