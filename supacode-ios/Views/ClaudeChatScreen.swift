@@ -26,7 +26,17 @@ struct ClaudeChatContent: View {
               )
             }
             ForEach(store.transcript.items) { item in
-              ChatRow(item: item)
+              if case .attachment(let attachment) = item {
+                AttachmentCard(
+                  attachment: attachment,
+                  preview: store.previews[attachment.id],
+                  isOpening: store.openingAttachments.contains(attachment.id),
+                  open: { store.send(.attachmentTapped(attachment.id)) }
+                )
+                .onAppear { store.send(.attachmentAppeared(attachment.id)) }
+              } else {
+                ChatRow(item: item)
+              }
             }
             if let pending = store.pendingPrompt {
               UserBubble(text: pending).opacity(0.5)
@@ -68,6 +78,9 @@ struct ClaudeChatContent: View {
       .onChange(of: store.screen.choices.isEmpty) { _, noQuestion in
         // A question needs taps, not typing; the keyboard would squeeze the card.
         if !noQuestion, store.freeTextChoice == nil { composerFocused = false }
+      }
+      .fullScreenCover(item: $store.viewer) { viewer in
+        AttachmentViewerScreen(viewer: viewer)
       }
       .sheet(isPresented: $store.isShowingPlan) {
         PlanSheet(plan: store.plan ?? "", choices: store.screen.choices, choose: choose)
@@ -250,6 +263,9 @@ private struct ChatRow: View {
         Text("Conversation compacted").font(.caption).foregroundStyle(.secondary).fixedSize()
         VStack { Divider() }
       }
+    case .attachment:
+      // Drawn by `AttachmentCard`, which needs the store.
+      EmptyView()
     }
   }
 }
