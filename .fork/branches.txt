@@ -15,3 +15,4 @@ fork/sidebar-groups
 fork/remote-companion
 fork/shared-sidebar
 fork/remote-pager
+fork/remote-send
