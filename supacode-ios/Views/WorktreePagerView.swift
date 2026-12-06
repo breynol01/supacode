@@ -62,7 +62,7 @@ struct WorktreePagerView: View {
           ForEach(store.pages) { tab in
             let isSelected = tab.surfaceID == store.selection
             Button {
-              withAnimation { store.selection = tab.surfaceID }
+              withAnimation { _ = store.send(.pageTapped(tab.surfaceID)) }
             } label: {
               Label(Self.label(tab), systemImage: Self.icon(tab, mode: store.state.mode(for: tab)))
                 .font(.caption)
@@ -139,6 +139,7 @@ private struct PagePlaceholder: View {
         Image(systemName: tab.view?.isSupported == true ? "sidebar.right" : "terminal")
           .font(.largeTitle)
           .foregroundStyle(.secondary)
+          .accessibilityHidden(true)
       }
       Text(WorktreePagerView.label(tab)).font(.headline)
     }
