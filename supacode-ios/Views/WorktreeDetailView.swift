@@ -139,7 +139,7 @@ struct TabRow: View {
       Image(systemName: tab.kind == .browser ? "globe" : tab.view?.isSupported == true ? "sidebar.right" : "terminal")
         .foregroundStyle(.secondary)
       VStack(alignment: .leading) {
-        Text(tab.title.isEmpty ? "Terminal" : tab.title)
+        Text(tab.displayTitle)
           .foregroundStyle(.primary)
           .lineLimit(1)
         if let agent = tab.agents.first {
