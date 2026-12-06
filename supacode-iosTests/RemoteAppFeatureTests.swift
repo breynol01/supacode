@@ -113,15 +113,18 @@ struct RemoteAppFeatureTests {
     await store.receive(\.commandFinished.success)
     // The first refresh races the Mac: no tab yet, so nothing opens.
     await store.receive(\.snapshotResponse.success)
-    #expect(store.state.terminal == nil)
+    #expect(store.state.pager == nil)
     await store.send(.refresh)
     // A tab started with `claude` opens as chat, even before its agent badge shows.
     await store.receive(\.snapshotResponse.success) {
       $0.pendingOpen = nil
       $0.pendingOpenAsChat = false
       $0.selectedWorktreeID = "%2Frepo%2Ffeature"
-      $0.chat = ClaudeChatFeature.State(surfaceID: Self.tab.surfaceID, tabTitle: "claude")
+      $0.pager = WorktreePagerFeature.State(
+        worktreeID: "%2Frepo%2Ffeature", worktreeName: "feature", pages: [Self.tab], selection: Self.tab.surfaceID,
+        forceChat: true)
     }
+    #expect(store.state.pager?.live == .chat(ClaudeChatFeature.State(surfaceID: Self.tab.surfaceID, tabTitle: "claude")))
   }
 
   @Test func pushTapOpensTheReportedSurface() async {
@@ -139,8 +142,11 @@ struct RemoteAppFeatureTests {
       kind: .awaitingInput, worktreeID: "%2Frepo%2Ffeature", surfaceID: Self.tab.surfaceID.lowercased())
     await store.send(.pushTapped(payload)) {
       $0.selectedWorktreeID = "%2Frepo%2Ffeature"
-      $0.terminal = .init(surfaceID: Self.tab.surfaceID, title: "claude")
+      $0.pager = WorktreePagerFeature.State(
+        worktreeID: "%2Frepo%2Ffeature", worktreeName: "feature", pages: [Self.tab], selection: Self.tab.surfaceID)
     }
+    // The push's lowercase surface ID resolves to the tab's own spelling.
+    #expect(store.state.pager?.selection == Self.tab.surfaceID)
   }
 
   @Test func archivedWorktreesAreHiddenUnlessRequested() {
@@ -332,18 +338,191 @@ struct RemoteAppFeatureTests {
   }
 
   @Test func claudeTabsOpenAsChatAndShellTabsAsTerminal() async {
-    let claudeTab = RemoteTab(
-      id: "T1", title: "Claude Code", kind: .terminal, isFocused: false, surfaceID: "S1",
-      agents: [RemoteAgent(agent: "claude", displayName: "Claude Code", activity: .busy)])
-    let store = TestStore(initialState: RemoteAppFeature.State()) { RemoteAppFeature() }
-    await store.send(.openTab(claudeTab)) {
-      $0.chat = ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "Claude Code")
+    var state = RemoteAppFeature.State()
+    state.snapshot = Self.snapshot(tabs: [Self.claudeTab, Self.tab])
+    let store = TestStore(initialState: state) { RemoteAppFeature() }
+    await store.send(.openTab(Self.claudeTab, worktreeID: Self.worktreeID)) {
+      $0.pager = WorktreePagerFeature.State(
+        worktreeID: Self.worktreeID, worktreeName: "feature", pages: [Self.claudeTab, Self.tab], selection: "S1")
     }
-    await store.send(.chat(.dismiss)) { $0.chat = nil }
+    #expect(store.state.pager?.live == .chat(ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "Claude Code")))
+    // Swiping to the shell drops the chat: only the page on screen is live.
+    await store.send(.pager(.presented(.binding(.set(\.selection, Self.tab.surfaceID))))) {
+      $0.pager?.selection = Self.tab.surfaceID
+      $0.pager?.live = nil
+    }
+    #expect(store.state.pager?.selectedMode == .terminal)
     store.exhaustivity = .off
-    await store.skipReceivedActions()
-    await store.send(.openTab(Self.tab)) {
-      $0.terminal = .init(surfaceID: Self.tab.surfaceID, title: Self.tab.title)
+    await store.send(.pager(.dismiss)) { $0.pager = nil }
+  }
+
+  // MARK: Pager.
+
+  nonisolated static let worktreeID = "%2Frepo%2Ffeature"
+
+  nonisolated static let claudeTab = RemoteTab(
+    id: "T1", title: "Claude Code", kind: .terminal, isFocused: false, surfaceID: "S1",
+    agents: [RemoteAgent(agent: "claude", displayName: "Claude Code", activity: .busy)])
+
+  nonisolated static let sideTab = RemoteTab(
+    id: "T2", title: "side", kind: .terminal, isFocused: false, surfaceID: "S2", agents: [], view: .claudeSidebar)
+
+  @Test func selectingAWorktreeWithOneClaudeTabOpensIt() async {
+    var state = RemoteAppFeature.State()
+    state.snapshot = Self.snapshot(tabs: [Self.tab, Self.claudeTab, Self.sideTab])
+    let store = TestStore(initialState: state) { RemoteAppFeature() }
+    await store.send(.selectWorktree(Self.worktreeID)) {
+      $0.selectedWorktreeID = Self.worktreeID
+      $0.pager = WorktreePagerFeature.State(
+        worktreeID: Self.worktreeID, worktreeName: "feature", pages: [Self.tab, Self.claudeTab, Self.sideTab],
+        selection: "S1")
+    }
+    // Pages keep the Mac's order, not activity order.
+    #expect(store.state.pager?.pages.map(\.surfaceID) == [Self.tab.surfaceID, "S1", "S2"])
+  }
+
+  @Test func selectingAWorktreeWithTwoClaudeTabsShowsItsTabs() async {
+    var second = Self.claudeTab
+    second.id = "T9"
+    second.surfaceID = "S9"
+    var state = RemoteAppFeature.State()
+    state.snapshot = Self.snapshot(tabs: [Self.claudeTab, second])
+    let store = TestStore(initialState: state) { RemoteAppFeature() }
+    await store.send(.selectWorktree(Self.worktreeID)) {
+      $0.selectedWorktreeID = Self.worktreeID
+    }
+  }
+
+  @Test func pushWhileThePagerIsOpenRetargetsIt() async {
+    var state = RemoteAppFeature.State()
+    state.snapshot = Self.snapshot(tabs: [Self.claudeTab, Self.tab])
+    state.pager = WorktreePagerFeature.State(
+      worktreeID: Self.worktreeID, worktreeName: "feature", pages: [Self.claudeTab, Self.tab], selection: "S1")
+    let store = TestStore(initialState: state) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.snapshot = { _ in Self.snapshot(tabs: [Self.claudeTab, Self.tab]) }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+    let payload = RemotePushPayload(kind: .finished, worktreeID: Self.worktreeID, surfaceID: Self.tab.surfaceID)
+    await store.send(.pushTapped(payload)) {
+      $0.selectedWorktreeID = Self.worktreeID
+      $0.pager?.selection = Self.tab.surfaceID
+      $0.pager?.live = nil
+    }
+  }
+
+  @Test func pushForAClosedTabGivesUpAfterTwoSnapshots() async {
+    var state = RemoteAppFeature.State()
+    state.snapshot = Self.snapshot()
+    let store = TestStore(initialState: state) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.snapshot = { _ in Self.snapshot() }
+      $0.continuousClock = TestClock()
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+    let payload = RemotePushPayload(kind: .finished, worktreeID: Self.worktreeID, surfaceID: "GONE")
+    await store.send(.pushTapped(payload)) {
+      $0.pendingOpen = .surface(worktreeID: Self.worktreeID, surfaceID: "GONE")
+    }
+    await store.receive(\.snapshotResponse.success) { $0.pendingOpenMisses = 1 }
+    await store.send(.refresh)
+    await store.receive(\.snapshotResponse.success) {
+      $0.pendingOpen = nil
+      $0.banner = RemoteAppFeature.tabClosedMessage
+    }
+    #expect(store.state.pager == nil)
+    #expect(store.state.selectedWorktreeID == Self.worktreeID)
+  }
+
+  @Test func pushWithTheMacUnreachableTimesOut() async {
+    let clock = TestClock()
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.snapshot = { _ in throw RemoteConnectionError.authenticationRejected }
+      $0.continuousClock = clock
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+    await store.send(.pushTapped(RemotePushPayload(kind: .finished, worktreeID: nil, surfaceID: "S1")))
+    await clock.advance(by: RemoteAppFeature.pendingOpenTimeout)
+    await store.receive(\.pendingOpenExpired) {
+      $0.pendingOpen = nil
+      $0.banner = RemoteAppFeature.tabClosedMessage
+    }
+  }
+
+  @Test func pagerKeepsAClosedTabUntilYouMoveOn() {
+    var pager = WorktreePagerFeature.State(
+      worktreeID: Self.worktreeID, worktreeName: "feature", pages: [Self.claudeTab, Self.tab], selection: "S1")
+    pager.update(tabs: [Self.tab], worktreeName: "feature")
+    #expect(pager.selectionClosed)
+    #expect(pager.pages.map(\.surfaceID) == ["S1", Self.tab.surfaceID])
+    #expect(pager.live == nil)
+    pager.select(Self.tab.surfaceID)
+    #expect(!pager.selectionClosed)
+    #expect(pager.pages.map(\.surfaceID) == [Self.tab.surfaceID])
+  }
+
+  @Test func pagerPollsKeepAChatInPlace() {
+    var pager = WorktreePagerFeature.State(
+      worktreeID: Self.worktreeID, worktreeName: "feature", pages: [Self.claudeTab], selection: "S1")
+    pager.live?.modify(\.chat) { $0.draft = "half-typed" }
+    var renamed = Self.claudeTab
+    renamed.title = "Claude Code (busy)"
+    pager.update(tabs: [renamed, Self.sideTab], worktreeName: "feature")
+    #expect(pager.live?.chat?.draft == "half-typed")
+  }
+
+  @Test func sidePanelTabsGoLiveAsThePanelAndChatCanSwitchToTerminal() async {
+    let store = TestStore(
+      initialState: WorktreePagerFeature.State(
+        worktreeID: Self.worktreeID, worktreeName: "feature", pages: [Self.claudeTab, Self.sideTab],
+        selection: "S2")
+    ) { WorktreePagerFeature() }
+    #expect(store.state.live == .sidePanel(SidePanelFeature.State(surfaceID: "S2", title: "side")))
+    await store.send(.binding(.set(\.selection, "S1"))) {
+      $0.selection = "S1"
+      $0.live = .chat(ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "Claude Code"))
+    }
+    await store.send(.showTerminalTapped) {
+      $0.modeOverrides["S1"] = .terminal
+      $0.live = nil
+    }
+    await store.send(.showChatTapped) {
+      $0.modeOverrides["S1"] = .chat
+      $0.live = .chat(ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "Claude Code"))
+    }
+  }
+
+  @Test func sidePanelPollDecodesAndKeepsTheLastPanelOnFailure() async {
+    let fail = LockIsolated(false)
+    let commands = LockIsolated<[String]>([])
+    let panel = SidePanel(humans: [SidePanel.HumanTask(id: "h1", title: "Check", status: "pending")])
+    let store = TestStore(initialState: SidePanelFeature.State(surfaceID: "S2", title: "side")) {
+      SidePanelFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        if fail.value { throw RemoteConnectionError.authenticationRejected }
+        return String(decoding: try JSONEncoder().encode(panel), as: UTF8.self)
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    await store.send(.poll)
+    await store.receive(\.response.success) {
+      $0.hasLoaded = true
+      $0.panel = panel
+    }
+    #expect(commands.value == ["'supacode' 'remote' 'view' '--surface' 'S2'"])
+    fail.setValue(true)
+    await store.send(.poll)
+    await store.receive(\.response.failure) {
+      $0.error = RemoteConnectionError.authenticationRejected.localizedDescription
     }
   }
 
