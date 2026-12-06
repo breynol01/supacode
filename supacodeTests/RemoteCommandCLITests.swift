@@ -110,10 +110,109 @@ struct RemoteCommandCLITests {
     }
   }
 
+  @Test(.timeLimit(.minutes(3)))
+  func claudePassesACappedPatchOnlyToolUseResult() async throws {
+    let surfaceID = UUID().uuidString
+    let sessionID = UUID().uuidString
+    let configDirectory = URL(fileURLWithPath: "/tmp/supacode-claude-\(UUID().uuidString)")
+    let sessions = configDirectory.appending(path: "sessions")
+    let project = configDirectory.appending(path: "projects/-repo")
+    try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+    try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
+    // The CLI finds the session through a live process carrying the surface ID.
+    let agent = Process()
+    agent.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    agent.arguments = ["300"]
+    agent.environment = ["SUPACODE_SURFACE_ID": surfaceID]
+    try agent.run()
+    defer {
+      agent.terminate()
+      try? FileManager.default.removeItem(at: configDirectory)
+    }
+    let session: [String: Any] = ["pid": agent.processIdentifier, "sessionId": sessionID, "startedAt": 1]
+    try JSONSerialization.data(withJSONObject: session).write(to: sessions.appending(path: "1.json"))
+
+    func line(_ uuid: String, result: [String: Any]) -> [String: Any] {
+      [
+        "type": "user", "uuid": uuid, "toolUseResult": result,
+        "message": [
+          "role": "user",
+          "content": [["type": "tool_result", "tool_use_id": uuid, "content": "ok"]],
+        ],
+      ]
+    }
+    let longLine = "+" + String(repeating: "x", count: 600)
+    let transcript: [[String: Any]] = [
+      line(
+        "big",
+        result: [
+          "originalFile": "whole file",
+          "structuredPatch": [
+            [
+              "oldStart": 3, "oldLines": 0, "newStart": 3, "newLines": 300,
+              "lines": [longLine] + Array(repeating: "+a", count: 299),
+            ],
+            ["oldStart": 900, "newStart": 1200, "lines": Array(repeating: "-b", count: 200)],
+            ["oldStart": 2000, "newStart": 2100, "lines": ["+dropped"]],
+          ],
+        ]),
+      line(
+        "small",
+        result: [
+          "filePath": "/repo/a.swift",
+          "structuredPatch": [["oldStart": 1, "newStart": 1, "lines": ["-a", "+b"]]],
+        ]),
+      line("empty", result: ["structuredPatch": [[String: Any]]()]),
+      line("bash", result: ["stdout": "ok", "stderr": ""]),
+    ]
+    var jsonl = Data()
+    for entry in transcript {
+      jsonl.append(try JSONSerialization.data(withJSONObject: entry))
+      jsonl.append(0x0A)
+    }
+    try jsonl.write(to: project.appending(path: "\(sessionID).jsonl"))
+
+    try await withFixture(
+      reply: .command(succeeded: false, id: nil, error: "no tab"),
+      environment: ["CLAUDE_CONFIG_DIR": configDirectory.path(percentEncoded: false)]
+    ) { cli, _, _ in
+      let run = try await cli(["remote", "claude", "--surface", surfaceID])
+      #expect(run.exitCode == 0, "CLI failed: \(run.standardError)")
+      let output = try #require(
+        try JSONSerialization.jsonObject(with: Data(run.standardOutput.utf8)) as? [String: Any])
+      let lines = try #require(output["lines"] as? [[String: Any]])
+      try #require(lines.count == 4)
+
+      let big = try #require(lines[0]["toolUseResult"] as? [String: Any])
+      #expect(Set(big.keys) == ["structuredPatch", "truncated"])
+      #expect(big["truncated"] as? Bool == true)
+      let hunks = try #require(big["structuredPatch"] as? [[String: Any]])
+      try #require(hunks.count == 2)
+      #expect(Set(hunks[0].keys) == ["lines", "oldStart", "newStart"])
+      let first = try #require(hunks[0]["lines"] as? [String])
+      #expect(first.count == 300)
+      #expect(first[0] == String(longLine.prefix(500)) + "…")
+      #expect(first[1] == "+a")
+      #expect((hunks[1]["lines"] as? [String])?.count == 100)
+      #expect(hunks[1]["oldStart"] as? Int == 900)
+      #expect(hunks[1]["newStart"] as? Int == 1200)
+
+      let small = try #require(lines[1]["toolUseResult"] as? [String: Any])
+      #expect(Set(small.keys) == ["structuredPatch"])
+      let smallHunks = try #require(small["structuredPatch"] as? [[String: Any]])
+      #expect(smallHunks.count == 1)
+      #expect(smallHunks.first?["lines"] as? [String] == ["-a", "+b"])
+
+      #expect(lines[2]["toolUseResult"] == nil)
+      #expect(lines[3]["toolUseResult"] == nil)
+    }
+  }
+
   // MARK: - Fixture.
 
   private func withFixture(
     reply: Reply,
+    environment: [String: String] = [:],
     body: (
       _ cli: ([String]) async throws -> Run,
       _ resources: LockIsolated<[String]>,
@@ -142,13 +241,15 @@ struct RemoteCommandCLITests {
       try? FileManager.default.removeItem(atPath: directory)
     }
     try await body(
-      { try await Self.runCLI(arguments: $0, socketPath: socketPath) },
+      { try await Self.runCLI(arguments: $0, socketPath: socketPath, environment: environment) },
       resources,
       parameters
     )
   }
 
-  private static func runCLI(arguments: [String], socketPath: String) async throws -> Run {
+  private static func runCLI(
+    arguments: [String], socketPath: String, environment: [String: String]
+  ) async throws -> Run {
     let executableURL = try #require(Bundle.main.resourceURL?.appending(path: "bin/supacode"))
     try #require(FileManager.default.fileExists(atPath: executableURL.path(percentEncoded: false)))
     let process = Process()
@@ -157,7 +258,7 @@ struct RemoteCommandCLITests {
     process.executableURL = executableURL
     process.arguments = arguments + ["--timeout", "30"]
     process.environment = ProcessInfo.processInfo.environment.merging(
-      ["SUPACODE_SOCKET_PATH": socketPath],
+      environment.merging(["SUPACODE_SOCKET_PATH": socketPath], uniquingKeysWith: { _, fixture in fixture }),
       uniquingKeysWith: { _, fixture in fixture }
     )
     process.standardOutput = output
