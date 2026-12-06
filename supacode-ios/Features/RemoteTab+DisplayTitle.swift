@@ -7,7 +7,9 @@ import SupacodeRemoteKit
 extension RemoteTab {
   var displayTitle: String { Self.displayTitle(title: title, view: view) }
 
-  static let interpreters: Set<String> = ["node", "bun", "deno", "python", "python3", "ruby", "bash", "sh", "zsh", "npx"]
+  static let interpreters: Set<String> = [
+    "node", "bun", "deno", "python", "python3", "ruby", "bash", "sh", "zsh", "npx",
+  ]
 
   static func displayTitle(title: String, view: RemoteTabView?) -> String {
     if let view, view.isSupported { return "Side panel" }

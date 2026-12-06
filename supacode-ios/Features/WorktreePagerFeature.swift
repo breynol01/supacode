@@ -126,6 +126,8 @@ struct WorktreePagerFeature {
   enum Action: BindableAction {
     case binding(BindingAction<State>)
     case doneTapped
+    /// The page strip: jumps to a page without a swipe.
+    case pageTapped(String)
     case showTerminalTapped
     case showChatTapped
     case live(PresentationAction<Live.Action>)
@@ -148,6 +150,10 @@ struct WorktreePagerFeature {
 
       case .doneTapped:
         return .run { _ in await dismiss() }
+
+      case .pageTapped(let surfaceID):
+        state.select(surfaceID)
+        return .none
 
       case .showTerminalTapped:
         state.modeOverrides[state.selection] = .terminal
