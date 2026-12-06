@@ -65,7 +65,8 @@ struct TerminalViewRepresentable: UIViewRepresentable {
     view.nativeBackgroundColor = .systemBackground
     view.nativeForegroundColor = .label
     session.terminalView = view
-    DispatchQueue.main.async { _ = view.becomeFirstResponder() }
+    // No keyboard until the terminal is tapped: swiping to a page (often a
+    // read-only one) shouldn't cover half of it.
     return view
   }
 
