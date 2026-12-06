@@ -34,6 +34,12 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
     return line(args)
   }
 
+  /// The same, kept open: one `ClaudeSessionResponse` per line, the first
+  /// whole and each later one only what changed. Blank lines are heartbeats.
+  public func claudeFollow(surfaceID: String, since: Int?) -> String {
+    claudeSession(surfaceID: surfaceID, since: since) + " '--follow'"
+  }
+
   /// Fork (remote pager): the source JSON of a tab's published view
   /// (`RemoteTab.view`), e.g. the `/side` panel's `SidePanel`.
   public func view(surfaceID: String) -> String {
