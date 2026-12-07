@@ -158,6 +158,11 @@ nonisolated enum DeeplinkURLBuilder {
     "supacode://worktree/\(worktreeID)/pane/equalize"
   }
 
+  /// Fork (shared Claude panel): `mode` is show, hide or toggle.
+  static func inspector(worktreeID: String, pane: String, mode: String) -> String {
+    "supacode://worktree/\(worktreeID)/inspector/\(pane)?action=\(mode)"
+  }
+
   // MARK: - Repo.
 
   static func repoOpen(path: String) -> String {
