@@ -62,4 +62,11 @@ if [ $install -eq 1 ]; then
   rm -rf "$dst"
   ditto "$app" "$dst"
   log "installed $dst"
+  # A running Supacode keeps the replaced binary. macOS then fails its privacy
+  # checks: Screen Recording captures come back black even with the toggle on.
+  # Every install path (manual sync, --rebuild, agents) lands here, so warn here.
+  if pgrep -xq supacode; then
+    log "Supacode is running the old build; quit and reopen it"
+    osascript -e 'display notification "Quit and reopen Supacode. Until then the running copy is stale and loses Screen Recording and other permissions." with title "Supacode fork" subtitle "New build installed"' >/dev/null 2>&1 || true
+  fi
 fi
