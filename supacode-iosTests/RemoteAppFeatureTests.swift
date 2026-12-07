@@ -538,10 +538,12 @@ struct RemoteAppFeatureTests {
     }
   }
 
-  @Test func tappingAYourMoveItemTypesDoneIntoTheTabAndSwipeDrops() async {
+  @Test func tappingAYourMoveItemTypesDoneIntoTheClaudeTabAndSwipeDrops() async {
     let commands = LockIsolated<[String]>([])
+    let claudeTab = "7956E9AF-FFEA-4556-9598-B36295390209"
+    // The panel is its own split pane (S2); its session runs in another tab.
     var state = SidePanelFeature.State(surfaceID: "S2", title: "side")
-    state.panel = SidePanel(humans: [
+    state.panel = SidePanel(sessionId: "s1", humans: [
       SidePanel.HumanTask(id: "h1", title: "Check", status: "pending"),
       SidePanel.HumanTask(id: "h2", title: "Old", status: "pending"),
     ])
@@ -550,6 +552,7 @@ struct RemoteAppFeatureTests {
     } withDependencies: {
       $0.remoteClient.run = { command, _ in
         commands.withValue { $0.append(command) }
+        if command.contains("'claude-surface'") { return claudeTab + "\n" }
         return command.contains("'claude'") ? Self.claudeResponse(offset: 0, lines: []) : ""
       }
     }
@@ -567,11 +570,15 @@ struct RemoteAppFeatureTests {
     let typed = commands.value.filter { $0.contains("'input'") }
     #expect(
       typed == [
-        "'supacode' 'remote' 'input' '--surface' 'S2' '--text' '/done h1'",
-        "'supacode' 'remote' 'input' '--surface' 'S2' '--text' '/done drop h2'",
+        "'supacode' 'remote' 'input' '--surface' '\(claudeTab)' '--text' '/done h1'",
+        "'supacode' 'remote' 'input' '--surface' '\(claudeTab)' '--text' '/done drop h2'",
       ])
-    // It reads the screen first, without pulling the transcript.
-    #expect(commands.value.first == "'supacode' 'remote' 'claude' '--surface' 'S2' '--since' '\(Int.max)'")
+    // It finds the Claude tab, then reads its screen without pulling the transcript.
+    #expect(
+      Array(commands.value.prefix(2)) == [
+        "'supacode' 'remote' 'claude-surface' '--session' 's1'",
+        "'supacode' 'remote' 'claude' '--surface' '\(claudeTab)' '--since' '\(Int.max)'",
+      ])
   }
 
   @Test func aYourMoveTapNeverTypesIntoAnOpenPrompt() async {
