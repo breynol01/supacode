@@ -34,7 +34,8 @@ struct RemoteSendTests {
   }
 
   @Test func attachmentDecodesTheCLIRecordAndItsDate() throws {
-    let json = #"{"bytes":42,"caption":"Grid","createdAt":"2026-12-05T20:00:10.250Z","id":"1-ab","mime":"image/png","name":"grid.png","previewBytes":7}"#
+    let json =
+      #"{"bytes":42,"caption":"Grid","createdAt":"2026-12-05T20:00:10.250Z","id":"1-ab","mime":"image/png","name":"grid.png","previewBytes":7}"#
     let attachment = try JSONDecoder().decode(RemoteAttachment.self, from: Data(json.utf8))
     #expect(attachment.isImage)
     #expect(attachment.size(of: .preview) == 7)

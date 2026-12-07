@@ -46,12 +46,36 @@ struct SidePanelView: View {
     if !panel.openHumans.isEmpty {
       Section("Your move") {
         ForEach(panel.openHumans) { item in
-          VStack(alignment: .leading, spacing: 2) {
-            Label(item.title ?? "", systemImage: "circle")
-            if let detail = item.detail, !detail.isEmpty {
-              Text(detail).font(.caption).foregroundStyle(.secondary)
+          let isUpdating = store.updatingHumans.contains(item.id)
+          Button {
+            store.send(.humanTapped(item.id))
+          } label: {
+            HStack(alignment: .firstTextBaseline) {
+              VStack(alignment: .leading, spacing: 2) {
+                Label(item.title ?? "", systemImage: "circle")
+                if let detail = item.detail, !detail.isEmpty {
+                  Text(detail).font(.caption).foregroundStyle(.secondary)
+                }
+              }
+              Spacer(minLength: 0)
+              if isUpdating { ProgressView().controlSize(.small) }
             }
+            .contentShape(.rect)
           }
+          .buttonStyle(.plain)
+          .disabled(isUpdating)
+          .swipeActions(edge: .trailing) {
+            Button("Drop", systemImage: "xmark") { store.send(.humanDropped(item.id)) }
+              .tint(.gray)
+              .help("Drop this step: it no longer applies")
+          }
+          .swipeActions(edge: .leading) {
+            Button("Done", systemImage: "checkmark") { store.send(.humanTapped(item.id)) }
+              .tint(.green)
+              .help("Mark this step done")
+          }
+          .help("Mark this step done")
+          .accessibilityHint("Marks this step done on the Mac. Swipe for Drop.")
           .accessibilityIdentifier("side-human-\(item.id)")
         }
       }
