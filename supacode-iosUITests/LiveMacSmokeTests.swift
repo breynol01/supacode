@@ -124,4 +124,31 @@ final class LiveMacSmokeTests: XCTestCase {
       }
     #endif
   }
+
+  /// A tall "Review your answers" page (several questions) shows its Submit
+  /// card, and tapping it submits. Runs only with SUPACODE_LIVE_REVIEW_TAB, the
+  /// title of a scratch tab whose Claude session sits on that page
+  /// (`make test-ios-live-review`).
+  func testTallReviewPageCanBeSubmitted() throws {
+    let environment = ProcessInfo.processInfo.environment
+    let tabTitle = environment["SUPACODE_LIVE_REVIEW_TAB"] ?? ""
+    try XCTSkipIf(tabTitle.isEmpty, "Needs a scratch tab on a review page: run `make test-ios-live-review`")
+    let worktree = try XCTUnwrap(environment["SUPACODE_LIVE_WORKTREE"], "no worktree")
+    let worktreeRow = app.staticTexts[worktree]
+    XCTAssertTrue(worktreeRow.waitForExistence(timeout: 30), "never connected, or no worktree \(worktree)")
+    worktreeRow.tap()
+    // The row opens either the tab list or the pager, depending on the worktree.
+    let page = app.buttons["pager-page-\(tabTitle)"]
+    let listRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", tabTitle)).firstMatch
+    let either = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in page.exists || listRow.exists }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [either], timeout: 15), .completed, "no page or row for \(tabTitle)")
+    if page.exists { page.tap() } else { listRow.tap() }
+    let submit = app.buttons["choice-1"]
+    XCTAssertTrue(submit.waitForExistence(timeout: 20), "no Submit card on the review page")
+    XCTAssertTrue(submit.label.contains("Submit answers"), "first choice is \(submit.label)")
+    XCTAssertTrue(app.buttons["choice-2"].label.contains("Cancel"))
+    submit.tap()
+    XCTAssertTrue(submit.waitForNonExistence(timeout: 20), "the review card stayed after Submit")
+  }
 }

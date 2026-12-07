@@ -47,7 +47,7 @@ TEST_RESULT_BUNDLE := build/supacode-tests.xcresult
 SELECT_DEVELOPER_DIR = DEVELOPER_DIR="$$(./scripts/select-developer-dir.sh)"; export DEVELOPER_DIR
 
 .DEFAULT_GOAL := help
-.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream testflight install-ios-device test-ios-live-human
+.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream testflight install-ios-device test-ios-live-human test-ios-live-review
 
 ifdef CI
 TUIST_INSTALL_FLAGS := --force-resolved-versions
@@ -173,6 +173,14 @@ test-ios-live-human: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # UI test: a Your mov
 	@test -n "$(LIVE_HUMAN)" -a -n "$(LIVE_WORKTREE)" || { echo "set LIVE_HUMAN=<id> LIVE_WORKTREE=<name>"; exit 1; }
 	$(SELECT_DEVELOPER_DIR); \
 	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_HUMAN="$(LIVE_HUMAN)" TEST_RUNNER_SUPACODE_LIVE_WORKTREE="$(LIVE_WORKTREE)" TEST_RUNNER_SUPACODE_LIVE_PANEL_FILE="$(LIVE_PANEL_FILE)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests/testYourMoveTapTicksTheItemOnTheMac $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+
+# Fork: a tall "Review your answers" page in a scratch tab shows Submit and
+# submits. The agent opens the tab and answers its questions first. Needs
+# IOS_SIMULATOR_ID, LIVE_REVIEW_TAB=<tab title>, LIVE_WORKTREE=<worktree row>.
+test-ios-live-review: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # UI test: a tall review page can be submitted from the phone
+	@test -n "$(LIVE_REVIEW_TAB)" -a -n "$(LIVE_WORKTREE)" || { echo "set LIVE_REVIEW_TAB=<title> LIVE_WORKTREE=<name>"; exit 1; }
+	$(SELECT_DEVELOPER_DIR); \
+	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_REVIEW_TAB="$(LIVE_REVIEW_TAB)" TEST_RUNNER_SUPACODE_LIVE_WORKTREE="$(LIVE_WORKTREE)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests/testTallReviewPageCanBeSubmitted $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
 
 # Notification tap routing without APNs: local pushes via simctl while the
 # fake-Mac UI test waits for the banner. Needs IOS_SIMULATOR_ID.
