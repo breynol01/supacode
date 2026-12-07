@@ -25,6 +25,8 @@ public struct SidePanelFeature {
     public var title: String
     public var panel: SidePanel?
     public var error: String?
+    /// Why the last tick didn't land. Kept until the next tick; polls don't clear it.
+    public var humanError: String?
     public var hasLoaded = false
     /// "Your move" items being ticked or dropped right now.
     public var updatingHumans: Set<SidePanel.HumanTask.ID> = []
@@ -139,7 +141,7 @@ public struct SidePanelFeature {
 
       case .humanUpdated(let id, let status, .success):
         state.updatingHumans.remove(id)
-        state.error = nil
+        state.humanError = nil
         // Show it right away; the next poll brings the snapshot's copy.
         if let index = state.panel?.humans?.firstIndex(where: { $0.id == id }) {
           state.panel?.humans?[index].status = status
@@ -148,7 +150,7 @@ public struct SidePanelFeature {
 
       case .humanUpdated(let id, _, .failure(let error)):
         state.updatingHumans.remove(id)
-        state.error = error.localizedDescription
+        state.humanError = error.localizedDescription
         return .none
       }
     }

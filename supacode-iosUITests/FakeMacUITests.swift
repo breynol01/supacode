@@ -239,6 +239,31 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(app.navigationBars["feature-x"].waitForExistence(timeout: 5), "Done should land on the tab list")
   }
 
+  /// The chat's Panel button opens the shared Claude panel. A tick waits
+  /// while Claude is asking something, then lands once it's answered.
+  func testPanelButtonOpensTheClaudePanelAndTicks() {
+    app.staticTexts["feature-x"].tap()
+    XCTAssertTrue(app.staticTexts["Pick a color for the theme"].waitForExistence(timeout: 10), "chat never loaded")
+    app.buttons["side-panel-toggle"].tap()
+    let item = app.descendants(matching: .any)["side-human-h1"]
+    XCTAssertTrue(item.waitForExistence(timeout: 10), "panel never opened")
+    XCTAssertTrue(app.staticTexts["Picking a color"].exists, "in-progress task missing")
+    item.tap()
+    let asking = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Claude is asking'")).firstMatch
+    XCTAssertTrue(asking.waitForExistence(timeout: 10), "a tick typed into an open question")
+    XCTAssertTrue(item.exists, "item closed while Claude was asking")
+    // Answer the question, then tick again.
+    app.swipeDown(velocity: .fast)
+    let blue = app.buttons["choice-2"]
+    XCTAssertTrue(blue.waitForExistence(timeout: 5), "question card missing after closing the panel")
+    blue.tap()
+    XCTAssertTrue(app.staticTexts["You picked Blue"].waitForExistence(timeout: 10))
+    app.buttons["side-panel-toggle"].tap()
+    XCTAssertTrue(item.waitForExistence(timeout: 10), "panel never reopened")
+    item.tap()
+    XCTAssertTrue(waitForNonExistence(item, timeout: 15), "item stayed open after the tick")
+  }
+
   func testDetailTabOpensThePagerOnThatTab() {
     openWorktreeList("working-y")
     tab("shell").tap()

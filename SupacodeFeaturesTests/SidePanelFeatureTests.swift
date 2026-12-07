@@ -145,8 +145,11 @@ struct SidePanelFeatureTests {
     await store.send(.humanTapped("h1")) { $0.updatingHumans = ["h1"] }
     await store.receive(\.humanUpdated) {
       $0.updatingHumans = []
-      $0.error = SidePanelFeature.HumanError.claudeIsAsking.localizedDescription
+      $0.humanError = SidePanelFeature.HumanError.claudeIsAsking.localizedDescription
     }
+    // A poll landing afterwards keeps the reason on screen.
+    await store.send(.response(.success(store.state.panel))) { $0.hasLoaded = true }
+    #expect(store.state.humanError == SidePanelFeature.HumanError.claudeIsAsking.localizedDescription)
     #expect(commands.value.allSatisfy { !$0.contains("'input'") })
     #expect(store.state.panel?.openHumans.count == 1)
     // An ID that isn't one word is never typed.
