@@ -589,8 +589,13 @@ public struct ClaudeScreen: Equatable, Sendable {
     choices = []
     isPlanApproval = false
     let hints = tail.suffix(8).map { $0.lowercased() }
-    // The multi-select review page ("Submit answers / Cancel") has no footer hint.
-    let isReview = tail.suffix(12).contains { $0.lowercased() == Self.reviewHeading }
+    // The review page ("Submit answers / Cancel") has no footer hint. Its
+    // heading sits above one summary per question, so with several questions
+    // it's far from the bottom: look for it anywhere, but only when the page
+    // ends in its own Submit answers choice.
+    let isReview =
+      tail.suffix(8).contains { $0.lowercased().contains(Self.reviewSubmit) }
+      && tail.contains { $0.lowercased() == Self.reviewHeading }
     guard isReview || hints.contains(where: { line in Self.choosingHints.contains { line.contains($0) } }) else {
       return
     }
@@ -659,6 +664,7 @@ public struct ClaudeScreen: Equatable, Sendable {
   }
 
   static let reviewHeading = "review your answers"
+  static let reviewSubmit = "submit answers"
 
   /// The question above the first choice. A long one wraps over several
   /// lines; skip blank lines just above the list, then take lines up to the
