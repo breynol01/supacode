@@ -82,6 +82,14 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - Multiselect answering no longer flickers, https://github.com/breynol01/supacode/pull/57: taps are kept locally until the screen agrees, and Submit keeps the card (disabled, with a spinner) until the review page arrives. Verified on the iPad. Long questions drawn with a `│ ` bar parse cleanly since https://github.com/breynol01/supacode/pull/39.
 - Hands-on QA still open lives in https://github.com/breynol01/supacode/issues/56 (Benjamin's call: remaining QA steps go in GitHub, not only the sidebar).
 
+## 2026-12-07: shared Claude panel (native /side on Mac and phone)
+- `fork/shared-claude-panel` (top of the linear stack) replaces the `/side` terminal split with a native Claude inspector pane on the Mac (toolbar checklist button with an orange pending dot, ⌥⌘P) and a Panel sheet on the phone's chat page. QA passed on Benjamin's Mac and iPhone. Needs claude-mods sidebar ≥ 0.11.0, https://github.com/breynol01/claude-mods/pull/42.
+- Benjamin's calls: replace the split (it stays only as a fallback for builds without the pane), auto-open on the first goal/plan/task/Your move item, and only Your move items are clickable (plan steps and tasks stay read-only).
+- **Shared first** (Benjamin, 2026-12-06): one `SidePanelFeature` in the new multiplatform `SupacodeFeatures` target and one view in `SupacodeUI`; each app registers only its live client (Mac: bundled CLI; phone: the same command lines over SSH). Rule recorded in `AGENTS.md`.
+- The plan renders as block Markdown (`MarkdownBlocksView`: headings, lists, task boxes, code, tables); Files changed is a collapsed drawer; Context is a footer pinned under the list.
+- A tick's error (Claude is asking) lives in `humanError`: a successful poll used to clear it within 2s, before it could be read. Caught by the fake-Mac XCUITest `testPanelButtonOpensTheClaudePanelAndTicks`.
+- Follow-ups: see the issues linked from this entry's PR.
+
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).
@@ -110,3 +118,4 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **Simulator "Application failed preflight checks":** a leftover install of the app under the other bundle ID wedges the iOS test launch. Uninstall both bundle IDs from the simulator and reboot it. Also move the gitignored `RemoteLocal.xcconfig` aside for simulator tests; it's only for device builds.
 - **Screen polling races taps:** a `zmx history --screen` read already in flight when a key is sent returns the old screen. Applying it undoes an optimistic update (the multiselect flicker). Keep pending local edits until a read agrees, with a read budget so a lost key can't stick forever.
 - **SwiftUI height caps:** `ViewThatFits` inside `.frame(maxHeight:)` stretches short content to the cap. Measure the content with `onGeometryChange` and set `.frame(height: min(measured, cap))`. A `safeAreaInset` bottom bar never scrolls, so anything tall in it must cap and scroll itself.
+- **iPhone installs need `RemoteLocal.xcconfig`:** `make install-ios-device` only signs in a checkout that has the gitignored `Configurations/RemoteLocal.xcconfig` (team and bundle ID). The sync's `.build/fork-sync-checkout` and fresh clones lack it and fail with "requires a development team" or wildcard-profile push errors. Install from the main checkout right after a sync, when nothing else is building there.
