@@ -76,6 +76,11 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **"Updated N sec ago"** shows on the worktree list and each worktree's tab list, not inside the pager (Benjamin's call).
 - Next: make the chat page copy the Claude iOS chat UX, https://github.com/breynol01/supacode/issues/52.
 
+## 2026-12-06: unarchive from Remote, question card fits its options
+- Supacode Remote can unarchive worktrees: swipe or long-press an archived row (Show Archived on), or the detail view's button. It runs the existing `supacode worktree unarchive -w <id> --background`, with no confirm, the same as the Mac's one-click Unarchive. In TestFlight build 2.
+- The multiselect question card sizes to its options (capped at 40% of the screen) instead of keeping its tall height on the two-row review step, https://github.com/breynol01/supacode/pull/40. Not in TestFlight yet.
+- Hands-on QA still open lives in https://github.com/breynol01/supacode/issues/56 (Benjamin's call: remaining QA steps go in GitHub, not only the sidebar).
+
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).
@@ -101,3 +106,4 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **Claude status line delivery:** Claude reloads `settings.json` mid-session and runs a new status line at once. That one report is dropped for a row whose terminal isn't attached yet, so an idle session reports only on its next turn.
 - **Shared sidebar (2026-12-05):** the iOS companion drifted from the Mac (no Pinned section, its own Active rule, none of the Mac-only badges) because it rebuilt rows from a cut-down DTO. Rows now come from one `SidebarRowPresentation` the Mac computes and sends, drawn by shared `SupacodeUI` views. A Mirror-based coverage test forces every new `SidebarItemFeature.State` field to be classified, which is what makes Mac row features reach iOS automatically.
 - **`CLAUDE.md` is a symlink to `AGENTS.md`:** upstream ships it that way. Writing "See AGENTS.md" into `CLAUDE.md` overwrote upstream's AGENTS.md body once (restored 2026-12-05). Edit `AGENTS.md` only.
+- **Simulator "Application failed preflight checks":** a leftover install of the app under the other bundle ID wedges the iOS test launch. Uninstall both bundle IDs from the simulator and reboot it. Also move the gitignored `RemoteLocal.xcconfig` aside for simulator tests; it's only for device builds.
