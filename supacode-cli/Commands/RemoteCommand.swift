@@ -17,6 +17,7 @@ struct RemoteCommand: ParsableCommand {
       RegisterDevice.self,
       PushTest.self,
       Claude.self,
+      ClaudeSurface.self,
       Input.self,
       View.self,
       Send.self,

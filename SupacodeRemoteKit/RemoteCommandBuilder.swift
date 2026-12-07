@@ -83,6 +83,11 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
   }
 
   /// Submits a prompt to the tab without taking over its size (unlike attach).
+  /// The surface UUID of the tab running Claude Code session `sessionID`.
+  public func claudeSurface(sessionID: String) -> String {
+    line(["remote", "claude-surface", "--session", sessionID])
+  }
+
   public func claudeInput(surfaceID: String, text: String) -> String {
     line(["remote", "input", "--surface", surfaceID, "--text", text])
   }

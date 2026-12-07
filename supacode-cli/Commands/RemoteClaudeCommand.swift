@@ -109,6 +109,27 @@ extension RemoteCommand {
   }
 }
 
+extension RemoteCommand {
+  /// Fork (remote send): the tab a Claude Code session runs in. A `/side`
+  /// panel is its own split pane, so the phone asks which tab to type
+  /// `/done` into from the session ID the panel carries.
+  struct ClaudeSurface: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      commandName: "claude-surface",
+      abstract: "Print the surface UUID of the tab running a Claude Code session.")
+
+    @Option(name: .long, help: "Claude Code session ID.")
+    var session: String
+
+    func run() throws {
+      guard let surface = ClaudeSessionFinder.surface(sessionID: session) else {
+        throw ValidationError("No running Claude Code session \(session) in a Supacode tab.")
+      }
+      print(surface)
+    }
+  }
+}
+
 // MARK: - zmx.
 
 nonisolated struct ZmxSession {
@@ -237,6 +258,24 @@ nonisolated enum ClaudeSessionFinder {
       }
     }
     return best
+  }
+
+  /// The `SUPACODE_SURFACE_ID` of the live process running `sessionID`.
+  static func surface(sessionID: String) -> String? {
+    let directory = claudeDirectory.appending(path: "sessions")
+    guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+    else { return nil }
+    for file in files where file.pathExtension == "json" {
+      guard let data = try? Data(contentsOf: file),
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        json["sessionId"] as? String == sessionID,
+        let pid = (json["pid"] as? NSNumber)?.int32Value,
+        kill(pid, 0) == 0,
+        let surface = environment(pid: pid)["SUPACODE_SURFACE_ID"]
+      else { continue }
+      return surface
+    }
+    return nil
   }
 
   /// Claude encodes the project folder lossily, so find the file by session ID.
