@@ -586,7 +586,10 @@ struct AppShortcutsTests {
   // MARK: - Inspector pane shortcuts.
 
   @Test func inspectorShortcutKeysRoundTrip() {
-    for id in [AppShortcutID.togglePullRequestInspector, .toggleFilesInspector, .toggleNotificationsInspector] {
+    for id in [
+      AppShortcutID.togglePullRequestInspector, .toggleFilesInspector, .toggleNotificationsInspector,
+      .toggleClaudeInspector,
+    ] {
       let decoded = AppShortcutID(codingKey: PlainCodingKey(id.codingKey.stringValue))
       #expect(decoded == id)
     }
@@ -597,6 +600,7 @@ struct AppShortcutsTests {
     #expect(warnings[.togglePullRequestInspector] == nil)
     #expect(warnings[.toggleFilesInspector] == nil)
     #expect(warnings[.toggleNotificationsInspector] == nil)
+    #expect(warnings[.toggleClaudeInspector] == nil)
   }
 
   @Test func inspectorShortcutsUnbindInGhostty() {
@@ -607,6 +611,8 @@ struct AppShortcutsTests {
     #expect(lines.contains("keybind = alt+super+g=unbind"))
     #expect(lines.contains("keybind = alt+super+f=unbind"))
     #expect(lines.contains("keybind = alt+super+n=unbind"))
+    #expect(AppShortcuts.toggleClaudeInspector.ghosttyUnbindConfigLine == "keybind = alt+super+p=unbind")
+    #expect(lines.contains("keybind = alt+super+p=unbind"))
   }
 
   // MARK: - Ghostty keybind grammar.

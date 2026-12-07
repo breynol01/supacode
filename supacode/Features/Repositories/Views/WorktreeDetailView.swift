@@ -2,6 +2,7 @@ import AppKit
 import ComposableArchitecture
 import OrderedCollections
 import Sharing
+import SupacodeFeatures
 import SupacodeSettingsFeature
 import SupacodeSettingsShared
 import SwiftUI
@@ -76,7 +77,7 @@ struct WorktreeDetailView: View {
       selectedWorktree: selectedWorktree,
       state: state
     )
-    let content = detailContent(
+    let contentWithInspector = detailContent(
       repositories: repositories,
       loadingInfo: loadingInfo,
       selectedWorktree: selectedWorktree,
@@ -121,12 +122,17 @@ struct WorktreeDetailView: View {
         onSelectNotification: selectToolbarNotification,
         onPullRequestAction: { sendPullRequestAction($0, worktree: selectedWorktree) },
         onOpenFile: { store.send(.openFile($0, with: $1)) },
-        onActivateFile: { store.send(.openFileFromExplorer($0)) }
+        onActivateFile: { store.send(.openFileFromExplorer($0)) },
+        claudePanelStore: store.scope(state: \.claudePanel, action: \.claudePanel)
       )
       .inspectorColumnWidth(min: 280, ideal: 320, max: 480)
       // Match the inspector's accent to the terminal background.
       .tint(terminalManager.chromeOverlayTint())
     }
+    let content = followingClaudePanel(
+      contentWithInspector,
+      surface: Self.claudePanelSurface(in: state, worktreeID: selectedWorktree?.id)
+    )
     return applyFocusedActions(
       content: content,
       state: state,
@@ -338,6 +344,33 @@ struct WorktreeDetailView: View {
         EmptyStateView(store: store.scope(state: \.repositories, action: \.repositories))
       }
     }
+  }
+
+  /// Fork (shared Claude panel): follow the selected worktree's Claude tab and
+  /// keep its panel polling while the detail shows, for the toolbar badge.
+  private func followingClaudePanel(_ content: some View, surface: UUID?) -> some View {
+    content.task(id: surface) {
+      store.send(.claudePanelSurfaceChanged(surface))
+      guard surface != nil else { return }
+      await store.send(.claudePanel(.task)).finish()
+    }
+  }
+
+  /// Fork (shared Claude panel): the selected worktree's Claude Code tab: the
+  /// focused tab when it runs Claude, else the first tab that does.
+  static func claudePanelSurface(in state: AppFeature.State, worktreeID: Worktree.ID?) -> UUID? {
+    guard let worktreeID, let layout = state.terminals.layouts[id: worktreeID]?.layout else { return nil }
+    let agents = state.agentPresence.agentsBySurface()
+    func runsClaude(_ surface: UUID) -> Bool {
+      agents[surface]?.contains { $0.agent == SkillAgent.claude.rawValue } == true
+    }
+    if let focusedPaneID = layout.focusedPaneID,
+      let surface = layout.panes[id: focusedPaneID]?.selectedTab?.content.id.rawValue,
+      runsClaude(surface)
+    {
+      return surface
+    }
+    return layout.panes.lazy.flatMap(\.tabs).map(\.content.id.rawValue).first(where: runsClaude)
   }
 
   /// Whether the selected worktree has a focused tab to act on, so Close Tab /
@@ -658,6 +691,7 @@ struct WorktreeDetailView: View {
               selectedRow: selectedRow
             ),
             repositoriesStore: repositoriesStore,
+            appStore: store,
             terminalManager: terminalManager,
             inspectorPane: inspectorPane,
             inspectorPresented: inspectorPresented,
@@ -691,6 +725,7 @@ struct WorktreeDetailView: View {
           toolbarState: toolbarState,
           terminalManager: terminalManager,
           repositoriesStore: repositoriesStore,
+          appStore: store,
           inspectorPane: inspectorPane,
           inspectorPresented: inspectorPresented,
           onActivateInspector: { repositoriesStore.send(.toggleInspectorPane($0)) },
@@ -716,6 +751,7 @@ struct WorktreeDetailView: View {
     let toolbarState: WorktreeToolbarState
     let terminalManager: WorktreeTerminalManager
     let repositoriesStore: StoreOf<RepositoriesFeature>?
+    let appStore: StoreOf<AppFeature>?
     let inspectorPane: WorktreeInspectorPane
     let inspectorPresented: Bool
     let onActivateInspector: (WorktreeInspectorPane) -> Void
@@ -773,6 +809,7 @@ struct WorktreeDetailView: View {
       TrailingStatusToolbarContent(
         pullRequest: toolbarState.pullRequest,
         repositoriesStore: repositoriesStore,
+        appStore: appStore,
         terminalManager: terminalManager,
         inspectorPane: inspectorPane,
         inspectorPresented: inspectorPresented,
@@ -856,6 +893,8 @@ struct WorktreeDetailView: View {
   fileprivate struct TrailingStatusToolbarContent: ToolbarContent {
     let pullRequest: ForgePullRequest?
     let repositoriesStore: StoreOf<RepositoriesFeature>?
+    /// Fork (shared Claude panel): for the Claude button's badge.
+    let appStore: StoreOf<AppFeature>?
     let terminalManager: WorktreeTerminalManager
     let inspectorPane: WorktreeInspectorPane
     let inspectorPresented: Bool
@@ -872,6 +911,13 @@ struct WorktreeDetailView: View {
           tint: chromeTint,
           foreground: chromeForeground,
           onActivate: { onActivateInspector(.files) }
+        )
+        ClaudeToolbarButtonHost(
+          appStore: appStore,
+          isSelected: inspectorPresented && inspectorPane == .claude,
+          tint: chromeTint,
+          foreground: chromeForeground,
+          onActivate: { onActivateInspector(.claude) }
         )
         WorktreeGitStatusButton(
           pullRequest: pullRequest,
@@ -1468,6 +1514,7 @@ private struct WorktreeToolbarPreview: View {
         toolbarState: toolbarState,
         terminalManager: WorktreeTerminalManager(runtime: GhosttyRuntime()),
         repositoriesStore: nil,
+        appStore: nil,
         inspectorPane: .git,
         inspectorPresented: false,
         onActivateInspector: { _ in },
