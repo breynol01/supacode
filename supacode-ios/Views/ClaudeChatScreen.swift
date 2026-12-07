@@ -130,6 +130,10 @@ struct ClaudeChatContent: View {
           .padding(.horizontal, 14)
           .padding(.vertical, 10)
           .glassEffect(.regular, in: .rect(cornerRadius: 22))
+          // The whole pill takes focus, not only the text's own hit area: on a
+          // wide iPad a tap in the middle of the pill missed the field (#29).
+          .contentShape(.rect(cornerRadius: 22))
+          .simultaneousGesture(TapGesture().onEnded { composerFocused = true })
           .accessibilityIdentifier("claude-composer")
         Button("Send", systemImage: "arrow.up") { store.send(.sendTapped) }
           .labelStyle(.iconOnly)
