@@ -220,12 +220,25 @@ final class FakeMacUITests: XCTestCase {
     let item = app.descendants(matching: .any)["side-human-h1"]
     XCTAssertTrue(item.waitForExistence(timeout: 10), "panel never opened")
     XCTAssertTrue(app.staticTexts["Picking a color"].exists, "in-progress task missing")
+    // Files changed is a drawer, closed until tapped; context is pinned below the list.
+    XCTAssertTrue(app.staticTexts["1 file changed"].exists, "files drawer missing")
+    XCTAssertFalse(app.staticTexts["Theme.swift"].exists, "files drawer should start closed")
+    // At half height the drawer sits under the pinned footer: open the sheet fully.
+    let grabber = app.buttons["Sheet Grabber"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    grabber.press(forDuration: 0.1, thenDragTo: grabber.withOffset(CGVector(dx: 0, dy: -350)))
+    app.buttons["side-files"].tap()
+    XCTAssertTrue(app.staticTexts["Theme.swift"].waitForExistence(timeout: 5), "files drawer didn't open")
+    XCTAssertTrue(app.staticTexts["90k / 200k"].exists, "context footer missing")
     item.tap()
     let asking = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Claude is asking'")).firstMatch
     XCTAssertTrue(asking.waitForExistence(timeout: 10), "a tick typed into an open question")
     XCTAssertTrue(item.exists, "item closed while Claude was asking")
     // Answer the question, then tick again.
-    app.swipeDown(velocity: .fast)
+    // From full height a swipe only lowers the sheet: swipe until it's gone.
+    for _ in 0..<3 where item.exists {
+      app.swipeDown(velocity: .fast)
+      _ = item.waitForNonExistence(timeout: 2)
+    }
     let blue = app.buttons["choice-2"]
     XCTAssertTrue(blue.waitForExistence(timeout: 5), "question card missing after closing the panel")
     blue.tap()

@@ -40,6 +40,7 @@ public struct SidePanelContent: View {
         sections(panel)
       }
     }
+    .safeAreaInset(edge: .bottom, spacing: 0) { contextFooter }
     .overlay {
       if !hasLoaded {
         ProgressView("Loading panel…")
@@ -86,7 +87,7 @@ public struct SidePanelContent: View {
     if let plan = panel.plan, let text = plan.text, !text.isEmpty {
       Section("Plan") {
         DisclosureGroup {
-          Text(Self.markdown(text))
+          MarkdownBlocksView(text, droppingTitle: Self.planTitle(plan, text: text))
             .font(.callout)
             .textSelection(.enabled)
         } label: {
@@ -108,25 +109,66 @@ public struct SidePanelContent: View {
       }
     }
     if let files = panel.files, !files.isEmpty {
-      Section("Files changed") {
-        ForEach(files) { file in
+      Section {
+        // A drawer: collapsed to a one-line summary until opened.
+        DisclosureGroup {
+          ForEach(files) { file in
+            HStack {
+              Text(Self.shortPath(file.path, cwd: panel.cwd))
+                .font(.callout.monospaced())
+                .lineLimit(1)
+                .truncationMode(.head)
+              Spacer()
+              SidebarDiffStatsBadge(
+                diff: SidebarRowPresentation.DiffStats(added: file.added ?? 0, removed: file.removed ?? 0))
+            }
+          }
+        } label: {
           HStack {
-            Text(Self.shortPath(file.path, cwd: panel.cwd))
-              .font(.callout.monospaced())
-              .lineLimit(1)
-              .truncationMode(.head)
+            Text(files.count == 1 ? "1 file changed" : "\(files.count) files changed")
             Spacer()
             SidebarDiffStatsBadge(
-              diff: SidebarRowPresentation.DiffStats(added: file.added ?? 0, removed: file.removed ?? 0))
+              diff: SidebarRowPresentation.DiffStats(
+                added: files.reduce(0) { $0 + ($1.added ?? 0) },
+                removed: files.reduce(0) { $0 + ($1.removed ?? 0) }))
           }
         }
+        .accessibilityIdentifier("side-files")
       }
     }
-    if let percent = panel.context?.percent {
-      Section("Context") {
+  }
+
+  /// Context fill, pinned under the list so it stays visible while scrolling.
+  @ViewBuilder
+  private var contextFooter: some View {
+    if let context = panel?.context, let percent = context.percent {
+      HStack(spacing: 8) {
         SidebarContextDial(usage: SidebarRowPresentation.ContextUsage(percent: Int(percent.rounded())))
+        Text("Context")
+        Spacer()
+        if let tokens = context.tokens, let window = context.window {
+          Text("\(Self.tokenCount(tokens)) / \(Self.tokenCount(window))")
+            .monospacedDigit()
+            .foregroundStyle(.secondary)
+        }
       }
+      .font(.footnote)
+      .padding(.horizontal, 16)
+      .padding(.vertical, 8)
+      .frame(maxWidth: .infinity)
+      .background(.bar)
+      .overlay(alignment: .top) { Divider() }
     }
+  }
+
+  /// 90000 -> "90k", 1200000 -> "1.2M".
+  public static func tokenCount(_ value: Int) -> String {
+    if value >= 1_000_000 {
+      let millions = Double(value) / 1_000_000
+      return millions.rounded() == millions ? "\(Int(millions))M" : String(format: "%.1fM", millions)
+    }
+    if value >= 1000 { return "\(Int((Double(value) / 1000).rounded()))k" }
+    return "\(value)"
   }
 
   // MARK: Formatting.
