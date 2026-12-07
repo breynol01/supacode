@@ -143,10 +143,28 @@ struct LangSmithAPI: Sendable {
     var all: [LangSmithRun] { items ?? runs ?? [] }
   }
 
+  /// Every project, from the cursor-paged v2 sessions endpoint (v1 is deprecated).
   func projects() async throws -> [LangSmithProject] {
-    var components = URLComponents(url: Self.base.appending(path: "api/v1/sessions"), resolvingAgainstBaseURL: false)!
-    components.queryItems = [URLQueryItem(name: "limit", value: "100")]
-    return try await get(components.url!, as: [LangSmithProject].self)
+    struct Page: Decodable {
+      var items: [LangSmithProject]
+      var nextCursor: String?
+      enum CodingKeys: String, CodingKey {
+        case items
+        case nextCursor = "next_cursor"
+      }
+    }
+    var projects: [LangSmithProject] = []
+    var cursor: String?
+    for _ in 0..<20 {
+      var components = URLComponents(url: Self.base.appending(path: "api/v2/sessions"), resolvingAgainstBaseURL: false)!
+      components.queryItems =
+        [URLQueryItem(name: "limit", value: "100")] + (cursor.map { [URLQueryItem(name: "cursor", value: $0)] } ?? [])
+      let page = try await get(components.url!, as: Page.self)
+      projects += page.items
+      guard let next = page.nextCursor, !next.isEmpty else { break }
+      cursor = next
+    }
+    return projects
   }
 
   func recentRoots(projectIDs: [String], since: Date, metadata: [String: String]) async throws -> [LangSmithRun] {
@@ -161,6 +179,7 @@ struct LangSmithAPI: Sendable {
     ]
     if let filter = LangSmithClient.metadataFilter(metadata) { body["filter"] = filter }
     let runs = try await post("api/v2/runs/query", body: body, as: Items.self).all
+      .filter { !Self.internalRootNames.contains($0.name) }
     return runs.sorted { ($0.startTime ?? .distantPast) > ($1.startTime ?? .distantPast) }
   }
 
@@ -208,6 +227,9 @@ struct LangSmithAPI: Sendable {
     ]
     return try await post("api/v2/runs/query", body: body, as: Items.self).all.first
   }
+
+  /// Roots LangGraph traces for its own bookkeeping (`update_state`), not graph runs.
+  static let internalRootNames: Set<String> = ["LangGraphUpdateState"]
 
   static func escape(_ value: String) -> String {
     value.replacing("\\", with: "\\\\").replacing("\"", with: "\\\"")
