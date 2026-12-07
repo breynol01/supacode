@@ -146,9 +146,9 @@ struct RemoteAppFeatureTests {
   @Test func archivedWorktreesAreHiddenUnlessRequested() {
     var state = RemoteAppFeature.State()
     state.snapshot = Self.snapshot(status: .archived)
-    #expect(state.visibleRepositories.first?.worktrees.isEmpty == true)
+    #expect(state.sidebarSections.map(\.rows.count) == [0])
     state.showArchived = true
-    #expect(state.visibleRepositories.first?.worktrees.count == 1)
+    #expect(state.sidebarSections.first?.rows.map(\.title) == ["feature"])
   }
 
   @Test func unarchiveRunsTheCommandWithoutConfirming() async {
@@ -223,9 +223,90 @@ struct RemoteAppFeatureTests {
         ),
       ]
     )
-    #expect(state.activeWorktrees.map(\.worktree.name) == ["gamma", "beta", "alpha", "Zeta"])
-    #expect(state.activeWorktrees.map(\.repositoryName) == ["b", "a", "b", "a"])
-    #expect(state.visibleRepositories.map { $0.worktrees.map(\.name) } == [["main"], []])
+    // No `sidebar` (an older Mac): the companion's own Active rule.
+    let sections = state.sidebarSections
+    #expect(sections.first?.kind == .active)
+    #expect(sections.first?.rows.map(\.title) == ["gamma", "beta", "alpha", "Zeta"])
+    #expect(
+      sections.first?.rows.map(\.subtitle)
+        == ["b", "a", "b", "a"].map {
+          .highlight(repo: $0, repoTint: nil, trail: nil, hostLabel: nil)
+        })
+    #expect(sections.dropFirst().map { $0.rows.map(\.title) } == [["main"], []])
+  }
+
+  // MARK: Mac sidebar presentation.
+
+  nonisolated static func row(_ name: String, repo: String = "%2Fa") -> SidebarRowPresentation {
+    SidebarRowPresentation(id: "\(repo)%2F\(name)", repositoryID: repo, title: name)
+  }
+
+  nonisolated static func presentationSnapshot(groupCollapsed: Bool = false) -> RemoteSnapshot {
+    let rows = ["pin", "busy", "main", "plain", "other"].map { Self.row($0) }
+    let sidebar = SidebarPresentation(
+      sections: [
+        .pinned(rowIDs: [rows[0].id]),
+        .active(rowIDs: [rows[1].id]),
+        .repositoryGroup(name: "Work", isCollapsed: groupCollapsed, repositoryIDs: ["%2Fa"]),
+        .repository(
+          .init(
+            id: "%2Fa", title: "Alpha", tint: .blue, hostLabel: nil, isGitRepository: true,
+            rowIDs: [rows[2].id, rows[3].id], hoistedPinnedCount: 1, hoistedActiveCount: 1
+          )
+        ),
+        .repository(
+          .init(id: "%2Fb", title: "b", tint: nil, hostLabel: nil, isGitRepository: true, rowIDs: [rows[4].id])
+        ),
+      ],
+      rows: Dictionary(uniqueKeysWithValues: rows.map { ($0.id, $0) })
+    )
+    return RemoteSnapshot(
+      hostName: "Test Mac",
+      generatedAt: Date(timeIntervalSince1970: 0),
+      repositories: [
+        RemoteRepository(
+          id: "%2Fa", name: "a", path: "/a", remoteHost: nil, isGitRepository: true,
+          worktrees: [Self.worktree("old", status: .archived)]
+        )
+      ],
+      sidebar: sidebar
+    )
+  }
+
+  @Test func macSidebarDrivesSectionsInItsOrder() {
+    var state = RemoteAppFeature.State()
+    state.snapshot = Self.presentationSnapshot()
+    let sections = state.sidebarSections
+    #expect(sections.map(\.id) == ["pinned", "active", "group-Work", "repo-%2Fa", "repo-%2Fb"])
+    #expect(sections.map { $0.rows.map(\.title) } == [["pin"], ["busy"], [], ["main", "plain"], ["other"]])
+    if case .repository(let alpha) = sections[3].kind {
+      #expect(alpha.hoistSummary == "+1 pinned, +1 active")
+    } else {
+      Issue.record("expected the Alpha repository section")
+    }
+  }
+
+  @Test func collapsedGroupHidesItsRepositoriesUntilExpandedLocally() async {
+    var initial = RemoteAppFeature.State()
+    initial.snapshot = Self.presentationSnapshot(groupCollapsed: true)
+    #expect(initial.sidebarSections.map(\.id) == ["pinned", "active", "group-Work", "repo-%2Fb"])
+    let store = TestStore(initialState: initial) { RemoteAppFeature() }
+    await store.send(.toggleGroup(name: "Work")) {
+      $0.groupOverrides = ["Work": false]
+    }
+    #expect(store.state.sidebarSections.map(\.id) == ["pinned", "active", "group-Work", "repo-%2Fa", "repo-%2Fb"])
+    await store.send(.toggleGroup(name: "Work")) {
+      $0.groupOverrides = ["Work": true]
+    }
+  }
+
+  @Test func archivedRowsJoinTheirRepositoryFromTheLegacyList() {
+    var state = RemoteAppFeature.State()
+    state.snapshot = Self.presentationSnapshot()
+    state.showArchived = true
+    let alpha = state.sidebarSections.first { $0.id == "repo-%2Fa" }
+    #expect(alpha?.rows.map(\.title) == ["main", "plain", "old"])
+    #expect(alpha?.rows.last?.subtitle == .plain("Archived"))
   }
 
   @Test func agentTabsSortFirstKeepingMacOrder() {
@@ -334,7 +415,9 @@ struct RemoteAppFeatureTests {
     var state = ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")
     state.screen = ClaudeScreen(
       prompt: "Which fruits?",
-      choices: [.init(number: 1, label: "Apple", isChecked: false), .init(number: 2, label: "Cherry", isChecked: false)])
+      choices: [
+        .init(number: 1, label: "Apple", isChecked: false), .init(number: 2, label: "Cherry", isChecked: false),
+      ])
     let store = TestStore(initialState: state) {
       ClaudeChatFeature()
     } withDependencies: {
