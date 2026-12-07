@@ -120,6 +120,8 @@ struct RunGraphCanvas: View {
   @State private var viewport = RunGraphViewport()
   @State private var size: CGSize = .zero
   @State private var settleToken = 0
+  /// The node under the finger and where on it the finger landed (model space).
+  @State private var grab: (id: String, offset: CGSize)?
   @GestureState private var pan: CGSize = .zero
   @GestureState private var magnify: CGFloat = 1
 
@@ -181,10 +183,24 @@ struct RunGraphCanvas: View {
 
   private static let space = "run-graph"
 
+  /// Fits the view only when the layout was rebuilt (a new graph shape), never
+  /// for a live update or while nodes settle, so a drag doesn't re-center the pane.
   private func relayout() {
-    let before = layout.bounds
-    layout.update(for: graph, metrics: metrics)
-    if layout.bounds != before { viewport.fit(layout.bounds, in: size) }
+    if layout.update(for: graph, metrics: metrics) { viewport.fit(layout.bounds, in: size) }
+  }
+
+  private func dragged(_ id: String, _ value: DragGesture.Value) {
+    let finger = transform.invert(value.location)
+    if grab?.id != id {
+      let start = transform.invert(value.startLocation)
+      let center = layout.positions[id] ?? start
+      grab = (id, CGSize(width: center.x - start.x, height: center.y - start.y))
+    }
+    let offset = grab?.offset ?? .zero
+    let wasMoving = layout.isMoving
+    layout.drag(id, to: CGPoint(x: finger.x + offset.width, y: finger.y + offset.height))
+    // One step loop at a time: restarting it on every finger move made the graph lurch.
+    if !wasMoving { settleToken += 1 }
   }
 
   private func halfSize(of id: String, scale: CGFloat) -> CGSize {
@@ -206,10 +222,8 @@ struct RunGraphCanvas: View {
     .help(node.isTerminal ? node.label : "Show \(node.label) details; drag to move it")
     .highPriorityGesture(
       DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.space))
-        .onChanged { value in
-          layout.drag(node.id, to: transform.invert(value.location))
-          settleToken += 1
-        }
+        .onChanged { value in dragged(node.id, value) }
+        .onEnded { _ in grab = nil }
     )
   }
 

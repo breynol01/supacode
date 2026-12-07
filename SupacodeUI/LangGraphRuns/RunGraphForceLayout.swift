@@ -46,10 +46,12 @@ public final class RunGraphForceLayout {
 
   /// Builds and settles a layout for `graph`, unless its nodes, edges and
   /// metrics are what the current layout was built from.
-  public func update(for graph: RunGraph, metrics: Metrics) {
+  /// Lays the graph out again when its shape changed. Returns whether it did.
+  @discardableResult
+  public func update(for graph: RunGraph, metrics: Metrics) -> Bool {
     let shape = Shape(
       nodes: graph.nodes.map(\.id), edges: graph.edges.map(\.key), layers: graph.layers, metrics: metrics)
-    guard shape != self.shape else { return }
+    guard shape != self.shape else { return false }
     self.shape = shape
     pinned = [:]
     ids = shape.nodes
@@ -80,6 +82,7 @@ public final class RunGraphForceLayout {
       simulation.tick()
     }
     publish()
+    return true
   }
 
   /// Moves `id` to `point` (model space) and pins it there; call `step()` until it returns false.
@@ -96,6 +99,12 @@ public final class RunGraphForceLayout {
   public func release() {
     pinned = [:]
     simulation?.kinetics.alpha = 0.5
+  }
+
+  /// Whether the graph is still settling (a step loop is worth running).
+  public var isMoving: Bool {
+    guard let simulation else { return false }
+    return simulation.kinetics.alpha >= simulation.kinetics.alphaMin
   }
 
   /// One simulation step. Returns whether the graph is still moving.
