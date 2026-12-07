@@ -128,7 +128,7 @@ extension AppFeature.Action {
     // `.terminalEvent.notificationIndicatorChanged` (counted above) or a
     // `.repositories` cache invalidation (the cacheInvalidations gate above).
     case .agentPresence, .terminals, .commandPalette, .updates, .license, .claudePanel, .claudePanelSurfaceChanged,
-      .langGraphRuns:
+      .langGraphRuns, .langGraphScopeRequested:
       return false
     // Lifecycle / UI / effect-dispatch actions never write snapshot inputs
     // directly; any downstream mutation flows back through a classified arm.

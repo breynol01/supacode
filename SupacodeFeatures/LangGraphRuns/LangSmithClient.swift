@@ -12,8 +12,10 @@ public struct LangSmithClient: Sendable {
   /// Stores the key (nil forgets it).
   public var saveAPIKey: @Sendable (_ key: String?) throws -> Void
   public var projects: @Sendable () async throws -> [LangSmithProject]
-  /// Root runs of `projectIDs` started since `since`, newest first.
-  public var recentRoots: @Sendable (_ projectIDs: [String], _ since: Date) async throws -> [LangSmithRun]
+  /// Root runs of `projectIDs` started since `since`, newest first, whose
+  /// metadata has every key and value of `metadata` (empty: no filter).
+  public var recentRoots:
+    @Sendable (_ projectIDs: [String], _ since: Date, _ metadata: [String: String]) async throws -> [LangSmithRun]
   /// Every run of a trace, in start order.
   public var traceRuns: @Sendable (_ projectID: String, _ traceID: String) async throws -> [LangSmithRun]
   /// The topology an agent registered for a graph version (lgsmith contract v1), or nil.
@@ -25,7 +27,9 @@ public struct LangSmithClient: Sendable {
     hasAPIKey: @escaping @Sendable () -> Bool,
     saveAPIKey: @escaping @Sendable (_ key: String?) throws -> Void,
     projects: @escaping @Sendable () async throws -> [LangSmithProject],
-    recentRoots: @escaping @Sendable (_ projectIDs: [String], _ since: Date) async throws -> [LangSmithRun],
+    recentRoots:
+      @escaping @Sendable (_ projectIDs: [String], _ since: Date, _ metadata: [String: String]) async throws ->
+      [LangSmithRun],
     traceRuns: @escaping @Sendable (_ projectID: String, _ traceID: String) async throws -> [LangSmithRun],
     topology: @escaping @Sendable (_ graphHash: String) async throws -> LangGraphTopology?,
     findRoot: @escaping @Sendable (_ lgvizRunID: String, _ projectIDs: [String]) async throws -> LangSmithRun?
@@ -37,6 +41,15 @@ public struct LangSmithClient: Sendable {
     self.traceRuns = traceRuns
     self.topology = topology
     self.findRoot = findRoot
+  }
+
+  /// `has(metadata, '{"k":"v"}')`: runs whose metadata holds every pair; nil when empty.
+  public static func metadataFilter(_ metadata: [String: String]) -> String? {
+    guard !metadata.isEmpty,
+      let data = try? JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys, .withoutEscapingSlashes]),
+      let json = String(bytes: data, encoding: .utf8)
+    else { return nil }
+    return "has(metadata, '\(json.replacing("'", with: "\\'"))')"
   }
 
   /// The LangSmith project agents register graph topologies in.
@@ -76,7 +89,7 @@ extension LangSmithClient: DependencyKey {
       hasAPIKey: { apiKey() != nil },
       saveAPIKey: { key in try LangSmithKeychain.write(key) },
       projects: { try await api.projects() },
-      recentRoots: { try await api.recentRoots(projectIDs: $0, since: $1) },
+      recentRoots: { try await api.recentRoots(projectIDs: $0, since: $1, metadata: $2) },
       traceRuns: { try await api.traceRuns(projectID: $0, traceID: $1) },
       topology: { try await api.topology(hash: $0) },
       findRoot: { try await api.findRoot(lgvizRunID: $0, projectIDs: $1) }
@@ -99,7 +112,7 @@ extension LangSmithClient: TestDependencyKey {
     hasAPIKey: { true },
     saveAPIKey: { _ in },
     projects: { [] },
-    recentRoots: { _, _ in [] },
+    recentRoots: { _, _, _ in [] },
     traceRuns: { _, _ in [] },
     topology: { _ in nil },
     findRoot: { _, _ in nil }
@@ -136,9 +149,9 @@ struct LangSmithAPI: Sendable {
     return try await get(components.url!, as: [LangSmithProject].self)
   }
 
-  func recentRoots(projectIDs: [String], since: Date) async throws -> [LangSmithRun] {
+  func recentRoots(projectIDs: [String], since: Date, metadata: [String: String]) async throws -> [LangSmithRun] {
     guard !projectIDs.isEmpty else { return [] }
-    let body: [String: Any] = [
+    var body: [String: Any] = [
       "project_ids": projectIDs,
       "is_root": true,
       "run_type": "CHAIN",
@@ -146,6 +159,7 @@ struct LangSmithAPI: Sendable {
       "min_start_time": LangSmithDate.format(since),
       "selects": Self.runSelects,
     ]
+    if let filter = LangSmithClient.metadataFilter(metadata) { body["filter"] = filter }
     let runs = try await post("api/v2/runs/query", body: body, as: Items.self).all
     return runs.sorted { ($0.startTime ?? .distantPast) > ($1.startTime ?? .distantPast) }
   }

@@ -31,6 +31,11 @@ public struct LangGraphRunsFeature {
     /// Hashes LangSmith had no topology for, so they aren't asked again every poll.
     public var missingTopologies: Set<String> = []
 
+    /// The repo and branch the list is limited to (the Mac pane's worktree);
+    /// nil lists every run (Supacode Remote).
+    public var worktreeScope: Scope?
+    public var scopeLevel: ScopeLevel = .worktree
+
     public var keyDraft = ""
     public var keyError: String?
     public var isSavingKey = false
@@ -48,6 +53,14 @@ public struct LangGraphRunsFeature {
         self.projectID = projectID
         self.title = title
       }
+    }
+
+    /// The run metadata the list asks LangSmith for (lgsmith `lg_repo` / `lg_branch`).
+    public var metadataFilter: [String: String] {
+      guard let scope = worktreeScope else { return [:] }
+      var filter = ["lg_repo": scope.repo]
+      if scopeLevel == .worktree, let branch = scope.branch { filter["lg_branch"] = branch }
+      return filter
     }
 
     public var selectedNode: RunGraph.Node? { selectedNodeID.flatMap { graph?.node($0) } }
@@ -70,6 +83,22 @@ public struct LangGraphRunsFeature {
       return LangSmithClient.runURL(
         tenantID: project(graph.projectID)?.tenantID, projectID: graph.projectID, runID: runID, traceID: graph.traceID)
     }
+  }
+
+  /// A worktree's GitHub repo (`owner/name`, lowercase) and branch.
+  public struct Scope: Equatable, Sendable {
+    public var repo: String
+    public var branch: String?
+
+    public init(repo: String, branch: String?) {
+      self.repo = repo.lowercased()
+      self.branch = branch
+    }
+  }
+
+  public enum ScopeLevel: String, CaseIterable, Equatable, Sendable {
+    case worktree
+    case repo
   }
 
   public struct Listing: Equatable, Sendable {
@@ -112,6 +141,9 @@ public struct LangGraphRunsFeature {
     case saveKeyTapped
     case keySaved(Result<[LangSmithProject], any Error>)
     case forgetKeyTapped
+    /// The Mac pane's worktree changed (nil: no GitHub repo, list everything).
+    case scopeChanged(Scope?)
+    case scopeLevelChanged(ScopeLevel)
   }
 
   @Dependency(\.langSmithClient) var client
@@ -157,6 +189,7 @@ public struct LangGraphRunsFeature {
         let since = now.addingTimeInterval(-Self.listWindow)
         let known = state.projects
         let checkedAt = now
+        let filter = state.metadataFilter
         return .run { [client] send in
           await send(
             .listResponse(
@@ -164,7 +197,7 @@ public struct LangGraphRunsFeature {
                 // Projects change rarely; refetch only until the first answer.
                 let projects = known.isEmpty ? try await client.projects() : known
                 let ids = State.listed(projects, now: checkedAt)
-                return Listing(projects: projects, runs: try await client.recentRoots(ids, since))
+                return Listing(projects: projects, runs: try await client.recentRoots(ids, since, filter))
               }))
         }
         .cancellable(id: CancelID.listFetch, cancelInFlight: true)
@@ -303,6 +336,16 @@ public struct LangGraphRunsFeature {
         state.keyError = error.localizedDescription
         return .none
 
+      case .scopeChanged(let scope):
+        guard scope != state.worktreeScope else { return .none }
+        state.worktreeScope = scope
+        return relist(state: &state)
+
+      case .scopeLevelChanged(let level):
+        guard level != state.scopeLevel else { return .none }
+        state.scopeLevel = level
+        return relist(state: &state)
+
       case .forgetKeyTapped:
         try? client.saveAPIKey(nil)
         state = State()
@@ -313,6 +356,16 @@ public struct LangGraphRunsFeature {
           .cancel(id: CancelID.tracePolling), .cancel(id: CancelID.traceFetch))
       }
     }
+  }
+
+  /// Drops the list for a new scope and asks again; an open run of the old scope closes.
+  private func relist(state: inout State) -> Effect<Action> {
+    state.runs = []
+    state.runsLoaded = false
+    state.listError = nil
+    let close: Effect<Action> = state.selection != nil && state.pendingLgvizRunID == nil ? .send(.closeRun) : .none
+    guard state.hasAPIKey == true else { return close }
+    return .merge(close, .send(.listTick))
   }
 
   private func select(_ run: LangSmithRun, state: inout State) -> Effect<Action> {

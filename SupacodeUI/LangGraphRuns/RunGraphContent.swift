@@ -25,11 +25,8 @@ public struct RunGraphContent: View {
           VStack(spacing: 0) {
             RunHeader(graph: graph, now: context.date)
             Divider()
-            ScrollView([.horizontal, .vertical]) {
-              RunGraphCanvas(graph: graph, now: context.date, selectedNodeID: selectedNodeID, onSelectNode: onSelectNode)
-                .padding()
-            }
-            .defaultScrollAnchor(.top)
+            RunGraphCanvas(graph: graph, now: context.date, selectedNodeID: selectedNodeID, onSelectNode: onSelectNode)
+              .frame(maxWidth: .infinity, maxHeight: .infinity)
           }
         }
       } else if error == nil {
@@ -106,7 +103,9 @@ public struct RunStatusGlyph: View {
   }
 }
 
-/// Lays the graph out by layer (`RunGraph.layers`) and draws edges behind the nodes.
+/// The run graph as a force layout: drag a node and the rest settle around
+/// it; drag the background to pan, pinch to zoom. Lines are solid: a taken
+/// edge is drawn in the accent color, one not taken (yet) stays faint.
 struct RunGraphCanvas: View {
   let graph: RunGraph
   let now: Date
@@ -115,108 +114,220 @@ struct RunGraphCanvas: View {
 
   @ScaledMetric(relativeTo: .body) private var nodeWidth: CGFloat = 150
   @ScaledMetric(relativeTo: .body) private var nodeHeight: CGFloat = 52
-  @ScaledMetric(relativeTo: .body) private var columnGap: CGFloat = 20
-  @ScaledMetric(relativeTo: .body) private var rowGap: CGFloat = 40
+  @ScaledMetric(relativeTo: .body) private var layerGap: CGFloat = 110
+
+  @State private var layout = RunGraphForceLayout()
+  @State private var viewport = RunGraphViewport()
+  @State private var size: CGSize = .zero
+  @State private var settleToken = 0
+  @GestureState private var pan: CGSize = .zero
+  @GestureState private var magnify: CGFloat = 1
+
+  private var metrics: RunGraphForceLayout.Metrics {
+    .init(nodeSize: CGSize(width: nodeWidth, height: nodeHeight), layerGap: layerGap)
+  }
+
+  private var transform: RunGraphViewport.Transform {
+    viewport.transform(in: size, pan: pan, magnify: magnify)
+  }
 
   var body: some View {
-    let geometry = RunGraphGeometry(
-      layers: graph.layers, nodeSize: CGSize(width: nodeWidth, height: nodeHeight), columnGap: columnGap, rowGap: rowGap)
-    ZStack(alignment: .topLeading) {
+    let transform = transform
+    ZStack {
+      Color.clear
+        .contentShape(.rect)
+        .gesture(panGesture)
+        .simultaneousGesture(magnifyGesture)
+        .accessibilityHidden(true)
       Canvas { context, _ in
         for edge in graph.edges {
-          guard let from = geometry.centers[edge.source], let to = geometry.centers[edge.target] else { continue }
-          let path = geometry.path(from: from, to: to, isBack: edge.isBack)
-          let style = StrokeStyle(lineWidth: edge.taken ? 2 : 1, lineCap: .round, dash: edge.conditional ? [4, 4] : [])
+          guard let from = layout.positions[edge.source], let to = layout.positions[edge.target] else { continue }
+          let path = RunGraphEdgePath(
+            from: transform.apply(from), to: transform.apply(to),
+            targetHalfSize: halfSize(of: edge.target, scale: transform.scale))
           let shading: GraphicsContext.Shading = edge.taken ? .color(.accentColor) : .style(.tertiary)
-          context.stroke(path.line, with: shading, style: style)
+          context.stroke(path.line, with: shading, style: StrokeStyle(lineWidth: edge.taken ? 2 : 1, lineCap: .round))
           context.fill(path.arrow, with: shading)
         }
       }
-      .frame(width: geometry.size.width, height: geometry.size.height)
+      .allowsHitTesting(false)
       .accessibilityHidden(true)
 
       ForEach(graph.nodes) { node in
-        if let center = geometry.centers[node.id] {
-          Button {
-            onSelectNode(node.isTerminal ? nil : node.id)
-          } label: {
-            RunNodeChip(node: node, now: now, isSelected: node.id == selectedNodeID)
-              .frame(
-                width: node.isTerminal ? nodeWidth * 0.5 : nodeWidth,
-                height: node.isTerminal ? nodeHeight * 0.55 : nodeHeight)
-          }
-          .buttonStyle(.plain)
-          .disabled(node.isTerminal)
-          .help(node.isTerminal ? node.label : "Show \(node.label) details")
-          .position(center)
+        if let point = layout.positions[node.id] {
+          nodeView(node)
+            .scaleEffect(transform.scale)
+            .position(transform.apply(point))
         }
       }
     }
-    .frame(width: geometry.size.width, height: geometry.size.height, alignment: .topLeading)
+    .coordinateSpace(.named(Self.space))
+    .clipped()
+    .onGeometryChange(for: CGSize.self, of: \.size) { newSize in
+      let first = size == .zero
+      size = newSize
+      if first { viewport.fit(layout.bounds, in: newSize) }
+    }
+    .overlay(alignment: .topTrailing) { controls }
+    .task(id: settleToken) {
+      while layout.step() {
+        try? await Task.sleep(for: .milliseconds(16))
+      }
+    }
+    .onAppear { relayout() }
+    .onChange(of: graph) { relayout() }
+    .onChange(of: metrics) { relayout() }
+  }
+
+  private static let space = "run-graph"
+
+  private func relayout() {
+    let before = layout.bounds
+    layout.update(for: graph, metrics: metrics)
+    if layout.bounds != before { viewport.fit(layout.bounds, in: size) }
+  }
+
+  private func halfSize(of id: String, scale: CGFloat) -> CGSize {
+    let terminal = graph.nodes.first { $0.id == id }?.isTerminal ?? false
+    let size = terminal ? CGSize(width: nodeWidth * 0.5, height: nodeHeight * 0.55) : metrics.nodeSize
+    return CGSize(width: size.width * scale / 2, height: size.height * scale / 2)
+  }
+
+  private func nodeView(_ node: RunGraph.Node) -> some View {
+    Button {
+      onSelectNode(node.isTerminal ? nil : node.id)
+    } label: {
+      RunNodeChip(node: node, now: now, isSelected: node.id == selectedNodeID)
+        .frame(
+          width: node.isTerminal ? nodeWidth * 0.5 : nodeWidth,
+          height: node.isTerminal ? nodeHeight * 0.55 : nodeHeight)
+    }
+    .buttonStyle(.plain)
+    .help(node.isTerminal ? node.label : "Show \(node.label) details; drag to move it")
+    .highPriorityGesture(
+      DragGesture(minimumDistance: 4, coordinateSpace: .named(Self.space))
+        .onChanged { value in
+          layout.drag(node.id, to: transform.invert(value.location))
+          settleToken += 1
+        }
+    )
+  }
+
+  private var controls: some View {
+    HStack(spacing: 4) {
+      Button("Fit", systemImage: "arrow.up.left.and.arrow.down.right") {
+        viewport.fit(layout.bounds, in: size)
+      }
+      .help("Fit the whole graph in the pane")
+      Button("Untangle", systemImage: "arrow.trianglehead.counterclockwise") {
+        layout.release()
+        settleToken += 1
+      }
+      .help("Let go of moved nodes and settle the graph again")
+    }
+    .labelStyle(.iconOnly)
+    .buttonStyle(.bordered)
+    .controlSize(.small)
+    .padding(8)
+  }
+
+  private var panGesture: some Gesture {
+    DragGesture(minimumDistance: 2)
+      .updating($pan) { value, state, _ in state = value.translation }
+      .onEnded { value in viewport.offset += value.translation }
+  }
+
+  private var magnifyGesture: some Gesture {
+    MagnifyGesture()
+      .updating($magnify) { value, state, _ in state = value.magnification }
+      .onEnded { value in viewport.zoom(by: value.magnification) }
   }
 }
 
-/// Where each node sits, and the edge curves between them.
-struct RunGraphGeometry {
-  var centers: [String: CGPoint] = [:]
-  var size: CGSize
-  let nodeSize: CGSize
+/// Pan and zoom of the graph in its pane.
+struct RunGraphViewport: Equatable {
+  var offset: CGSize = .zero
+  var scale: CGFloat = 1
 
-  init(layers: [[String]], nodeSize: CGSize, columnGap: CGFloat, rowGap: CGFloat) {
-    self.nodeSize = nodeSize
-    let widest = max(1, layers.map(\.count).max() ?? 1)
-    let column = nodeSize.width + columnGap
-    // Room on the right for loop edges.
-    let loopMargin = columnGap * 2
-    size = CGSize(
-      width: CGFloat(widest) * column + loopMargin,
-      height: CGFloat(max(1, layers.count)) * (nodeSize.height + rowGap))
-    for (row, layer) in layers.enumerated() {
-      let rowWidth = CGFloat(layer.count) * column
-      let left = (CGFloat(widest) * column - rowWidth) / 2
-      for (index, id) in layer.enumerated() {
-        centers[id] = CGPoint(
-          x: left + column * (CGFloat(index) + 0.5),
-          y: CGFloat(row) * (nodeSize.height + rowGap) + nodeSize.height / 2 + rowGap / 2)
-      }
+  static let scaleRange: ClosedRange<CGFloat> = 0.25...2
+
+  /// Model space to pane space.
+  struct Transform {
+    var center: CGPoint
+    var offset: CGSize
+    var scale: CGFloat
+
+    func apply(_ point: CGPoint) -> CGPoint {
+      CGPoint(x: center.x + offset.width + point.x * scale, y: center.y + offset.height + point.y * scale)
+    }
+
+    func invert(_ point: CGPoint) -> CGPoint {
+      CGPoint(x: (point.x - center.x - offset.width) / scale, y: (point.y - center.y - offset.height) / scale)
     }
   }
 
-  struct EdgePath {
-    var line: Path
-    var arrow: Path
+  func transform(in size: CGSize, pan: CGSize, magnify: CGFloat) -> Transform {
+    Transform(
+      center: CGPoint(x: size.width / 2, y: size.height / 2),
+      offset: CGSize(width: offset.width + pan.width, height: offset.height + pan.height),
+      scale: (scale * magnify).clamped(to: Self.scaleRange))
   }
 
-  func path(from: CGPoint, to: CGPoint, isBack: Bool) -> EdgePath {
-    var line = Path()
-    let tip: CGPoint
-    let direction: CGVector
-    if isBack {
-      // Loops leave the source's right edge and come back into the target's right edge.
-      let start = CGPoint(x: from.x + nodeSize.width / 2, y: from.y)
-      tip = CGPoint(x: to.x + nodeSize.width / 2, y: to.y)
-      let bulge = max(start.x, tip.x) + nodeSize.height
-      line.move(to: start)
-      line.addCurve(to: tip, control1: CGPoint(x: bulge, y: start.y), control2: CGPoint(x: bulge, y: tip.y))
-      direction = CGVector(dx: -1, dy: 0)
-    } else {
-      let start = CGPoint(x: from.x, y: from.y + nodeSize.height / 2)
-      tip = CGPoint(x: to.x, y: to.y - nodeSize.height / 2)
-      let midY = (start.y + tip.y) / 2
-      line.move(to: start)
-      line.addCurve(to: tip, control1: CGPoint(x: start.x, y: midY), control2: CGPoint(x: tip.x, y: midY))
-      direction = CGVector(dx: 0, dy: 1)
-    }
-    var arrow = Path()
-    let length: CGFloat = 7
-    let half: CGFloat = 4
-    let base = CGPoint(x: tip.x - direction.dx * length, y: tip.y - direction.dy * length)
-    let normal = CGVector(dx: -direction.dy, dy: direction.dx)
+  mutating func zoom(by factor: CGFloat) {
+    scale = (scale * factor).clamped(to: Self.scaleRange)
+  }
+
+  /// Scales and centers `bounds` (model space) to fill `size`, never above 1×.
+  mutating func fit(_ bounds: CGRect, in size: CGSize) {
+    guard bounds.width > 0, bounds.height > 0, size.width > 0, size.height > 0 else { return }
+    let margin: CGFloat = 0.9
+    scale = min(size.width / bounds.width, size.height / bounds.height, 1) * margin
+    scale = scale.clamped(to: Self.scaleRange)
+    offset = CGSize(width: -bounds.midX * scale, height: -bounds.midY * scale)
+  }
+}
+
+extension CGSize {
+  static func += (lhs: inout CGSize, rhs: CGSize) {
+    lhs = CGSize(width: lhs.width + rhs.width, height: lhs.height + rhs.height)
+  }
+}
+
+extension Comparable {
+  func clamped(to range: ClosedRange<Self>) -> Self { min(max(self, range.lowerBound), range.upperBound) }
+}
+
+/// A gently curved edge from one node to the edge of the next, with an arrowhead.
+/// The bend keeps A→B and B→A apart.
+struct RunGraphEdgePath {
+  var line = Path()
+  var arrow = Path()
+
+  init(from: CGPoint, to: CGPoint, targetHalfSize: CGSize) {
+    let dx = to.x - from.x
+    let dy = to.y - from.y
+    let length = max(hypot(dx, dy), 0.001)
+    let normal = CGVector(dx: -dy / length, dy: dx / length)
+    let bend = min(length * 0.12, 40)
+    let control = CGPoint(x: (from.x + to.x) / 2 + normal.dx * bend, y: (from.y + to.y) / 2 + normal.dy * bend)
+    // Stop at the target's border, along the curve's last tangent.
+    let tx = to.x - control.x
+    let ty = to.y - control.y
+    let tangent = max(hypot(tx, ty), 0.001)
+    let ux = tx / tangent
+    let uy = ty / tangent
+    let reach = min(
+      abs(ux) > 0.001 ? targetHalfSize.width / abs(ux) : .infinity,
+      abs(uy) > 0.001 ? targetHalfSize.height / abs(uy) : .infinity)
+    let tip = CGPoint(x: to.x - ux * reach, y: to.y - uy * reach)
+    line.move(to: from)
+    line.addQuadCurve(to: tip, control: control)
+    let head: CGFloat = 7
+    let base = CGPoint(x: tip.x - ux * head, y: tip.y - uy * head)
     arrow.move(to: tip)
-    arrow.addLine(to: CGPoint(x: base.x + normal.dx * half, y: base.y + normal.dy * half))
-    arrow.addLine(to: CGPoint(x: base.x - normal.dx * half, y: base.y - normal.dy * half))
+    arrow.addLine(to: CGPoint(x: base.x - uy * 4, y: base.y + ux * 4))
+    arrow.addLine(to: CGPoint(x: base.x + uy * 4, y: base.y - ux * 4))
     arrow.closeSubpath()
-    return EdgePath(line: line, arrow: arrow)
   }
 }
 
@@ -243,7 +354,9 @@ struct RunNodeChip: View {
     .padding(.horizontal, 6)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
     .foregroundStyle(node.state == .notReached ? AnyShapeStyle(.secondary) : AnyShapeStyle(.primary))
+    // Tint over an opaque fill, so lines behind a node don't show through.
     .background(shape.fill(RunFormat.tint(node.state).opacity(node.state == .notReached ? 0.04 : 0.14)))
+    .background(.background, in: shape)
     .overlay {
       if node.state == .running {
         shape.strokeBorder(RunFormat.tint(node.state), lineWidth: 2)
@@ -251,7 +364,7 @@ struct RunNodeChip: View {
       } else {
         shape.strokeBorder(
           RunFormat.tint(node.state).opacity(node.state == .notReached ? 0.3 : 0.8),
-          style: StrokeStyle(lineWidth: isSelected ? 2.5 : 1, dash: node.state == .notReached ? [3, 3] : []))
+          lineWidth: isSelected ? 2.5 : 1)
       }
     }
     .overlay(alignment: .topTrailing) {

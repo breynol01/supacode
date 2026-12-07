@@ -147,7 +147,7 @@ struct LangGraphRunsTests {
       $0.date.now = now
       $0.langSmithClient.hasAPIKey = { true }
       $0.langSmithClient.projects = { projects }
-      $0.langSmithClient.recentRoots = { ids, _ in
+      $0.langSmithClient.recentRoots = { ids, _, _ in
         queried.withValue { $0.append(ids) }
         return runs
       }
@@ -164,6 +164,71 @@ struct LangGraphRunsTests {
     await store.receive(\.listResponse.success)
     #expect(queried.value == [["p1"], ["p1"]])
     await task.cancel()
+  }
+
+  @Test func aWorktreeScopeAsksOnlyForItsRepoAndBranch() async {
+    var initial = LangGraphRunsFeature.State()
+    initial.hasAPIKey = true
+    initial.projects = [LangSmithProject(id: "p1", name: "demo-agent", lastRunStartTime: Self.t0)]
+    initial.runs = [Self.run("other", start: -10, end: nil, parents: [])]
+    initial.runsLoaded = true
+    let filters = LockIsolated<[[String: String]]>([])
+    let mine = [Self.run("mine", start: -5, end: nil, parents: [])]
+    let store = TestStore(initialState: initial) {
+      LangGraphRunsFeature()
+    } withDependencies: {
+      $0.date.now = Self.t0
+      $0.langSmithClient.recentRoots = { _, _, filter in
+        filters.withValue { $0.append(filter) }
+        return mine
+      }
+    }
+    await store.send(.scopeChanged(.init(repo: "Demo/Agent", branch: "feature-x"))) {
+      $0.worktreeScope = .init(repo: "demo/agent", branch: "feature-x")
+      $0.runs = []
+      $0.runsLoaded = false
+    }
+    await store.receive(\.listTick)
+    await store.receive(\.listResponse.success) {
+      $0.runsLoaded = true
+      $0.runs = mine
+    }
+    await store.send(.scopeLevelChanged(.repo)) {
+      $0.scopeLevel = .repo
+      $0.runs = []
+      $0.runsLoaded = false
+    }
+    await store.receive(\.listTick)
+    await store.receive(\.listResponse.success) {
+      $0.runsLoaded = true
+      $0.runs = mine
+    }
+    // The same scope again changes nothing.
+    await store.send(.scopeChanged(.init(repo: "demo/agent", branch: "feature-x")))
+    #expect(
+      filters.value == [
+        ["lg_repo": "demo/agent", "lg_branch": "feature-x"],
+        ["lg_repo": "demo/agent"],
+      ])
+  }
+
+  @Test func aNewWorktreeClosesTheOpenRun() async {
+    var initial = LangGraphRunsFeature.State()
+    initial.selection = .init(traceID: "root", projectID: "p1", title: "root")
+    let store = TestStore(initialState: initial) {
+      LangGraphRunsFeature()
+    }
+    store.exhaustivity = .off(showSkippedAssertions: false)
+    await store.send(.scopeChanged(.init(repo: "demo/agent", branch: nil)))
+    await store.receive(\.closeRun)
+    #expect(store.state.selection == nil)
+  }
+
+  @Test func metadataFilterIsLangSmithHasSyntax() {
+    #expect(LangSmithClient.metadataFilter([:]) == nil)
+    #expect(
+      LangSmithClient.metadataFilter(["lg_repo": "demo/agent", "lg_branch": "x"])
+        == #"has(metadata, '{"lg_branch":"x","lg_repo":"demo/agent"}')"#)
   }
 
   @Test func pollsALiveRunUntilItEndsAndCachesTheTopology() async {
@@ -226,7 +291,7 @@ struct LangGraphRunsTests {
         #expect(ids == ["p1"])
         return found.value
       }
-      $0.langSmithClient.recentRoots = { _, _ in [] }
+      $0.langSmithClient.recentRoots = { _, _, _ in [] }
     }
     await store.send(.open(lgvizRunID: "20261207T0945Z-x")) { $0.pendingLgvizRunID = "20261207T0945Z-x" }
     await store.receive(\.rootFound)
@@ -278,7 +343,7 @@ struct LangGraphRunsTests {
     state.projects = projects
     let projectIDs = state.listedProjectIDs(now: Date())
     try #require(!projectIDs.isEmpty, "no project ran in the last 14 days")
-    let roots = try await client.recentRoots(projectIDs, Date().addingTimeInterval(-3 * 86_400))
+    let roots = try await client.recentRoots(projectIDs, Date().addingTimeInterval(-3 * 86_400), [:])
     for root in roots.prefix(8) {
       let runs = try await client.traceRuns(root.projectID ?? "", root.traceID ?? root.id)
       let topology = try await root.metadata.graphHash.asyncMap { try await client.topology($0) } ?? nil
