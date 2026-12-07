@@ -10,6 +10,7 @@ struct SupacodeCLI: ParsableCommand {
       WorktreeCommand.self,
       PaneCommand.self,
       InspectorCommand.self,  // Fork (shared Claude panel)
+      LangSmithCommand.self,  // Fork (LangGraph runs)
       TabCommand.self,
       SurfaceCommand.self,
       RepoCommand.self,
