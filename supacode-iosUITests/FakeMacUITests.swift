@@ -280,6 +280,35 @@ final class FakeMacUITests: XCTestCase {
     let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
     return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
   }
+
+  // Fork (LangGraph runs): Runs lists LangSmith runs; a run draws its graph live;
+  // a node opens its summary with a way into LangSmith.
+  func testLangGraphRunOpensItsGraphAndANodeSummary() {
+    app.buttons["langgraph-runs"].tap()
+    let run = app.buttons.matching(NSPredicate(format: "label CONTAINS %@", "devops_loop")).firstMatch
+    XCTAssertTrue(run.waitForExistence(timeout: 5), "run list never loaded")
+    run.tap()
+    let scanner = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "pr scanner")).firstMatch
+    XCTAssertTrue(scanner.waitForExistence(timeout: 5), "graph never drew")
+    // Unreached nodes from the topology are drawn too.
+    XCTAssertTrue(app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "issue router")).firstMatch.exists)
+    let running = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "issue scanner")).firstMatch
+    XCTAssertEqual(running.value as? String, "Running")
+    attachScreenshot("langgraph-graph")
+    scanner.tap()
+    let timeInNode = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Time in node")).firstMatch
+    XCTAssertTrue(timeInNode.waitForExistence(timeout: 5), "node summary never opened")
+    let openInLangSmith = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Open in LangSmith")).firstMatch
+    XCTAssertTrue(openInLangSmith.exists)
+    attachScreenshot("langgraph-node-summary")
+  }
+
+  private func attachScreenshot(_ name: String) {
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = name
+    shot.lifetime = .keepAlways
+    add(shot)
+  }
 }
 
 /// The same fake Mac without `RemoteSnapshot.sidebar` (an older Mac build):
@@ -300,4 +329,5 @@ final class FakeMacLegacyUITests: XCTestCase {
     XCTAssertLessThan(active.frame.minY, waiting.frame.minY)
     XCTAssertLessThan(waiting.frame.minY, working.frame.minY, "needs-you sorts above working")
   }
+
 }

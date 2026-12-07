@@ -186,6 +186,7 @@ private nonisolated enum DeeplinkParser {
     case "files": pane = .files
     case "notifications": pane = .notifications
     case "claude": pane = .claude
+    case "langgraph": pane = .langgraph
     default:
       logger.warning("Unknown inspector pane '\(paneRaw)'.")
       return nil
@@ -195,7 +196,8 @@ private nonisolated enum DeeplinkParser {
       logger.warning("Unknown inspector action '\(modeRaw)'.")
       return nil
     }
-    return .worktree(id: worktreeID, action: .inspector(pane: pane, mode: mode))
+    let run = queryItems.first(where: { $0.name == "run" })?.value.flatMap { $0.isEmpty ? nil : $0 }
+    return .worktree(id: worktreeID, action: .inspector(pane: pane, mode: mode, run: run))
   }
 
   private static func parseWorktreeAppearance(
