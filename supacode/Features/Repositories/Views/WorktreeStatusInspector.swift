@@ -1,5 +1,6 @@
 import AppKit
 import ComposableArchitecture
+import SupacodeFeatures
 import SupacodeSettingsShared
 import SwiftUI
 
@@ -18,6 +19,8 @@ struct WorktreeStatusInspectorContainer: View {
   let onPullRequestAction: (RepositoriesFeature.PullRequestAction) -> Void
   let onOpenFile: (URL, OpenWorktreeAction?) -> Void
   let onActivateFile: (URL) -> Void
+  /// Fork (shared Claude panel): nil when the worktree runs no Claude Code tab.
+  var claudePanelStore: StoreOf<SidePanelFeature>?
 
   @Shared(.settingsFile) private var settingsFile
 
@@ -46,6 +49,16 @@ struct WorktreeStatusInspectorContainer: View {
           terminalManager: terminalManager,
           onSelectNotification: onSelectNotification
         )
+      case .claude:
+        // Fork (shared Claude panel): the view the phone draws too. The detail
+        // view keeps the store polling (for the toolbar badge), so this doesn't.
+        if let claudePanelStore {
+          SidePanelView(store: claudePanelStore, drivesPolling: false)
+        } else {
+          ContentUnavailableView(
+            "No Claude Code session", systemImage: "checklist",
+            description: Text("Start Claude Code in a tab of this worktree to see its plan, tasks and your moves."))
+        }
       }
     }
     // The panes are Forms of implicit-font labels (LabeledContent, checks,
