@@ -137,6 +137,12 @@ public struct SidePanel: Codable, Equatable, Sendable {
     public var status: String?
     public var note: String?
 
+    /// An ID `/done` can take as one word (the mod's are h1, h2, ...), so a
+    /// tap never types anything else into the tab.
+    public static func isTickable(_ id: String) -> Bool {
+      !id.isEmpty && id.count <= 16 && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+    }
+
     public init(id: String, title: String?, detail: String? = nil, status: String?, note: String? = nil) {
       self.id = id
       self.title = title

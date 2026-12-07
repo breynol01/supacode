@@ -19,6 +19,8 @@ struct RemoteCommand: ParsableCommand {
       Claude.self,
       Input.self,
       View.self,
+      Send.self,
+      Outbox.self,
       Diagnostics.self,
       Doctor.self,
     ]
@@ -30,6 +32,7 @@ struct RemoteCommand: ParsableCommand {
     static let attachInfo = "remoteAttachInfo"
     static let registerDevice = "remoteRegisterDevice"
     static let pushTest = "remotePushTest"
+    static let attachmentSent = "remoteAttachmentSent"
   }
 
   /// Mirrors `RemoteProtocol.Param`.
@@ -38,6 +41,9 @@ struct RemoteCommand: ParsableCommand {
     static let token = "token"
     static let environment = "environment"
     static let deviceName = "deviceName"
+    static let attachmentName = "attachmentName"
+    static let attachmentMime = "attachmentMime"
+    static let caption = "caption"
   }
 }
 
