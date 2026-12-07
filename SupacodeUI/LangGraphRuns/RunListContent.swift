@@ -8,6 +8,8 @@ public struct RunListContent: View {
   let hasLoaded: Bool
   let error: String?
   let pendingRunID: String?
+  /// Why the list may be empty, when it is limited (a worktree or repo).
+  let emptyDetail: String?
   let onSelect: (LangSmithRun) -> Void
 
   public init(
@@ -16,6 +18,7 @@ public struct RunListContent: View {
     hasLoaded: Bool,
     error: String?,
     pendingRunID: String?,
+    emptyDetail: String? = nil,
     onSelect: @escaping (LangSmithRun) -> Void
   ) {
     self.runs = runs
@@ -23,6 +26,7 @@ public struct RunListContent: View {
     self.hasLoaded = hasLoaded
     self.error = error
     self.pendingRunID = pendingRunID
+    self.emptyDetail = emptyDetail
     self.onSelect = onSelect
   }
 
@@ -59,7 +63,7 @@ public struct RunListContent: View {
       } else if runs.isEmpty, error == nil, pendingRunID == nil {
         ContentUnavailableView(
           "No recent runs", systemImage: "point.3.connected.trianglepath.dotted",
-          description: Text("LangGraph runs traced to LangSmith in the last three days show up here."))
+          description: Text(emptyDetail ?? "LangGraph runs traced to LangSmith in the last three days show up here."))
       }
     }
   }

@@ -22,14 +22,20 @@ public struct LangGraphRunsView: View {
         if store.hasAPIKey == false {
           keyForm
         } else {
-          RunListContent(
-            runs: store.runs,
-            projects: store.projects,
-            hasLoaded: store.runsLoaded,
-            error: store.listError,
-            pendingRunID: store.pendingLgvizRunID,
-            onSelect: { store.send(.runTapped($0)) }
-          )
+          VStack(spacing: 0) {
+            if let scope = store.worktreeScope {
+              scopePicker(scope)
+            }
+            RunListContent(
+              runs: store.runs,
+              projects: store.projects,
+              hasLoaded: store.runsLoaded,
+              error: store.listError,
+              pendingRunID: store.pendingLgvizRunID,
+              emptyDetail: emptyDetail,
+              onSelect: { store.send(.runTapped($0)) }
+            )
+          }
         }
       }
       .navigationTitle("LangGraph Runs")
@@ -72,6 +78,25 @@ public struct LangGraphRunsView: View {
       }
     }
     .task { await store.send(.task).finish() }
+  }
+
+  /// This worktree's runs, or its whole repo's.
+  private func scopePicker(_ scope: LangGraphRunsFeature.Scope) -> some View {
+    Picker("Show runs for", selection: $store.scopeLevel.sending(\.scopeLevelChanged)) {
+      Text(scope.branch ?? "This worktree").tag(LangGraphRunsFeature.ScopeLevel.worktree)
+      Text(scope.repo).tag(LangGraphRunsFeature.ScopeLevel.repo)
+    }
+    .pickerStyle(.segmented)
+    .labelsHidden()
+    .help("Show runs for this worktree's branch, or for its whole repo")
+    .padding(.horizontal)
+    .padding(.vertical, 6)
+  }
+
+  private var emptyDetail: String? {
+    guard let scope = store.worktreeScope else { return nil }
+    let target = store.scopeLevel == .worktree && scope.branch != nil ? "branch \(scope.branch ?? "")" : scope.repo
+    return "No LangGraph runs tagged with \(target) in the last three days. Runs carry their repo and branch from today on."
   }
 
   private var keyForm: some View {
