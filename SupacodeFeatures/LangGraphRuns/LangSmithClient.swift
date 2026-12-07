@@ -43,13 +43,25 @@ public struct LangSmithClient: Sendable {
     self.findRoot = findRoot
   }
 
-  /// `has(metadata, '{"k":"v"}')`: runs whose metadata holds every pair; nil when empty.
+  /// A run-query filter LangSmith's v2 API accepts: one `metadata_key` /
+  /// `metadata_value` pair (v2 rejects `has(metadata, …)`). With several
+  /// pairs, LangSmith filters on `lg_repo` and `recentRoots` checks the rest
+  /// on the runs that come back. It matches finished runs only.
   public static func metadataFilter(_ metadata: [String: String]) -> String? {
-    guard !metadata.isEmpty,
-      let data = try? JSONSerialization.data(withJSONObject: metadata, options: [.sortedKeys, .withoutEscapingSlashes]),
-      let json = String(bytes: data, encoding: .utf8)
-    else { return nil }
-    return "has(metadata, '\(json.replacing("'", with: "\\'"))')"
+    let key = metadata["lg_repo"] != nil ? "lg_repo" : metadata.keys.sorted().first
+    guard let key, let value = metadata[key] else { return nil }
+    return "and(eq(metadata_key, \"\(LangSmithAPI.escape(key))\"), eq(metadata_value, \"\(LangSmithAPI.escape(value))\"))"
+  }
+
+  /// Whether a run's metadata carries every pair (the lgsmith keys the filter knows).
+  public static func matches(_ run: LangSmithRun, _ metadata: [String: String]) -> Bool {
+    metadata.allSatisfy { key, value in
+      switch key {
+      case "lg_repo": run.metadata.repo?.lowercased() == value.lowercased()
+      case "lg_branch": run.metadata.branch == value
+      default: true
+      }
+    }
   }
 
   /// The LangSmith project agents register graph topologies in.
@@ -167,20 +179,30 @@ struct LangSmithAPI: Sendable {
     return projects
   }
 
+  /// Recent graph roots. With metadata, LangSmith only indexes a run's metadata
+  /// once it ends, so finished runs come from a metadata filter and in-flight
+  /// runs from a status filter; both are checked against the metadata here.
   func recentRoots(projectIDs: [String], since: Date, metadata: [String: String]) async throws -> [LangSmithRun] {
     guard !projectIDs.isEmpty else { return [] }
-    var body: [String: Any] = [
-      "project_ids": projectIDs,
-      "is_root": true,
-      "run_type": "CHAIN",
-      "page_size": 100,
-      "min_start_time": LangSmithDate.format(since),
-      "selects": Self.runSelects,
-    ]
-    if let filter = LangSmithClient.metadataFilter(metadata) { body["filter"] = filter }
-    let runs = try await post("api/v2/runs/query", body: body, as: Items.self).all
-      .filter { !Self.internalRootNames.contains($0.name) }
-    return runs.sorted { ($0.startTime ?? .distantPast) > ($1.startTime ?? .distantPast) }
+    let filters: [String?] =
+      metadata.isEmpty ? [nil] : [LangSmithClient.metadataFilter(metadata), #"eq(status, "pending")"#]
+    var byID: [String: LangSmithRun] = [:]
+    for filter in filters {
+      var body: [String: Any] = [
+        "project_ids": projectIDs,
+        "is_root": true,
+        "run_type": "CHAIN",
+        "page_size": 100,
+        "min_start_time": LangSmithDate.format(since),
+        "selects": Self.runSelects,
+      ]
+      if let filter { body["filter"] = filter }
+      for run in try await post("api/v2/runs/query", body: body, as: Items.self).all
+      where !Self.internalRootNames.contains(run.name) && LangSmithClient.matches(run, metadata) {
+        byID[run.id] = run
+      }
+    }
+    return byID.values.sorted { ($0.startTime ?? .distantPast) > ($1.startTime ?? .distantPast) }
   }
 
   func traceRuns(projectID: String, traceID: String) async throws -> [LangSmithRun] {
