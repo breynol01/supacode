@@ -118,6 +118,7 @@ struct ClaudeChatContent: View {
           reviewPlan: store.plan == nil ? nil : { store.isShowingPlan = true },
           choose: choose,
           submitMultiSelect: { store.send(.multiSelectSubmitTapped) },
+          isSubmitting: store.isSubmittingMultiSelect,
           maxChoicesHeight: max(160, viewHeight * 0.4)
         )
       }
@@ -414,6 +415,8 @@ private struct ChoiceCard: View {
   let reviewPlan: (() -> Void)?
   let choose: (ClaudeScreen.Choice) -> Void
   let submitMultiSelect: () -> Void
+  /// Submit was tapped; waiting for Claude's review page.
+  let isSubmitting: Bool
   /// Past this the options scroll, so the title and Submit stay visible.
   let maxChoicesHeight: CGFloat
   @State private var expanded: Set<Int> = []
@@ -464,15 +467,22 @@ private struct ChoiceCard: View {
       }
       .scrollBounceBehavior(.basedOnSize)
       .frame(height: min(choicesHeight, maxChoicesHeight))
+      .disabled(isSubmitting)
       if screen.isMultiSelect {
         Button(action: submitMultiSelect) {
-          Label("Submit", systemImage: "checkmark.circle.fill")
-            .font(.subheadline.weight(.semibold))
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 8)
+          Group {
+            if isSubmitting {
+              ProgressView()
+            } else {
+              Label("Submit", systemImage: "checkmark.circle.fill")
+            }
+          }
+          .font(.subheadline.weight(.semibold))
+          .frame(maxWidth: .infinity)
+          .padding(.vertical, 8)
         }
         .buttonStyle(.glassProminent)
-        .disabled(!screen.choices.contains { $0.isChecked == true })
+        .disabled(isSubmitting || !screen.choices.contains { $0.isChecked == true })
         .accessibilityIdentifier("choice-multiselect-submit")
       }
     }
