@@ -86,4 +86,42 @@ final class LiveMacSmokeTests: XCTestCase {
     app.alerts.buttons["Archive"].tap()
     XCTAssertTrue(app.navigationBars[branch].waitForNonExistence(timeout: 30), "archive didn't finish")
   }
+
+  /// A "Your move" tap in a tab's `/side` panel ticks the item on the Mac.
+  /// Runs only with SUPACODE_LIVE_HUMAN (`make test-ios-live-human`): the
+  /// agent creates a throwaway item, the test taps it, and the Mac-side panel
+  /// file must then say "done". SUPACODE_LIVE_WORKTREE names the worktree.
+  func testYourMoveTapTicksTheItemOnTheMac() throws {
+    let environment = ProcessInfo.processInfo.environment
+    let human = environment["SUPACODE_LIVE_HUMAN"] ?? ""
+    try XCTSkipIf(human.isEmpty, "Needs a throwaway item: run `make test-ios-live-human`")
+    let worktree = try XCTUnwrap(environment["SUPACODE_LIVE_WORKTREE"], "no worktree")
+    let worktreeRow = app.staticTexts[worktree]
+    XCTAssertTrue(worktreeRow.waitForExistence(timeout: 30), "never connected, or no worktree \(worktree)")
+    worktreeRow.tap()
+    let item = app.descendants(matching: .any)["side-human-\(human)"]
+    // The pager opens on the worktree's Claude tab; the panel is a page away.
+    for _ in 0..<6 where !item.waitForExistence(timeout: 4) {
+      app.swipeLeft()
+    }
+    XCTAssertTrue(item.waitForExistence(timeout: 10), "panel item \(human) never showed")
+    item.tap()
+    XCTAssertTrue(item.waitForNonExistence(timeout: 30), "item stayed open")
+    XCTAssertFalse(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "running in this tab")).firstMatch.exists,
+      "tick failed")
+    #if targetEnvironment(simulator)
+      if let panelFile = environment["SUPACODE_LIVE_PANEL_FILE"] {
+        let ticked = expectation(
+          for: NSPredicate { _, _ in
+            guard let data = FileManager.default.contents(atPath: panelFile),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let humans = json["humans"] as? [[String: Any]]
+            else { return false }
+            return humans.contains { $0["id"] as? String == human && $0["status"] as? String == "done" }
+          }, evaluatedWith: nil)
+        wait(for: [ticked], timeout: 20)
+      }
+    #endif
+  }
 }
