@@ -80,6 +80,9 @@ public struct LangSmithRunMetadata: Codable, Equatable, Hashable, Sendable {
   public var fallback: Bool?
   public var issueKey: String?
   public var threadID: String?
+  /// lgsmith: the GitHub repo (`owner/name`) and branch the run works on.
+  public var repo: String?
+  public var branch: String?
 
   public init(
     langgraphNode: String? = nil,
@@ -92,7 +95,9 @@ public struct LangSmithRunMetadata: Codable, Equatable, Hashable, Sendable {
     effort: String? = nil,
     fallback: Bool? = nil,
     issueKey: String? = nil,
-    threadID: String? = nil
+    threadID: String? = nil,
+    repo: String? = nil,
+    branch: String? = nil
   ) {
     self.langgraphNode = langgraphNode
     self.langgraphStep = langgraphStep
@@ -105,6 +110,8 @@ public struct LangSmithRunMetadata: Codable, Equatable, Hashable, Sendable {
     self.fallback = fallback
     self.issueKey = issueKey
     self.threadID = threadID
+    self.repo = repo
+    self.branch = branch
   }
 
   enum CodingKeys: String, CodingKey {
@@ -119,6 +126,8 @@ public struct LangSmithRunMetadata: Codable, Equatable, Hashable, Sendable {
     case fallback = "lg_fallback"
     case issueKey = "issue_key"
     case threadID = "thread_id"
+    case repo = "lg_repo"
+    case branch = "lg_branch"
   }
 
   public init(from decoder: any Decoder) throws {
@@ -139,6 +148,8 @@ public struct LangSmithRunMetadata: Codable, Equatable, Hashable, Sendable {
     fallback = try? container.decode(Bool.self, forKey: .fallback)
     issueKey = string(.issueKey)
     threadID = string(.threadID)
+    repo = string(.repo)
+    branch = string(.branch)
   }
 }
 

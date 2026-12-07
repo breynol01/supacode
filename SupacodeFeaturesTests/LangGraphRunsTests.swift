@@ -224,11 +224,16 @@ struct LangGraphRunsTests {
     #expect(store.state.selection == nil)
   }
 
-  @Test func metadataFilterIsLangSmithHasSyntax() {
+  @Test func metadataFilterIsOneV2KeyValuePairAndTheRestIsCheckedOnTheRuns() {
     #expect(LangSmithClient.metadataFilter([:]) == nil)
     #expect(
       LangSmithClient.metadataFilter(["lg_repo": "demo/agent", "lg_branch": "x"])
-        == #"has(metadata, '{"lg_branch":"x","lg_repo":"demo/agent"}')"#)
+        == #"and(eq(metadata_key, "lg_repo"), eq(metadata_value, "demo/agent"))"#)
+    let tagged = LangSmithRun(
+      id: "r", name: "loop", metadata: LangSmithRunMetadata(repo: "Demo/Agent", branch: "x"))
+    #expect(LangSmithClient.matches(tagged, ["lg_repo": "demo/agent", "lg_branch": "x"]))
+    #expect(!LangSmithClient.matches(tagged, ["lg_repo": "demo/agent", "lg_branch": "main"]))
+    #expect(!LangSmithClient.matches(LangSmithRun(id: "u", name: "old"), ["lg_repo": "demo/agent"]))
   }
 
   @Test func pollsALiveRunUntilItEndsAndCachesTheTopology() async {
@@ -344,6 +349,12 @@ struct LangGraphRunsTests {
     let projectIDs = state.listedProjectIDs(now: Date())
     try #require(!projectIDs.isEmpty, "no project ran in the last 14 days")
     let roots = try await client.recentRoots(projectIDs, Date().addingTimeInterval(-3 * 86_400), [:])
+    // The worktree filter must be one LangSmith's v2 query accepts (it answers 400 otherwise).
+    let scoped = try await client.recentRoots(
+      projectIDs, Date().addingTimeInterval(-3 * 86_400), ["lg_repo": "breynol01/harness", "lg_branch": "main"])
+    #expect(scoped.allSatisfy { $0.metadata.repo == "breynol01/harness" && $0.metadata.branch == "main" })
+    // harness tags every run with its repo and branch now, so a busy day lists at least one.
+    if environment["LANGSMITH_EXPECT_SCOPED"] != nil { #expect(!scoped.isEmpty) }
     for root in roots.prefix(8) {
       let runs = try await client.traceRuns(root.projectID ?? "", root.traceID ?? root.id)
       let topology = try await root.metadata.graphHash.asyncMap { try await client.topology($0) } ?? nil
