@@ -67,10 +67,13 @@ public enum LangSmithError: LocalizedError, Equatable {
 }
 
 extension LangSmithClient: DependencyKey {
-  public static let liveValue: LangSmithClient = {
-    let api = LangSmithAPI()
+  public static let liveValue = live(apiKey: { LangSmithKeychain.read() })
+
+  /// The REST client with the key from `apiKey`; the live value reads the Keychain.
+  public static func live(apiKey: @escaping @Sendable () -> String?) -> LangSmithClient {
+    let api = LangSmithAPI(apiKey: apiKey)
     return LangSmithClient(
-      hasAPIKey: { LangSmithKeychain.read() != nil },
+      hasAPIKey: { apiKey() != nil },
       saveAPIKey: { key in try LangSmithKeychain.write(key) },
       projects: { try await api.projects() },
       recentRoots: { try await api.recentRoots(projectIDs: $0, since: $1) },
@@ -78,7 +81,7 @@ extension LangSmithClient: DependencyKey {
       topology: { try await api.topology(hash: $0) },
       findRoot: { try await api.findRoot(lgvizRunID: $0, projectIDs: $1) }
     )
-  }()
+  }
 }
 
 extension LangSmithClient: TestDependencyKey {
@@ -110,9 +113,11 @@ extension DependencyValues {
   }
 }
 
-/// The LangSmith REST calls. Endpoints verified against the AP workspace
+/// The LangSmith REST calls. Endpoints verified against a live workspace
 /// 2026-12-07: `x-api-key` alone authenticates; v2 run queries are live.
 struct LangSmithAPI: Sendable {
+  let apiKey: @Sendable () -> String?
+
   static let base = URL(string: "https://api.smith.langchain.com")!
   static let runSelects = [
     "ID", "TRACE_ID", "PROJECT_ID", "NAME", "RUN_TYPE", "STATUS", "START_TIME", "END_TIME",
@@ -195,7 +200,7 @@ struct LangSmithAPI: Sendable {
   }
 
   private func request(_ url: URL) throws -> URLRequest {
-    guard let key = LangSmithKeychain.read() else { throw LangSmithError.noAPIKey }
+    guard let key = apiKey() else { throw LangSmithError.noAPIKey }
     var request = URLRequest(url: url, timeoutInterval: 20)
     request.setValue(key, forHTTPHeaderField: "x-api-key")
     request.setValue("application/json", forHTTPHeaderField: "accept")
