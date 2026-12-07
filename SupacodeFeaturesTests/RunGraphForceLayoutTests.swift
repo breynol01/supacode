@@ -68,3 +68,16 @@ struct RunGraphForceLayoutTests {
     #expect(layout.positions == before)
   }
 }
+
+struct RunFormatModelTests {
+  @Test func nodeModelLineReadsLikeGraphView() {
+    var node = RunGraph.Node(id: "work")
+    #expect(RunFormat.models(node) == nil)
+    node.models = ["claude-fable-5-2"]
+    node.effort = "low"
+    #expect(RunFormat.models(node) == "fable:low")
+    node.models.append("claude-sonnet-5-5")
+    node.usedFallback = true
+    #expect(RunFormat.models(node) == "fable→sonnet:low")
+  }
+}
