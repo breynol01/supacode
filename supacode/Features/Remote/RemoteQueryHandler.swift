@@ -48,7 +48,8 @@ enum RemoteQueryHandler {
         layout: { terminalManager.layoutState(for: $0)?.layout },
         hostName: computerName,
         now: Date(),
-        hideSubtitleOnMatch: hideSubtitleOnMatch
+        hideSubtitleOnMatch: hideSubtitleOnMatch,
+        views: RemoteViewRegistry.load()
       )
       reply(clientFD: clientFD, encoding: snapshot)
 
