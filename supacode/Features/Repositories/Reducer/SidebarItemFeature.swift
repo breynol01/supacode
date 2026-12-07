@@ -115,6 +115,10 @@ struct SidebarItemFeature {
     /// user focuses the surface, and the top-priority Active-rail bucket.
     var hasAgentError: Bool { agentSnapshot.hasError }
 
+    /// Highest context-window percentage used by an agent session on this row,
+    /// nil when none reported one (or agent badges are off).
+    var contextUsedPercent: Int?
+
     var surfaceIDs: [UUID] = []
     /// Sticky once `terminalProjectionChanged` arrives, so a subsequent
     /// `surfaceIDs == []` (user closed every tab) doesn't re-seed dead UUIDs
@@ -145,6 +149,7 @@ struct SidebarItemFeature {
     case pullRequestChanged(ForgePullRequest?, branchAtQueryTime: String)
     case pullRequestDetailApplied(pullRequestNumber: Int, ForgePullRequestDetail)
     case agentSnapshotChanged(AgentPresenceFeature.RowSnapshot)
+    case contextUsageChanged(Int?)
     case terminalProjectionChanged(WorktreeRowProjection)
     case dragSessionChanged(isDragging: Bool)
     case focusTerminalRequested
@@ -199,6 +204,11 @@ struct SidebarItemFeature {
       case .agentSnapshotChanged(let snapshot):
         guard state.agentSnapshot != snapshot else { return .none }
         state.agentSnapshot = snapshot
+        return .none
+
+      case .contextUsageChanged(let percent):
+        guard state.contextUsedPercent != percent else { return .none }
+        state.contextUsedPercent = percent
         return .none
 
       case .terminalProjectionChanged(let projection):
