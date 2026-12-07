@@ -506,7 +506,7 @@ enum UITestMode {
         hasAPIKey: { true },
         saveAPIKey: { _ in },
         projects: { [project] },
-        recentRoots: { _, _ in [root] },
+        recentRoots: { _, _, _ in [root] },
         traceRuns: { _, _ in runs },
         topology: { _ in topology },
         findRoot: { _, _ in root }

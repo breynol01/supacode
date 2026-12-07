@@ -260,6 +260,24 @@ struct AppFeatureDeeplinkTests {
     #expect(store.state.langGraphRuns.pendingLgvizRunID == "run-2")
   }
 
+  @Test(.dependencies) func langGraphPaneScopesRunsToTheWorktreeRepoAndBranch() async {
+    let worktree = makeWorktree(name: "feature-x")
+    let store = TestStore(
+      initialState: AppFeature.State(
+        repositories: makeRepositoriesState(worktree: worktree),
+        settings: SettingsFeature.State()
+      )
+    ) {
+      AppFeature()
+    } withDependencies: {
+      $0.gitClient.remoteInfo = { _ in GithubRemoteInfo(host: "github.com", owner: "Demo", repo: "Agent") }
+    }
+    store.exhaustivity = .off
+    await store.send(.langGraphScopeRequested)
+    await store.receive(\.langGraphRuns.scopeChanged)
+    #expect(store.state.langGraphRuns.worktreeScope == .init(repo: "demo/agent", branch: "feature-x"))
+  }
+
   @Test(.dependencies) func inspectorDeeplinkForAnUnselectedWorktreeIsDropped() async {
     let selected = makeWorktree()
     let other = makeWorktree(id: "/tmp/repo/wt-2", name: "wt-2")
