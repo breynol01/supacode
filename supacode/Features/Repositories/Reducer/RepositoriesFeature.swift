@@ -227,6 +227,10 @@ struct RepositoriesFeature {
     var queuedPullRequestRefreshByRepositoryID: [Repository.ID: PendingPullRequestRefresh] = [:]
     /// Worktrees with an in-flight open-fetch; dedups repeated presses to one query.
     var inFlightPullRequestOpenFetchWorktreeIDs: Set<Worktree.ID> = []
+    /// Fork (defer merged archive): merged worktrees whose archive/delete waits for
+    /// their agents to exit. In memory only; a relaunch drops them, and the next
+    /// refresh won't re-arm them since the merge is no longer a transition.
+    var deferredMergedWorktreeRepositoryIDs: [Worktree.ID: Repository.ID] = [:]
     var sidebarSelectedWorktreeIDs: Set<Worktree.ID> = []
     var nextPendingSidebarRevealID = 0
     var pendingSidebarReveal: PendingSidebarReveal?
@@ -2871,6 +2875,12 @@ struct RepositoriesFeature {
             mergedLifecycle != .deleting,
             mergedLifecycle != .deletingScript
           {
+            // Fork (defer merged archive): an agent still on the row may be doing
+            // post-merge work (deploy checks, QA). Wait until it exits.
+            if state.isWorktreeOccupiedByAgent(worktreeID) {
+              state.deferredMergedWorktreeRepositoryIDs[worktreeID] = repositoryID
+              continue
+            }
             switch resolvedMergedAction {
             case .archive:
               archiveWorktreeIDs.append(worktreeID)
@@ -4913,6 +4923,10 @@ struct RepositoriesFeature {
         }
         return .none
 
+      case .sidebarItems(.element(id: let id, action: .agentSnapshotChanged)),
+        .sidebarItems(.element(id: let id, action: .terminalProjectionChanged)):
+        return deferredMergedActionEffect(state: &state, worktreeID: id)
+
       case .sidebarItems:
         return .none
 
@@ -5011,6 +5025,38 @@ struct RepositoriesFeature {
   /// Detail tier: enrich only the selected worktree's open proposal, riding
   /// the summary refresh that already carries the selection cooldown. `.none`
   /// when the selection, state, or forge does not qualify.
+  /// Fork (defer merged archive): runs a deferred merged-worktree action once the
+  /// row's last agent exits. The policy is re-read now, so switching to "Do
+  /// nothing" meanwhile cancels it.
+  private func deferredMergedActionEffect(state: inout State, worktreeID: Worktree.ID) -> Effect<Action> {
+    guard let repositoryID = state.deferredMergedWorktreeRepositoryIDs[worktreeID],
+      !state.isWorktreeOccupiedByAgent(worktreeID)
+    else {
+      return .none
+    }
+    state.deferredMergedWorktreeRepositoryIDs[worktreeID] = nil
+    guard let repository = state.repositories[id: repositoryID],
+      repository.worktrees[id: worktreeID] != nil,
+      !state.isWorktreeArchived(worktreeID)
+    else {
+      return .none
+    }
+    let lifecycle = state.sidebarItems[id: worktreeID]?.lifecycle ?? .idle
+    guard lifecycle != .deleting, lifecycle != .deletingScript else { return .none }
+    let repositorySettings = RepositorySettingsKey(
+      rootURL: repository.rootURL,
+      host: repository.host
+    ).currentSettings()
+    switch repositorySettings.mergedWorktreeAction ?? state.mergedWorktreeAction {
+    case .archive:
+      return .send(.archiveWorktreeConfirmed(worktreeID, repositoryID))
+    case .delete:
+      return .send(.deleteSidebarItemConfirmed(worktreeID, repositoryID))
+    case .ignore:
+      return .none
+    }
+  }
+
   private func pullRequestDetailEffect(
     state: State,
     repository: Repository,
@@ -6116,6 +6162,14 @@ extension RepositoriesFeature.State {
       }
     }
     return set
+  }
+
+  /// Fork (defer merged archive): an agent session is open on the row, or a
+  /// surface reports work in progress. Agent badges off hide `agents`, so the
+  /// working flag still counts.
+  func isWorktreeOccupiedByAgent(_ id: Worktree.ID) -> Bool {
+    guard let item = sidebarItems[id: id] else { return false }
+    return item.isTaskRunning || !item.agents.isEmpty
   }
 
   func isWorktreeArchived(_ id: Worktree.ID) -> Bool {
