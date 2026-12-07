@@ -20,7 +20,7 @@ public struct SidePanelView: View {
   public var body: some View {
     SidePanelContent(
       panel: store.panel,
-      error: store.error,
+      error: store.humanError ?? store.error,
       hasLoaded: store.hasLoaded,
       updatingHumans: store.updatingHumans,
       onDone: { store.send(.humanTapped($0)) },
