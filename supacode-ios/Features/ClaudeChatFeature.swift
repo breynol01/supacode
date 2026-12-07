@@ -31,6 +31,13 @@ struct ClaudeChatFeature {
     /// A free-text choice ("Tell Claude what to change") was picked: the next
     /// send is its answer.
     var freeTextChoice: Int?
+    /// Multi-select boxes ticked here but not yet seen ticked on the Mac. A
+    /// screen read already in flight when the digit went out still shows the
+    /// old state; holding the tap stops the box flickering back. Each entry
+    /// gives up after a few reads in case the key never landed.
+    var pendingToggles: [Int: PendingToggle] = [:]
+    /// Submit was tapped; the card stays (disabled) until the review page arrives.
+    var isSubmittingMultiSelect = false
 
     var id: String { surfaceID }
     var isBusy: Bool { screen.isBusy || status == "busy" }
@@ -47,6 +54,11 @@ struct ClaudeChatFeature {
     var canSend: Bool {
       (!isAsking || freeTextChoice != nil) && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
         && pendingPrompt == nil
+    }
+
+    struct PendingToggle: Equatable {
+      var isChecked: Bool
+      var readsLeft = 3
     }
 
     init(surfaceID: String, tabTitle: String) {
@@ -134,7 +146,13 @@ struct ClaudeChatFeature {
         if let lines = response.lines { state.transcript.append(lines) }
         if let offset = response.offset { state.offset = offset }
         if let screen = response.screen {
-          state.screen = ClaudeScreen(lines: screen).withDetails(from: state.transcript.pendingQuestions)
+          let next = ClaudeScreen(lines: screen).withDetails(from: state.transcript.pendingQuestions)
+          if state.isSubmittingMultiSelect, next.isMultiSelect, next.choices.map(\.label) == state.screen.choices.map(\.label) {
+            // A read from before Submit landed; keep the disabled card.
+          } else {
+            state.isSubmittingMultiSelect = false
+            state.screen = Self.applyingPendingToggles(to: next, state: &state)
+          }
         }
         if state.screen.isPlanApproval {
           if let plan = response.plan { state.plan = plan }
@@ -142,7 +160,10 @@ struct ClaudeChatFeature {
           state.plan = nil
           state.isShowingPlan = false
         }
-        if state.screen.choices.isEmpty { state.freeTextChoice = nil }
+        if state.screen.choices.isEmpty {
+          state.freeTextChoice = nil
+          state.isSubmittingMultiSelect = false
+        }
         if let pending = state.pendingPrompt, state.transcript.lastUserText == pending {
           state.pendingPrompt = nil
         }
@@ -195,7 +216,9 @@ struct ClaudeChatFeature {
           let checked = state.screen.choices[index].isChecked
         {
           // A digit toggles a multi-select box; the card stays up until Submit.
+          guard !state.isSubmittingMultiSelect else { return .none }
           state.screen.choices[index].isChecked = !checked
+          state.pendingToggles[number] = State.PendingToggle(isChecked: !checked)
           return .send(.keyTapped(key))
         }
         // Optimistically clear the card; the next poll shows what's really there.
@@ -205,11 +228,12 @@ struct ClaudeChatFeature {
         return .send(.keyTapped(key))
 
       case .multiSelectSubmitTapped:
-        guard state.screen.isMultiSelect else { return .none }
-        // → opens Claude's "Review your answers" page, which arrives as a
-        // plain choice card (Submit answers / Cancel) on the next poll.
-        state.screen.choices = []
-        state.screen.prompt = nil
+        guard state.screen.isMultiSelect, !state.isSubmittingMultiSelect else { return .none }
+        // → opens Claude's "Review your answers" page, which replaces this
+        // card (Submit answers / Cancel) on a later poll. Until then the card
+        // stays, disabled, rather than vanishing and popping back.
+        state.isSubmittingMultiSelect = true
+        state.pendingToggles = [:]
         return .send(.keyTapped(.right))
 
       case .modeSelected(let target):
@@ -256,6 +280,31 @@ struct ClaudeChatFeature {
         return .send(.delegate(.openTerminal(surfaceID: state.surfaceID, title: state.tabTitle)))
       }
     }
+  }
+
+  /// Lays boxes ticked here over a screen read that hasn't caught up yet.
+  static func applyingPendingToggles(to screen: ClaudeScreen, state: inout State) -> ClaudeScreen {
+    guard screen.isMultiSelect, !state.pendingToggles.isEmpty else {
+      state.pendingToggles = [:]
+      return screen
+    }
+    var screen = screen
+    for (number, var pending) in state.pendingToggles {
+      guard let index = screen.choices.firstIndex(where: { $0.number == number }),
+        let checked = screen.choices[index].isChecked
+      else {
+        state.pendingToggles[number] = nil
+        continue
+      }
+      pending.readsLeft -= 1
+      if checked == pending.isChecked || pending.readsLeft <= 0 {
+        state.pendingToggles[number] = nil
+      } else {
+        screen.choices[index].isChecked = pending.isChecked
+        state.pendingToggles[number] = pending
+      }
+    }
+    return screen
   }
 
   private func input(_ state: State, _ command: String, prompt: String?) -> Effect<Action> {

@@ -349,14 +349,53 @@ struct RemoteAppFeatureTests {
     await store.send(.choiceTapped(2)) { $0.screen.choices[1].isChecked = true }
     await store.receive(\.keyTapped)
     #expect(store.state.screen.prompt == "Which fruits?")
-    await store.send(.multiSelectSubmitTapped) {
-      $0.screen.choices = []
-      $0.screen.prompt = nil
-    }
+    // Submit keeps the card (disabled) until the review page arrives.
+    await store.send(.multiSelectSubmitTapped) { $0.isSubmittingMultiSelect = true }
     await store.receive(\.keyTapped)
     await store.skipReceivedActions()
+    #expect(store.state.screen.choices.count == 2)
     #expect(commands.value.first?.hasSuffix("'--key' '2'") == true)
     #expect(commands.value.contains { $0.hasSuffix("'--key' 'right'") })
+  }
+
+  /// Screen reads that predate a tap don't flip the box back.
+  @Test func staleScreenReadsDontUndoATickOrBringBackTheQuestion() async {
+    func response(_ screen: [String]) -> ClaudeSessionResponse {
+      ClaudeSessionResponse(sessionID: "s1", status: "idle", offset: 1, lines: [], screen: screen, plan: nil)
+    }
+    func question(cherry: Bool) -> [String] {
+      [
+        "Which fruits?",
+        "❯ 1. [ ] Apple",
+        "  2. [\(cherry ? "✔" : " ")] Cherry",
+        "Enter to select · ↑/↓ to navigate · Esc to cancel",
+      ]
+    }
+    let review = ["Review your answers", "", "❯ 1. Submit answers", "  2. Cancel"]
+    var state = ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")
+    state.hasLoaded = true
+    state.sessionID = "s1"
+    state.screen = ClaudeScreen(lines: question(cherry: false))
+    let store = TestStore(initialState: state) {
+      ClaudeChatFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { _, _ in "" }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+    await store.send(.choiceTapped(2))
+    await store.skipReceivedActions()
+    await store.send(.response(.success(response(question(cherry: false)))))
+    #expect(store.state.screen.choices[1].isChecked == true)
+    await store.send(.response(.success(response(question(cherry: true)))))
+    #expect(store.state.pendingToggles.isEmpty)
+    await store.send(.multiSelectSubmitTapped)
+    await store.skipReceivedActions()
+    await store.send(.response(.success(response(question(cherry: true)))))
+    #expect(store.state.isSubmittingMultiSelect)
+    await store.send(.response(.success(response(review))))
+    #expect(!store.state.isSubmittingMultiSelect)
+    #expect(store.state.screen.prompt == "Review your answers")
   }
 
   @Test func planPromptCarriesThePlanAndAFreeTextChoiceTakesTheComposer() async {
