@@ -238,6 +238,28 @@ struct AppFeatureDeeplinkTests {
     }
   }
 
+  // Fork (LangGraph runs): a run id opens that run, and keeps an open pane open.
+  @Test(.dependencies) func langGraphDeeplinkShowsThePaneAndOpensTheRun() async {
+    let worktree = makeWorktree()
+    let store = makeStore(worktree: worktree)
+    store.exhaustivity = .off
+
+    await store.send(
+      .deeplink(.worktree(id: worktree.id, action: .inspector(pane: .langgraph, mode: .toggle, run: "run-1"))))
+    await store.receive(\.langGraphRuns.open)
+    await store.receive(\.repositories.toggleInspectorPane)
+    #expect(store.state.repositories.inspectorPane == .langgraph)
+    #expect(store.state.repositories.inspectorPresented == true)
+    #expect(store.state.langGraphRuns.pendingLgvizRunID == "run-1")
+
+    // Toggle with a run while the pane shows: opens the run, keeps the pane.
+    await store.send(
+      .deeplink(.worktree(id: worktree.id, action: .inspector(pane: .langgraph, mode: .toggle, run: "run-2"))))
+    await store.receive(\.langGraphRuns.open)
+    #expect(store.state.repositories.inspectorPresented == true)
+    #expect(store.state.langGraphRuns.pendingLgvizRunID == "run-2")
+  }
+
   @Test(.dependencies) func inspectorDeeplinkForAnUnselectedWorktreeIsDropped() async {
     let selected = makeWorktree()
     let other = makeWorktree(id: "/tmp/repo/wt-2", name: "wt-2")

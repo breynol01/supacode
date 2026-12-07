@@ -157,8 +157,15 @@ nonisolated enum DeeplinkURLBuilder {
   }
 
   /// Fork (shared Claude panel): `mode` is show, hide or toggle.
-  static func inspector(worktreeID: String, pane: String, mode: String) -> String {
-    "supacode://worktree/\(worktreeID)/inspector/\(pane)?action=\(mode)"
+  static func inspector(worktreeID: String, pane: String, mode: String, run: String? = nil) -> String {
+    let base = "supacode://worktree/\(worktreeID)/inspector/\(pane)?action=\(mode)"
+    // Fork (LangGraph runs): the run to open in the LangGraph pane.
+    guard let run,
+      let encoded = run.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed.subtracting(["&", "=", "+"]))
+    else {
+      return base
+    }
+    return base + "&run=\(encoded)"
   }
 
   // MARK: - Repo.
