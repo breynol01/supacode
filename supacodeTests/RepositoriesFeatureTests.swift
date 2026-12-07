@@ -7165,6 +7165,66 @@ struct RepositoriesFeatureTests {
     )
   }
 
+  @Test func repositoryPullRequestsLoadedDefersAutoArchiveWhileAgentPresent() async {
+    let repoRoot = "/tmp/repo"
+    let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let featureWorktree = makeWorktree(
+      id: "\(repoRoot)/feature",
+      name: "feature",
+      repoRoot: repoRoot,
+      createdAt: Date(timeIntervalSince1970: 900_000)
+    )
+    let repository = makeRepository(id: repoRoot, worktrees: [mainWorktree, featureWorktree])
+    var state = makeState(repositories: [repository])
+    state.mergedWorktreeAction = .archive
+    let fixedDate = Date(timeIntervalSince1970: 1_000_000)
+    state.reconcileSidebarForTesting()
+    state.sidebarItems[id: featureWorktree.id]?.agentSnapshot = .init(
+      agents: [.init(agent: .claude, activity: .busy)],
+      isWorking: true
+    )
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    }
+    store.dependencies.date = .constant(fixedDate)
+    store.exhaustivity = .off
+    let mergedPullRequest = makePullRequest(
+      state: .merged,
+      headRefName: featureWorktree.name,
+      mergedAt: Date(timeIntervalSince1970: 950_000)
+    )
+
+    await store.send(
+      .repositoryPullRequestsLoaded(
+        repositoryID: repository.id,
+        pullRequestsByWorktreeID: [featureWorktree.id: mergedPullRequest]
+      )
+    )
+    await store.skipReceivedActions()
+    #expect(!store.state.isWorktreeArchived(featureWorktree.id))
+    #expect(store.state.deferredMergedWorktreeRepositoryIDs[featureWorktree.id] == repository.id)
+
+    // Turn ends but the session stays open: still deferred.
+    await store.send(
+      .sidebarItems(
+        .element(
+          id: featureWorktree.id,
+          action: .agentSnapshotChanged(.init(agents: [.init(agent: .claude, activity: .idle)]))
+        )
+      )
+    )
+    #expect(!store.state.isWorktreeArchived(featureWorktree.id))
+
+    // Agent exits: the deferred archive runs.
+    await store.send(
+      .sidebarItems(.element(id: featureWorktree.id, action: .agentSnapshotChanged(.init())))
+    )
+    await store.receive(\.archiveWorktreeApply)
+    await store.receive(\.archiveWorktreeCommit)
+    #expect(store.state.isWorktreeArchived(featureWorktree.id))
+    #expect(store.state.deferredMergedWorktreeRepositoryIDs.isEmpty)
+  }
+
   @Test func repositoryPullRequestsLoadedSkipsAutoArchiveForMainWorktree() async {
     let repoRoot = "/tmp/repo"
     let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
