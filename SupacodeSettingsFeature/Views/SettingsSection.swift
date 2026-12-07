@@ -11,6 +11,8 @@ public enum SettingsSection: Hashable {
   case license
   case forges
   case scripts
+  /// Fork (remote companion): iOS companion setup and push notifications.
+  case remote
   case repository(String)
   case repositoryScripts(String)
 

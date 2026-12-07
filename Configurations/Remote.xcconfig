@@ -1,0 +1,13 @@
+// Fork (remote companion): signing for the Supacode Remote iOS app.
+//
+// The repo is public, so no team ID or personal bundle ID is committed here.
+// Copy RemoteLocal.xcconfig.example to RemoteLocal.xcconfig (git-ignored) and
+// fill in your own values; they override the placeholders below.
+SUPACODE_REMOTE_BUNDLE_ID = com.example.supacode-remote
+DEVELOPMENT_TEAM =
+CODE_SIGN_STYLE = Automatic
+// Personal (free) teams can't sign Push Notifications: set this to
+// $(SRCROOT)/supacode-ios/SupacodeRemote-NoPush.entitlements in RemoteLocal.xcconfig.
+SUPACODE_REMOTE_ENTITLEMENTS = $(SRCROOT)/supacode-ios/SupacodeRemote.entitlements
+
+#include? "RemoteLocal.xcconfig"

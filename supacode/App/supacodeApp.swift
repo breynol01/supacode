@@ -505,6 +505,11 @@ struct SupacodeApp: App {
       handleWorktreeAppearanceQuery(params: params, repos: repos, clientFD: clientFD, store: store)
     case "scripts":
       handleScriptsQuery(params: params, repos: repos, clientFD: clientFD, store: store)
+    case let remote where RemoteQueryHandler.handles(remote):
+      // Fork (remote companion): iOS-companion queries, see `Features/Remote`.
+      RemoteQueryHandler.handle(
+        resource: remote, params: params, clientFD: clientFD,
+        terminalManager: terminalManager, store: store)
     default:
       AgentHookSocketServer.sendCommandResponse(
         clientFD: clientFD, ok: false, error: "Unknown resource: \(resource)")
