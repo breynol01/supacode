@@ -1,34 +1,54 @@
-import ComposableArchitecture
 import SupacodeRemoteKit
-import SupacodeUI
 import SwiftUI
 
-/// Fork (remote pager): the `/side` panel as native sections, one page of the
-/// worktree pager. Empty sections are hidden, as on the Mac.
-struct SidePanelView: View {
-  let store: StoreOf<SidePanelFeature>
+/// Fork (shared Claude panel): the Claude Code sidebar mod's panel as native
+/// sections. Empty sections are hidden. Values in, closures out (no TCA here):
+/// `SidePanelView` in SupacodeFeatures binds it to `SidePanelFeature` for the
+/// Mac inspector and the iOS companion alike.
+public struct SidePanelContent: View {
+  let panel: SidePanel?
+  let error: String?
+  let hasLoaded: Bool
+  let updatingHumans: Set<SidePanel.HumanTask.ID>
+  let onDone: (SidePanel.HumanTask.ID) -> Void
+  let onDrop: (SidePanel.HumanTask.ID) -> Void
 
-  var body: some View {
+  public init(
+    panel: SidePanel?,
+    error: String?,
+    hasLoaded: Bool,
+    updatingHumans: Set<SidePanel.HumanTask.ID>,
+    onDone: @escaping (SidePanel.HumanTask.ID) -> Void,
+    onDrop: @escaping (SidePanel.HumanTask.ID) -> Void
+  ) {
+    self.panel = panel
+    self.error = error
+    self.hasLoaded = hasLoaded
+    self.updatingHumans = updatingHumans
+    self.onDone = onDone
+    self.onDrop = onDrop
+  }
+
+  public var body: some View {
     List {
-      if let error = store.error {
+      if let error {
         Label(error, systemImage: "exclamationmark.triangle")
           .font(.footnote)
           .foregroundStyle(.red)
       }
-      if let panel = store.panel {
+      if let panel {
         sections(panel)
       }
     }
     .overlay {
-      if !store.hasLoaded {
+      if !hasLoaded {
         ProgressView("Loading panel…")
-      } else if store.panel == nil {
+      } else if panel == nil {
         ContentUnavailableView(
-          "Nothing to show yet", systemImage: "sidebar.right",
+          "Nothing to show yet", systemImage: "checklist",
           description: Text("The panel fills in as Claude Code plans, works and asks you for things."))
       }
     }
-    .task { await store.send(.task).finish() }
   }
 
   @ViewBuilder
@@ -46,37 +66,7 @@ struct SidePanelView: View {
     if !panel.openHumans.isEmpty {
       Section("Your move") {
         ForEach(panel.openHumans) { item in
-          let isUpdating = store.updatingHumans.contains(item.id)
-          Button {
-            store.send(.humanTapped(item.id))
-          } label: {
-            HStack(alignment: .firstTextBaseline) {
-              VStack(alignment: .leading, spacing: 2) {
-                Label(item.title ?? "", systemImage: "circle")
-                if let detail = item.detail, !detail.isEmpty {
-                  Text(detail).font(.caption).foregroundStyle(.secondary)
-                }
-              }
-              Spacer(minLength: 0)
-              if isUpdating { ProgressView().controlSize(.small) }
-            }
-            .contentShape(.rect)
-          }
-          .buttonStyle(.plain)
-          .disabled(isUpdating)
-          .swipeActions(edge: .trailing) {
-            Button("Drop", systemImage: "xmark") { store.send(.humanDropped(item.id)) }
-              .tint(.gray)
-              .help("Drop this step: it no longer applies")
-          }
-          .swipeActions(edge: .leading) {
-            Button("Done", systemImage: "checkmark") { store.send(.humanTapped(item.id)) }
-              .tint(.green)
-              .help("Mark this step done")
-          }
-          .help("Mark this step done")
-          .accessibilityHint("Marks this step done on the Mac. Swipe for Drop.")
-          .accessibilityIdentifier("side-human-\(item.id)")
+          HumanRow(item: item, isUpdating: updatingHumans.contains(item.id), onDone: onDone, onDrop: onDrop)
         }
       }
     }
@@ -141,7 +131,7 @@ struct SidePanelView: View {
 
   // MARK: Formatting.
 
-  static func goalIcon(_ status: String?) -> String {
+  public static func goalIcon(_ status: String?) -> String {
     switch status {
     case "met": "checkmark.seal"
     case "impossible": "xmark.seal"
@@ -149,7 +139,7 @@ struct SidePanelView: View {
     }
   }
 
-  static func taskIcon(_ status: String?) -> String {
+  public static func taskIcon(_ status: String?) -> String {
     switch status {
     case "completed": "checkmark.circle.fill"
     case "in_progress": "circle.dotted.circle"
@@ -157,7 +147,7 @@ struct SidePanelView: View {
     }
   }
 
-  static func jobIcon(_ kind: String?) -> String {
+  public static func jobIcon(_ kind: String?) -> String {
     switch kind {
     case "shell": "terminal"
     case "workflow": "flowchart"
@@ -166,20 +156,74 @@ struct SidePanelView: View {
   }
 
   /// The plan's title, or its first heading when the mod left it empty.
-  static func planTitle(_ plan: SidePanel.Plan, text: String) -> String {
+  public static func planTitle(_ plan: SidePanel.Plan, text: String) -> String {
     if let title = plan.title, !title.isEmpty { return title }
     let heading = text.split(separator: "\n").first { $0.hasPrefix("#") }
     return heading.map { $0.drop { $0 == "#" || $0 == " " } }.map(String.init) ?? "Plan"
   }
 
-  static func markdown(_ text: String) -> AttributedString {
+  public static func markdown(_ text: String) -> AttributedString {
     (try? AttributedString(
       markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)))
       ?? AttributedString(text)
   }
 
-  static func shortPath(_ path: String, cwd: String?) -> String {
+  public static func shortPath(_ path: String, cwd: String?) -> String {
     guard let cwd, path.hasPrefix(cwd + "/") else { return path }
     return String(path.dropFirst(cwd.count + 1))
+  }
+}
+
+/// A "Your move" item: a checkbox to click or tap (done), with Drop for a step
+/// that no longer applies (swipe on iOS, context menu everywhere).
+struct HumanRow: View {
+  let item: SidePanel.HumanTask
+  let isUpdating: Bool
+  let onDone: (SidePanel.HumanTask.ID) -> Void
+  let onDrop: (SidePanel.HumanTask.ID) -> Void
+  @State private var isHovered = false
+
+  var body: some View {
+    Button {
+      onDone(item.id)
+    } label: {
+      HStack(alignment: .firstTextBaseline) {
+        // Hover previews the tick, so the checkbox reads as clickable at rest
+        // and when pointed at.
+        Image(systemName: isHovered ? "checkmark.circle" : "circle")
+          .foregroundStyle(isHovered ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+          .accessibilityHidden(true)
+        VStack(alignment: .leading, spacing: 2) {
+          Text(item.title ?? "")
+          if let detail = item.detail, !detail.isEmpty {
+            Text(detail).font(.caption).foregroundStyle(.secondary)
+          }
+        }
+        Spacer(minLength: 0)
+        if isUpdating { ProgressView().controlSize(.small) }
+      }
+      .contentShape(.rect)
+    }
+    .buttonStyle(.plain)
+    .disabled(isUpdating)
+    .onHover { isHovered = $0 }
+    .swipeActions(edge: .trailing) {
+      Button("Drop", systemImage: "xmark") { onDrop(item.id) }
+        .tint(.gray)
+        .help("Drop this step: it no longer applies")
+    }
+    .swipeActions(edge: .leading) {
+      Button("Done", systemImage: "checkmark") { onDone(item.id) }
+        .tint(.green)
+        .help("Mark this step done")
+    }
+    .contextMenu {
+      Button("Mark Done", systemImage: "checkmark") { onDone(item.id) }
+      Button("Drop", systemImage: "xmark") { onDrop(item.id) }
+    }
+    .help("Mark this step done")
+    .accessibilityLabel(item.title ?? "")
+    .accessibilityHint("Marks this step done. Swipe or open the context menu to drop it.")
+    .accessibilityIdentifier("side-human-\(item.id)")
   }
 }

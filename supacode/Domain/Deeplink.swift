@@ -57,6 +57,9 @@ enum Deeplink: Equatable, Sendable {
     /// Toggle window mode for the pane addressed by `token`.
     case paneWindow(token: UUID)
     case paneEqualize
+    /// Fork (shared Claude panel): show, hide or toggle an inspector pane. Applies
+    /// only when the worktree is the selected one, and never selects it.
+    case inspector(pane: WorktreeInspectorPane, mode: InspectorMode)
     case paneResize(token: UUID, direction: TerminalSplitMenuDirection, amount: PaneResizeAmount?)
     case surface(tabID: UUID, surfaceID: UUID, input: String?)
     case surfaceSplit(tabID: UUID, surfaceID: UUID, direction: SplitDirection, input: String?, id: UUID?)
@@ -66,10 +69,17 @@ enum Deeplink: Equatable, Sendable {
     /// Metadata-only updates (appearance, tab rename) skip it so they don't steal focus.
     var selectsWorktree: Bool {
       switch self {
-      case .appearance, .tabRename: false
+      case .appearance, .tabRename, .inspector: false
       default: true
       }
     }
+  }
+
+  /// Fork (shared Claude panel): what an inspector deeplink does.
+  enum InspectorMode: String, Equatable, Sendable {
+    case show
+    case hide
+    case toggle
   }
 
   /// Settings sections reachable via deeplink.
