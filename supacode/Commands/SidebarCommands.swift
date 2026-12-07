@@ -24,6 +24,7 @@ struct SidebarCommands: Commands {
     let togglePullRequestInspector = AppShortcuts.togglePullRequestInspector.effective(from: overrides)
     let toggleFilesInspector = AppShortcuts.toggleFilesInspector.effective(from: overrides)
     let toggleNotificationsInspector = AppShortcuts.toggleNotificationsInspector.effective(from: overrides)
+    let toggleClaudeInspector = AppShortcuts.toggleClaudeInspector.effective(from: overrides)
     CommandGroup(replacing: .sidebar) {
       Button("Toggle Left Sidebar", systemImage: "sidebar.leading") {
         toggleLeftSidebarAction?()
@@ -68,6 +69,13 @@ struct SidebarCommands: Commands {
       }
       .appKeyboardShortcut(toggleNotificationsInspector)
       .help(AppShortcut.helpText("Toggle Notifications Inspector", shortcut: toggleNotificationsInspector))
+      .disabled(toggleInspectorPaneAction?.isEnabled != true)
+      // Fork (shared Claude panel).
+      Button("Toggle Claude Inspector", systemImage: "checklist") {
+        toggleInspectorPaneAction?(.claude)
+      }
+      .appKeyboardShortcut(toggleClaudeInspector)
+      .help(AppShortcut.helpText("Toggle Claude Inspector", shortcut: toggleClaudeInspector))
       .disabled(toggleInspectorPaneAction?.isEnabled != true)
       Divider()
       Menu("Group Relevant Sidebar Rows") {

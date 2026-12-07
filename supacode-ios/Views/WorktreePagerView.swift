@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import SupacodeRemoteKit
+import SupacodeFeatures
 import SupacodeUI
 import SwiftUI
 
@@ -29,6 +30,7 @@ struct WorktreePagerView: View {
           Button("Done") { store.send(.doneTapped) }
             .help("Back to the worktree. Sessions keep running on the Mac.")
         }
+        ToolbarItem(placement: .primaryAction) { panelButton }
         ToolbarItem(placement: .primaryAction) { modeButton }
       }
     }
@@ -37,6 +39,21 @@ struct WorktreePagerView: View {
   private var title: String {
     if let chat = store.live?.chat { return chat.title }
     return store.selectedTab?.displayTitle ?? store.worktreeName
+  }
+
+  /// Fork (shared Claude panel): toggles the session's panel, like the Mac
+  /// toolbar's Claude button.
+  @ViewBuilder
+  private var panelButton: some View {
+    if !store.selectionClosed, store.selectedMode == .chat,
+      let chatStore = store.scope(state: \.live?.chat, action: \.live.chat)
+    {
+      Button("Panel", systemImage: "checklist") {
+        chatStore.send(.binding(.set(\.isShowingSidePanel, !chatStore.isShowingSidePanel)))
+      }
+      .help("Show the plan, tasks and your moves")
+      .accessibilityIdentifier("side-panel-toggle")
+    }
   }
 
   @ViewBuilder
@@ -107,6 +124,15 @@ struct WorktreePagerView: View {
       case .chat:
         if let chatStore = store.scope(state: \.live?.chat, action: \.live.chat) {
           ClaudeChatContent(store: chatStore)
+            // Fork (shared Claude panel): the Mac inspector's panel; a sheet on
+            // iPhone, a trailing column on iPad.
+            .inspector(isPresented: Binding(
+              get: { chatStore.isShowingSidePanel },
+              set: { chatStore.send(.binding(.set(\.isShowingSidePanel, $0))) }
+            )) {
+              SidePanelView(store: chatStore.scope(state: \.sidePanel, action: \.sidePanel))
+                .presentationDetents([.medium, .large])
+            }
         }
       case .sidePanel:
         if let panelStore = store.scope(state: \.live?.sidePanel, action: \.live.sidePanel) {
