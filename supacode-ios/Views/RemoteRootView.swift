@@ -27,14 +27,10 @@ struct RemoteRootView: View {
     .onChange(of: scenePhase) { _, phase in
       store.send(.scenePhaseChanged(isActive: phase == .active))
     }
-    .fullScreenCover(item: $store.terminal.sending(\.setTerminal)) { target in
-      TerminalScreen(config: store.hostConfig, surfaceID: target.surfaceID, title: target.title)
-    }
-    // Separate host view: two full-screen covers on one view fight each other.
-    .background {
-      Color.clear.fullScreenCover(item: $store.scope(state: \.chat, action: \.chat)) { chatStore in
-        ClaudeChatScreen(store: chatStore)
-      }
+    // Fork (remote pager): one cover for every tab, so a push tap can retarget
+    // it instead of stacking a second cover on top.
+    .fullScreenCover(item: $store.scope(state: \.pager, action: \.pager)) { pagerStore in
+      WorktreePagerView(store: pagerStore, config: store.hostConfig)
     }
     .sheet(item: $store.scope(state: \.destination?.settings, action: \.destination.settings)) { settingsStore in
       RemoteSettingsView(store: settingsStore)
@@ -88,10 +84,7 @@ struct RepositoryListView: View {
     }
   }
 
-  private var updatedSubtitle: Text {
-    guard case .connected = store.connection, let lastUpdated = store.lastUpdated else { return Text("") }
-    return Text("Updated \(lastUpdated, style: .relative) ago")
-  }
+  private var updatedSubtitle: Text { UpdatedSubtitle.text(store.freshness) }
 
   @ViewBuilder
   private func sectionView(_ section: RemoteSidebarSection) -> some View {
@@ -226,5 +219,13 @@ struct ConnectionStatusLabel: View {
     case .idle, .connecting:
       EmptyView()
     }
+  }
+}
+
+/// "Updated N sec ago" under a navigation title, while connected.
+enum UpdatedSubtitle {
+  static func text(_ date: Date?) -> Text {
+    guard let date else { return Text("") }
+    return Text("Updated \(date, style: .relative) ago")
   }
 }
