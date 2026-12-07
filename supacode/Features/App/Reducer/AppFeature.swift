@@ -93,6 +93,8 @@ struct AppFeature {
     /// Fork (shared Claude panel): the sidebar panel of the selected worktree's
     /// Claude Code tab, for the Claude inspector pane and its toolbar badge.
     var claudePanel: SidePanelFeature.State?
+    /// Fork (LangGraph runs): app-wide, not per worktree: runs come from LangSmith.
+    var langGraphRuns = LangGraphRunsFeature.State()
     var settings: SettingsFeature.State
     var updates = UpdatesFeature.State()
     var license = LicenseFeature.State()
@@ -299,6 +301,10 @@ struct AppFeature {
     /// Fork (shared Claude panel).
     case claudePanel(SidePanelFeature.Action)
     case claudePanelSurfaceChanged(UUID?)
+    /// Fork (LangGraph runs).
+    case langGraphRuns(LangGraphRunsFeature.Action)
+    /// Fork (LangGraph runs): the pane limits its runs to the selected worktree's repo and branch.
+    case langGraphScopeRequested
     case refreshWorktreesRequested
     case settings(SettingsFeature.Action)
     case license(LicenseFeature.Action)
@@ -393,6 +399,7 @@ struct AppFeature {
   @Dependency(WorktreeInfoWatcherClient.self) private var worktreeInfoWatcher
   @Dependency(\.date.now) private var now
   @Dependency(\.continuousClock) private var clock
+  @Dependency(\.gitClient) private var langGraphGitClient  // Fork (LangGraph runs)
 
   var body: some Reducer<State, Action> {
     let core = Reduce<State, Action> { state, action in
@@ -1944,6 +1951,21 @@ struct AppFeature {
       case .claudePanel:
         return .none
 
+      case .langGraphRuns:
+        return .none
+
+      case .langGraphScopeRequested:
+        guard let worktree = state.repositories.worktree(for: state.repositories.selectedWorktreeID) else {
+          return .send(.langGraphRuns(.scopeChanged(nil)))
+        }
+        let branch = worktree.isAttached ? worktree.name : nil
+        let root = worktree.repositoryRootURL
+        return .run { [git = langGraphGitClient] send in
+          let info = await git.remoteInfo(root)
+          let scope = info.map { LangGraphRunsFeature.Scope(repo: "\($0.owner)/\($0.repo)", branch: branch) }
+          await send(.langGraphRuns(.scopeChanged(scope)))
+        }
+
       case .terminalEvent(
         .notificationReceived(let worktreeID, let surfaceID, let title, let body, let isViewed)):
         var effects: [Effect<Action>] = []
@@ -2212,6 +2234,9 @@ struct AppFeature {
     }
     core
       .ifLet(\.claudePanel, action: \.claudePanel) { SidePanelFeature() }
+    Scope(state: \.langGraphRuns, action: \.langGraphRuns) {
+      LangGraphRunsFeature()
+    }
     Scope(state: \.terminals, action: \.terminals) {
       TerminalsFeature()
     }
@@ -3247,16 +3272,22 @@ struct AppFeature {
       return sendTerminalCommand(worktreeID: worktreeID, state: &state) { worktree in
         .equalizeSplits(worktree)
       }
-    case .inspector(let pane, let mode):
+    case .inspector(let pane, let mode, let run):
       // Fork (shared Claude panel): the inspector belongs to the selected
       // worktree; a background worktree's request is dropped, not queued.
       guard worktreeID == state.repositories.selectedWorktreeID else { return .none }
+      // Fork (LangGraph runs): open the named run, whether or not the pane toggles.
+      let openRun: Effect<Action> =
+        if let run, pane == .langgraph, mode != .hide { .send(.langGraphRuns(.open(lgvizRunID: run))) } else { .none }
       let isShowing = state.repositories.inspectorPresented && state.repositories.inspectorPane == pane
       switch mode {
       case .show where isShowing, .hide where !isShowing:
-        return .none
+        return openRun
+      case .toggle where isShowing && run != nil:
+        // Asked to open a run in a pane that already shows: keep it showing.
+        return openRun
       case .show, .hide, .toggle:
-        return .send(.repositories(.toggleInspectorPane(pane)))
+        return .merge(openRun, .send(.repositories(.toggleInspectorPane(pane))))
       }
     case .paneResize(let token, let direction, let amount):
       guard validatePane(worktreeID: worktreeID, token: token, state: &state) else { return .none }

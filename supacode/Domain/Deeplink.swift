@@ -63,7 +63,8 @@ enum Deeplink: Equatable, Sendable {
     case paneEqualize
     /// Fork (shared Claude panel): show, hide or toggle an inspector pane. Applies
     /// only when the worktree is the selected one, and never selects it.
-    case inspector(pane: WorktreeInspectorPane, mode: InspectorMode)
+    /// Fork (LangGraph runs): `run` opens that LangGraph run (an lgviz run id) in the LangGraph pane.
+    case inspector(pane: WorktreeInspectorPane, mode: InspectorMode, run: String? = nil)
     case paneResize(token: UUID, direction: TerminalSplitMenuDirection, amount: UInt16?)
     case surface(tabID: UUID, surfaceID: UUID, input: String?)
     case surfaceSplit(tabID: UUID, surfaceID: UUID, direction: SplitDirection, input: String?, id: UUID?)
