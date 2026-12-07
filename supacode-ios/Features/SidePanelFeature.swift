@@ -15,6 +15,8 @@ struct SidePanelFeature {
     var panel: SidePanel?
     var error: String?
     var hasLoaded = false
+    /// "Your move" items being ticked or dropped on the Mac right now.
+    var updatingHumans: Set<SidePanel.HumanTask.ID> = []
 
     init(surfaceID: String, title: String) {
       self.surfaceID = surfaceID
@@ -26,6 +28,23 @@ struct SidePanelFeature {
     case task
     case poll
     case response(Result<SidePanel, any Error>)
+    /// Tap: marks a "Your move" item done, as `/done <id>` would on the Mac.
+    case humanTapped(SidePanel.HumanTask.ID)
+    /// Swipe: drops an item that no longer applies (`/done drop <id>`).
+    case humanDropped(SidePanel.HumanTask.ID)
+    case humanUpdated(SidePanel.HumanTask.ID, status: String, Result<Void, any Error>)
+  }
+
+  enum HumanError: LocalizedError, Equatable {
+    case claudeIsAsking
+    case noSession
+
+    var errorDescription: String? {
+      switch self {
+      case .claudeIsAsking: "Claude is asking you something in this tab. Answer it first, then tick the item."
+      case .noSession: "Claude Code isn't running in this tab, so the item can't be ticked."
+      }
+    }
   }
 
   @Dependency(\.remoteClient) var remoteClient
@@ -33,9 +52,10 @@ struct SidePanelFeature {
 
   static let pollInterval: Duration = .seconds(2)
 
-  private enum CancelID {
+  private enum CancelID: Hashable {
     case polling
     case poll
+    case human(SidePanel.HumanTask.ID)
   }
 
   var body: some ReducerOf<Self> {
@@ -74,7 +94,51 @@ struct SidePanelFeature {
         // Keep the last panel on screen; a dropped poll shouldn't blank it.
         state.error = error.localizedDescription
         return .none
+
+      case .humanTapped(let id):
+        return updateHuman(&state, id: id, status: "done")
+
+      case .humanDropped(let id):
+        return updateHuman(&state, id: id, status: "dropped")
+
+      case .humanUpdated(let id, let status, .success):
+        state.updatingHumans.remove(id)
+        state.error = nil
+        // Show it right away; the next poll brings the Mac's copy.
+        if let index = state.panel?.humans?.firstIndex(where: { $0.id == id }) {
+          state.panel?.humans?[index].status = status
+        }
+        return .send(.poll)
+
+      case .humanUpdated(let id, _, .failure(let error)):
+        state.updatingHumans.remove(id)
+        state.error = error.localizedDescription
+        return .none
       }
     }
+  }
+
+  /// Types `/done [drop] <id>` into the tab, the sidebar mod's own command, so
+  /// the Mac panel and the agent both learn about it. Checks the tab's screen
+  /// first: typed text would otherwise answer an open question or permission
+  /// prompt.
+  private func updateHuman(_ state: inout State, id: SidePanel.HumanTask.ID, status: String) -> Effect<Action> {
+    guard !state.updatingHumans.contains(id), SidePanel.HumanTask.isTickable(id) else { return .none }
+    state.updatingHumans.insert(id)
+    let host = state.host
+    let screen = host.commands.claudeSession(surfaceID: state.surfaceID, since: Int.max)
+    let input = host.commands.claudeInput(
+      surfaceID: state.surfaceID, text: status == "dropped" ? "/done drop \(id)" : "/done \(id)")
+    return .run { [remoteClient] send in
+      let result = await Result {
+        let output = try await remoteClient.run(screen, host)
+        let session = try RemoteCoding.decoder().decode(ClaudeSessionResponse.self, from: Data(output.utf8))
+        guard session.sessionID != nil else { throw HumanError.noSession }
+        guard ClaudeScreen(lines: session.screen ?? []).choices.isEmpty else { throw HumanError.claudeIsAsking }
+        _ = try await remoteClient.run(input, host)
+      }
+      await send(.humanUpdated(id, status: status, result))
+    }
+    .cancellable(id: CancelID.human(id), cancelInFlight: true)
   }
 }

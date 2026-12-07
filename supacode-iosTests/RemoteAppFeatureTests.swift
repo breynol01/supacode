@@ -538,6 +538,71 @@ struct RemoteAppFeatureTests {
     }
   }
 
+  @Test func tappingAYourMoveItemTypesDoneIntoTheTabAndSwipeDrops() async {
+    let commands = LockIsolated<[String]>([])
+    var state = SidePanelFeature.State(surfaceID: "S2", title: "side")
+    state.panel = SidePanel(humans: [
+      SidePanel.HumanTask(id: "h1", title: "Check", status: "pending"),
+      SidePanel.HumanTask(id: "h2", title: "Old", status: "pending"),
+    ])
+    let store = TestStore(initialState: state) {
+      SidePanelFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        return command.contains("'claude'") ? Self.claudeResponse(offset: 0, lines: []) : ""
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off(showSkippedAssertions: false)
+
+    await store.send(.humanTapped("h1")) { $0.updatingHumans = ["h1"] }
+    await store.receive(\.humanUpdated) {
+      $0.updatingHumans = []
+      $0.panel?.humans?[0].status = "done"
+    }
+    await store.send(.humanDropped("h2"))
+    await store.receive(\.humanUpdated) { $0.panel?.humans?[1].status = "dropped" }
+    #expect(store.state.panel?.openHumans.isEmpty == true)
+    let typed = commands.value.filter { $0.contains("'input'") }
+    #expect(
+      typed == [
+        "'supacode' 'remote' 'input' '--surface' 'S2' '--text' '/done h1'",
+        "'supacode' 'remote' 'input' '--surface' 'S2' '--text' '/done drop h2'",
+      ])
+    // It reads the screen first, without pulling the transcript.
+    #expect(commands.value.first == "'supacode' 'remote' 'claude' '--surface' 'S2' '--since' '\(Int.max)'")
+  }
+
+  @Test func aYourMoveTapNeverTypesIntoAnOpenPrompt() async {
+    let commands = LockIsolated<[String]>([])
+    var state = SidePanelFeature.State(surfaceID: "S2", title: "side")
+    state.panel = SidePanel(humans: [SidePanel.HumanTask(id: "h1", title: "Check", status: "pending")])
+    let store = TestStore(initialState: state) {
+      SidePanelFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        return Self.claudeResponse(
+          offset: 0, lines: [],
+          screen: ["Which color do you prefer?", "❯ 1. Red", "  2. Blue", "Enter to select · Esc to cancel"])
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+
+    await store.send(.humanTapped("h1")) { $0.updatingHumans = ["h1"] }
+    await store.receive(\.humanUpdated) {
+      $0.updatingHumans = []
+      $0.error = SidePanelFeature.HumanError.claudeIsAsking.localizedDescription
+    }
+    #expect(commands.value.allSatisfy { !$0.contains("'input'") })
+    #expect(store.state.panel?.openHumans.count == 1)
+    // An ID that isn't one word is never typed.
+    await store.send(.humanTapped("h1 drop h2"))
+    #expect(SidePanel.HumanTask.isTickable("h12"))
+    #expect(!SidePanel.HumanTask.isTickable("h1; rm"))
+  }
+
   @Test func chatPollsFromTheLastOffsetAndRetiresTheOptimisticPrompt() async {
     let commands = LockIsolated<[String]>([])
     let responses = LockIsolated([

@@ -124,30 +124,90 @@ struct AttachmentViewerScreen: View {
   }
 }
 
-/// Pinch to zoom, double-tap to toggle 2x.
-private struct ZoomableImage: View {
+/// Pinch to zoom (up to 6x), pan when zoomed, double-tap to toggle 2.5x.
+/// A UIScrollView does the zooming: a SwiftUI MagnifyGesture inside a
+/// ScrollView lost the pinch to the scroll view's own recognizers on device.
+private struct ZoomableImage: UIViewRepresentable {
   let image: UIImage
-  @State private var scale: CGFloat = 1
-  @GestureState private var pinch: CGFloat = 1
 
-  var body: some View {
-    ScrollView([.horizontal, .vertical]) {
-      Image(uiImage: image)
-        .resizable()
-        .scaledToFit()
-        .containerRelativeFrame([.horizontal, .vertical])
-        .scaleEffect(scale * pinch)
-        .gesture(
-          MagnifyGesture()
-            .updating($pinch) { value, state, _ in state = value.magnification }
-            .onEnded { value in scale = min(max(scale * value.magnification, 1), 6) }
-        )
-        .onTapGesture(count: 2) {
-          withAnimation(.snappy) { scale = scale > 1 ? 1 : 2 }
-        }
-        .accessibilityAddTraits(.isImage)
+  func makeUIView(context: Context) -> UIScrollView {
+    let scrollView = LayoutReportingScrollView()
+    scrollView.onLayout = { [weak coordinator = context.coordinator] view in coordinator?.layout(view) }
+    scrollView.delegate = context.coordinator
+    scrollView.minimumZoomScale = 1
+    scrollView.maximumZoomScale = 6
+    scrollView.bouncesZoom = true
+    scrollView.showsHorizontalScrollIndicator = false
+    scrollView.showsVerticalScrollIndicator = false
+    scrollView.contentInsetAdjustmentBehavior = .never
+    let imageView = UIImageView(image: image)
+    imageView.contentMode = .scaleAspectFit
+    imageView.isUserInteractionEnabled = true
+    imageView.isAccessibilityElement = true
+    imageView.accessibilityTraits = .image
+    imageView.accessibilityIdentifier = "attachment-zoomable-image"
+    scrollView.addSubview(imageView)
+    context.coordinator.imageView = imageView
+    let doubleTap = UITapGestureRecognizer(
+      target: context.coordinator, action: #selector(Coordinator.doubleTapped(_:)))
+    doubleTap.numberOfTapsRequired = 2
+    scrollView.addGestureRecognizer(doubleTap)
+    return scrollView
+  }
+
+  func updateUIView(_ scrollView: UIScrollView, context: Context) {
+    context.coordinator.imageView?.image = image
+    context.coordinator.layout(scrollView)
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator() }
+
+  @MainActor
+  final class Coordinator: NSObject, UIScrollViewDelegate {
+    weak var imageView: UIImageView?
+    private var laidOutSize: CGSize = .zero
+
+    nonisolated deinit {}
+
+    /// Fits the image to the visible area at 1x; reruns when the size changes
+    /// (first layout, rotation).
+    func layout(_ scrollView: UIScrollView) {
+      guard let imageView, scrollView.bounds.size != .zero, scrollView.bounds.size != laidOutSize else { return }
+      laidOutSize = scrollView.bounds.size
+      scrollView.zoomScale = 1
+      imageView.frame = CGRect(origin: .zero, size: scrollView.bounds.size)
+      scrollView.contentSize = scrollView.bounds.size
     }
-    .scrollIndicators(.hidden)
+
+    nonisolated func viewForZooming(in scrollView: UIScrollView) -> UIView? {
+      MainActor.assumeIsolated { imageView }
+    }
+
+    @objc func doubleTapped(_ recognizer: UITapGestureRecognizer) {
+      guard let scrollView = recognizer.view as? UIScrollView, let imageView else { return }
+      if scrollView.zoomScale > 1 {
+        scrollView.setZoomScale(1, animated: true)
+      } else {
+        let point = recognizer.location(in: imageView)
+        let scale: CGFloat = 2.5
+        let size = CGSize(width: scrollView.bounds.width / scale, height: scrollView.bounds.height / scale)
+        scrollView.zoom(
+          to: CGRect(x: point.x - size.width / 2, y: point.y - size.height / 2, width: size.width, height: size.height),
+          animated: true)
+      }
+    }
+  }
+}
+
+/// Tells the zoom coordinator when its size is known or changes.
+private final class LayoutReportingScrollView: UIScrollView {
+  var onLayout: ((UIScrollView) -> Void)?
+
+  nonisolated deinit {}
+
+  override func layoutSubviews() {
+    super.layoutSubviews()
+    onLayout?(self)
   }
 }
 
