@@ -64,6 +64,8 @@ struct WorktreeStatusInspectorContainer: View {
         // LangSmith only while this pane shows.
         if let appStore {
           LangGraphRunsView(store: appStore.scope(state: \.langGraphRuns, action: \.langGraphRuns))
+            // Runs of this worktree's repo and branch; asked again when the worktree changes.
+            .task(id: appStore.repositories.selectedWorktreeID) { appStore.send(.langGraphScopeRequested) }
         }
       }
     }

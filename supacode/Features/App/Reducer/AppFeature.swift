@@ -303,6 +303,8 @@ struct AppFeature {
     case claudePanelSurfaceChanged(UUID?)
     /// Fork (LangGraph runs).
     case langGraphRuns(LangGraphRunsFeature.Action)
+    /// Fork (LangGraph runs): the pane limits its runs to the selected worktree's repo and branch.
+    case langGraphScopeRequested
     case refreshWorktreesRequested
     case settings(SettingsFeature.Action)
     case license(LicenseFeature.Action)
@@ -387,6 +389,7 @@ struct AppFeature {
   @Dependency(RepositoryPersistenceClient.self) private var repositoryPersistence
   @Dependency(WorkspaceClient.self) private var workspaceClient
   @Dependency(\.openActionAvailability) private var openActionAvailability
+  @Dependency(\.gitClient) private var langGraphGitClient  // Fork (LangGraph runs)
   @Dependency(NotificationSoundClient.self) private var notificationSoundClient
   @Dependency(SystemNotificationClient.self) private var systemNotificationClient
   @Dependency(TerminalClient.self) private var terminalClient
@@ -1934,6 +1937,18 @@ struct AppFeature {
 
       case .langGraphRuns:
         return .none
+
+      case .langGraphScopeRequested:
+        guard let worktree = state.repositories.worktree(for: state.repositories.selectedWorktreeID) else {
+          return .send(.langGraphRuns(.scopeChanged(nil)))
+        }
+        let branch = worktree.isAttached ? worktree.name : nil
+        let root = worktree.repositoryRootURL
+        return .run { [git = langGraphGitClient] send in
+          let info = await git.remoteInfo(root)
+          let scope = info.map { LangGraphRunsFeature.Scope(repo: "\($0.owner)/\($0.repo)", branch: branch) }
+          await send(.langGraphRuns(.scopeChanged(scope)))
+        }
 
       case .terminalEvent(
         .notificationReceived(let worktreeID, let surfaceID, let title, let body, let isViewed)):

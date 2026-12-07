@@ -271,6 +271,7 @@ let project = Project(
       ],
       dependencies: [
         .target(name: "SupacodeRemoteKit"),
+        .external(name: "ForceSimulation"),  // Fork (LangGraph runs): Grape's physics, not its views
       ],
       settings: .settings(
         base: [
