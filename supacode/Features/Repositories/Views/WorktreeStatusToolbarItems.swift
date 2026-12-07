@@ -198,6 +198,26 @@ struct WorktreeClaudeToolbarButton: View {
   }
 }
 
+/// Fork (LangGraph runs): trailing toolbar button that toggles the LangGraph
+/// inspector pane (live runs from LangSmith).
+struct WorktreeLangGraphToolbarButton: View {
+  let isSelected: Bool
+  let tint: Color
+  let foreground: Color
+  let onActivate: () -> Void
+  @Shared(.settingsFile) private var settingsFile
+
+  var body: some View {
+    let shortcut = AppShortcuts.toggleLangGraphInspector.effective(from: settingsFile.global.shortcutOverrides)
+    Toggle(isOn: Binding(get: { isSelected }, set: { _ in onActivate() })) {
+      Label("LangGraph", systemImage: "point.3.connected.trianglepath.dotted")
+        .foregroundStyle(isSelected ? AnyShapeStyle(foreground) : AnyShapeStyle(.primary))
+    }
+    .tint(tint)
+    .help(AppShortcut.helpText("Toggle LangGraph Inspector", shortcut: shortcut))
+  }
+}
+
 /// Reads the panel's pending count in its own body, so per-poll changes never
 /// re-render the toolbar around it.
 struct ClaudeToolbarButtonHost: View {
