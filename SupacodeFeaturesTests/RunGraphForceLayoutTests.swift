@@ -49,9 +49,11 @@ struct RunGraphForceLayoutTests {
 
   @Test func aDraggedNodeStaysWhereItIsDroppedAndTheRestSettle() {
     let layout = RunGraphForceLayout()
-    layout.update(for: Self.graph(), metrics: Self.metrics)
+    #expect(layout.update(for: Self.graph(), metrics: Self.metrics))
+    #expect(!layout.isMoving)
     let target = CGPoint(x: 600, y: -400)
     layout.drag("fix", to: target)
+    #expect(layout.isMoving)
     var steps = 0
     while layout.step(), steps < 2_000 { steps += 1 }
     #expect(steps < 2_000)
@@ -64,7 +66,8 @@ struct RunGraphForceLayoutTests {
     layout.drag("scan", to: CGPoint(x: 300, y: 0))
     while layout.step() {}
     let before = layout.positions
-    layout.update(for: Self.graph(taken: true), metrics: Self.metrics)
+    // A live update is not a new layout, so the pane must not re-fit (and jump) for it.
+    #expect(!layout.update(for: Self.graph(taken: true), metrics: Self.metrics))
     #expect(layout.positions == before)
   }
 }
