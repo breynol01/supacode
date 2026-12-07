@@ -19,8 +19,8 @@ struct WorktreeStatusInspectorContainer: View {
   let onPullRequestAction: (RepositoriesFeature.PullRequestAction) -> Void
   let onOpenFile: (URL, OpenWorktreeAction?) -> Void
   let onActivateFile: (URL) -> Void
-  /// Fork (shared Claude panel): nil when the worktree runs no Claude Code tab.
-  var claudePanelStore: StoreOf<SidePanelFeature>?
+  /// Fork (shared Claude panel, LangGraph runs): the app store the side panes scope into.
+  var appStore: StoreOf<AppFeature>?
 
   @Shared(.settingsFile) private var settingsFile
 
@@ -52,12 +52,18 @@ struct WorktreeStatusInspectorContainer: View {
       case .claude:
         // Fork (shared Claude panel): the view the phone draws too. The detail
         // view keeps the store polling (for the toolbar badge), so this doesn't.
-        if let claudePanelStore {
-          SidePanelView(store: claudePanelStore, drivesPolling: false)
+        if let panel = appStore?.scope(state: \.claudePanel, action: \.claudePanel) {
+          SidePanelView(store: panel, drivesPolling: false)
         } else {
           ContentUnavailableView(
             "No Claude Code session", systemImage: "checklist",
             description: Text("Start Claude Code in a tab of this worktree to see its plan, tasks and your moves."))
+        }
+      case .langgraph:
+        // Fork (LangGraph runs): the view Supacode Remote draws too. It polls
+        // LangSmith only while this pane shows.
+        if let appStore {
+          LangGraphRunsView(store: appStore.scope(state: \.langGraphRuns, action: \.langGraphRuns))
         }
       }
     }

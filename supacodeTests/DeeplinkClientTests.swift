@@ -454,6 +454,18 @@ struct DeeplinkClientTests {
     #expect(parse(bare) == .worktree(id: "/tmp/repo/wt-1", action: .inspector(pane: .files, mode: .toggle)))
   }
 
+  // Fork (LangGraph runs).
+  @Test func worktreeInspectorLangGraphWithRun() {
+    let url = URL(
+      string: "supacode://worktree/\(encoded)/inspector/langgraph?action=show&run=20260115T0945Z-demo-q7m2")!
+    #expect(
+      parse(url)
+        == .worktree(
+          id: "/tmp/repo/wt-1", action: .inspector(pane: .langgraph, mode: .show, run: "20260115T0945Z-demo-q7m2")))
+    let emptyRun = URL(string: "supacode://worktree/\(encoded)/inspector/langgraph?run=")!
+    #expect(parse(emptyRun) == .worktree(id: "/tmp/repo/wt-1", action: .inspector(pane: .langgraph, mode: .toggle)))
+  }
+
   @Test(arguments: ["inspector/plan", "inspector", "inspector/claude?action=open"])
   func worktreeInspectorInvalidReturnsNil(_ path: String) {
     let url = URL(string: "supacode://worktree/\(encoded)/\(path)")!
