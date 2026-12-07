@@ -261,4 +261,41 @@ struct LangGraphRunsTests {
     let url = LangSmithClient.runURL(tenantID: "t", projectID: "p", runID: "r", traceID: "tr")
     #expect(url?.absoluteString == "https://smith.langchain.com/o/t/projects/p/p/r/r?poll=true&trace_id=tr")
   }
+
+  // MARK: - Live (opt-in)
+
+  /// Runs only with `LANGSMITH_API_KEY` set (`TEST_RUNNER_LANGSMITH_API_KEY` under
+  /// xcodebuild): the real client lists runs, maps every recent trace (old ones
+  /// without topology too) and, with `LANGSMITH_LGVIZ_RUN_ID`, finds that run.
+  @Test(.enabled(if: ProcessInfo.processInfo.environment["LANGSMITH_API_KEY"] != nil))
+  func liveWorkspaceListsAndMapsRuns() async throws {
+    let environment = ProcessInfo.processInfo.environment
+    let key = environment["LANGSMITH_API_KEY"]
+    let client = LangSmithClient.live(apiKey: { key })
+    let projects = try await client.projects()
+    #expect(!projects.isEmpty)
+    var state = LangGraphRunsFeature.State()
+    state.projects = projects
+    let projectIDs = state.listedProjectIDs(now: Date())
+    try #require(!projectIDs.isEmpty, "no project ran in the last 14 days")
+    let roots = try await client.recentRoots(projectIDs, Date().addingTimeInterval(-3 * 86_400))
+    for root in roots.prefix(8) {
+      let runs = try await client.traceRuns(root.projectID ?? "", root.traceID ?? root.id)
+      let topology = try await root.metadata.graphHash.asyncMap { try await client.topology($0) } ?? nil
+      let graph = RunGraph.build(root: root, runs: runs, topology: topology)
+      #expect(!graph.nodes.isEmpty || runs.count <= 1, "\(root.name) drew no nodes")
+      if root.metadata.graphHash != nil { #expect(graph.hasTopology, "\(root.name): no registered topology") }
+    }
+    if let lgviz = environment["LANGSMITH_LGVIZ_RUN_ID"] {
+      let found = try await client.findRoot(lgviz, projectIDs)
+      #expect(found?.metadata.lgvizRunID == lgviz)
+    }
+  }
+}
+
+extension Optional {
+  fileprivate func asyncMap<T>(_ transform: (Wrapped) async throws -> T) async rethrows -> T? {
+    guard let self else { return nil }
+    return try await transform(self)
+  }
 }
