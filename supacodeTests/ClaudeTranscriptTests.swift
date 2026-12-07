@@ -216,6 +216,44 @@ struct ClaudeTranscriptTests {
     #expect(review.choices.map(\.label) == ["Submit answers", "Cancel"])
   }
 
+  /// Captured from Claude Code 2.1.337 after answering four questions: the
+  /// heading is 13 lines above the bottom, past where the parser used to look,
+  /// so the phone showed no Submit card.
+  @Test func aTallReviewPageStillOffersSubmit() {
+    let review = ClaudeScreen(lines: [
+      "❯ This is a scratch QA session for testing a UI.",
+      "",
+      "────────────────────────────────────────",
+      "←  ☒ Lunch  ☒ Music  ☒ Weather  ☒ Travel  ✔ Submit  →",
+      "",
+      "Review your answers",
+      "",
+      " ● Pick where you want to eat lunch today. Which option works best for you?",
+      "   → Sandwich shop",
+      " │ ● Choose the music you want playing during this session. Which genre do you prefer?",
+      "   → Ambient",
+      " ● Decide how the weather should affect today's plans. Which approach do you want?",
+      "   → Stay indoors",
+      " │ ● Select the travel option you would take for an upcoming trip. Which mode do you prefer?",
+      "   → Drive",
+      "",
+      "❯ 1. Submit answers",
+      "  2. Cancel",
+    ])
+    #expect(review.prompt == "Review your answers")
+    #expect(review.choices.map(\.label) == ["Submit answers", "Cancel"])
+
+    // The words alone in old output, with no review page open, are not a prompt.
+    let output = ClaudeScreen(lines: [
+      "Review your answers",
+      "⏺ Done. 1. Submit answers was picked.",
+      "",
+      "❯ ",
+      "  ⏵⏵ bypass permissions on (shift+tab to cycle)",
+    ])
+    #expect(output.choices.isEmpty)
+  }
+
   @Test func aWrappedPromptIsReadWhole() {
     let screen = ClaudeScreen(lines: [
       "Earlier output",
