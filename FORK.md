@@ -42,6 +42,13 @@ A local `pre-push` hook (`.git/hooks/pre-push`, not versioned) blocks pushes tha
   - The send defaults to `$SUPACODE_SURFACE_ID`, which upstream marks deprecated (so do the `/side` views); if upstream drops it, resolve the caller's surface another way.
   - Agents learn it from the `supacode-cli` skill (*Send something to the phone*).
   - Tests: `supacodeTests/RemoteSendTests.swift`, `RemoteSendCLITests.swift`, `supacode-iosTests/AttachmentTests.swift`, `FakeMacUITests.testSentPhotoShowsInChatAndOpensFullScreen`.
+  - 2026-12-06 follow-ups, all on this branch:
+    - Full-screen photos zoom with a `UIScrollView`; the SwiftUI pinch never reached it on a real device.
+    - Tapping a "Your move" item in the iOS `/side` panel types `/done <id>` into the Claude tab. The panel is its own split pane, so `supacode remote claude-surface --session <id>` finds the tab running the panel's session first.
+    - A tall "Review your answers" page (several questions) shows Submit: the heading is found anywhere once the page ends in its Submit answers choice.
+    - `make install-ios-device` falls back to an iPhone paired over Wi-Fi.
+    - Live simulator tests against this Mac: `make test-ios-live-human` (taps a throwaway Your move item) and `make test-ios-live-review` (submits a real review page in a scratch tab).
+  - Open gap: the send folder is never pruned.
 - `fork/remote-pager`: **Stacked under `fork/remote-send`.** Supacode Remote opens a worktree's only Claude tab in one tap, swipes across its tabs in one pager (`WorktreePagerFeature`, only the visible page is live), and lands push taps on their tab (retargeting an open pager; a closed tab gives up with a banner).
   - Published views: a tab's process writes `~/.supacode/remote-views/<surface>.json` (`RemoteViewDescriptor`); the Mac sets `RemoteTab.view` (protocol revision 3, additive) and `supacode remote view --surface` prints the source. The sidebar mod's `/side` (claude-mods sidebar ≥ 0.10.0) publishes `claude-sidebar`, drawn by `SidePanelView`.
   - Tests: `supacodeTests/RemotePagerTests.swift`, the pager and push cases in `RemoteAppFeatureTests`, and the pager UI tests in `FakeMacUITests`.
