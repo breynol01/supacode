@@ -113,7 +113,7 @@ struct RunGraphCanvas: View {
   let onSelectNode: (String?) -> Void
 
   @ScaledMetric(relativeTo: .body) private var nodeWidth: CGFloat = 150
-  @ScaledMetric(relativeTo: .body) private var nodeHeight: CGFloat = 52
+  @ScaledMetric(relativeTo: .body) private var nodeHeight: CGFloat = 64
   @ScaledMetric(relativeTo: .body) private var layerGap: CGFloat = 110
 
   @State private var layout = RunGraphForceLayout()
@@ -350,6 +350,14 @@ struct RunNodeChip: View {
           .foregroundStyle(.secondary)
           .lineLimit(1)
       }
+      // The model gets its own line: unlike the time, it can't be read off the graph.
+      if !node.isTerminal, let models = RunFormat.models(node) {
+        Text(models)
+          .font(.caption2.monospaced())
+          .foregroundStyle(.secondary)
+          .lineLimit(1)
+          .truncationMode(.middle)
+      }
     }
     .padding(.horizontal, 6)
     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -417,7 +425,6 @@ public enum RunFormat {
     } else if node.visits > 0 {
       parts.append(duration(node.duration))
     }
-    if let models = models(node) { parts.append(models) }
     if node.state == .interrupted { parts.append("waiting") }
     return parts.isEmpty ? nil : parts.joined(separator: " · ")
   }
