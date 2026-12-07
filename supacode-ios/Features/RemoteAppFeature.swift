@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import Foundation
+import SupacodeFeatures
 import SupacodeRemoteKit
 
 /// Root of Supacode Remote: polls the Mac's snapshot, runs control commands
@@ -99,6 +100,8 @@ struct RemoteAppFeature {
     case unarchiveTapped(RemoteWorktree)
     case newWorktreeTapped(RemoteRepository)
     case settingsTapped
+    /// Fork (LangGraph runs).
+    case runsTapped
     case commandFinished(Result<String, any Error>)
     case pushTokenReceived(token: String, deviceName: String)
     case pushRegistered(String)
@@ -117,6 +120,8 @@ struct RemoteAppFeature {
   enum Destination {
     case settings(RemoteSettingsFeature)
     case newWorktree(NewWorktreeFeature)
+    /// Fork (LangGraph runs): reads LangSmith directly, so it works while the Mac sleeps.
+    case langGraphRuns(LangGraphRunsFeature)
     case alert(AlertState<RemoteAppFeature.Action.Alert>)
   }
 
@@ -271,6 +276,10 @@ struct RemoteAppFeature {
 
       case .settingsTapped:
         state.destination = .settings(RemoteSettingsFeature.State())
+        return .none
+
+      case .runsTapped:
+        state.destination = .langGraphRuns(LangGraphRunsFeature.State())
         return .none
 
       case .commandFinished(.success):
