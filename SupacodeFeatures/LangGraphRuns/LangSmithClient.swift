@@ -247,7 +247,18 @@ enum LangSmithKeychain {
     ]
   }
 
+  /// The key as last read or written. The pane polls every two seconds, so
+  /// reading the Keychain once per process, not once per request, matters.
+  private static let cached = LockIsolated<String??>(nil)
+
   static func read() -> String? {
+    if let cached = cached.value { return cached }
+    let key = readKeychain()
+    cached.setValue(key)
+    return key
+  }
+
+  private static func readKeychain() -> String? {
     var query = baseQuery
     query[kSecReturnData as String] = true
     query[kSecMatchLimit as String] = kSecMatchLimitOne
@@ -265,6 +276,7 @@ enum LangSmithKeychain {
   }
 
   static func write(_ key: String?) throws {
+    cached.setValue(nil)
     SecItemDelete(baseQuery as CFDictionary)
     guard let key = key?.trimmingCharacters(in: .whitespacesAndNewlines), !key.isEmpty else { return }
     var attributes = baseQuery
