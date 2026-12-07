@@ -271,6 +271,7 @@ struct AppFeatureDeeplinkTests {
       AppFeature()
     } withDependencies: {
       $0.gitClient.remoteInfo = { _ in GithubRemoteInfo(host: "github.com", owner: "Demo", repo: "Agent") }
+      $0.date.now = Date(timeIntervalSince1970: 1_800_000_000)
     }
     store.exhaustivity = .off
     await store.send(.langGraphScopeRequested)
