@@ -580,12 +580,14 @@ private struct ChoiceRow: View {
   }
 }
 
-/// The plan behind a plan-approval prompt, with the prompt's options.
+/// The plan behind a plan-approval prompt. The plan owns the screen; the
+/// prompt's options sit one tap away behind an opaque bar.
 private struct PlanSheet: View {
   let plan: String
   let choices: [ClaudeScreen.Choice]
   let choose: (ClaudeScreen.Choice) -> Void
   @Environment(\.dismiss) private var dismiss
+  @State private var isShowingOptions = false
 
   var body: some View {
     NavigationStack {
@@ -602,29 +604,68 @@ private struct PlanSheet: View {
         }
       }
       .safeAreaInset(edge: .bottom, spacing: 0) {
-        VStack(spacing: 8) {
-          ForEach(choices) { choice in
-            Button {
-              choose(choice)
-            } label: {
-              HStack {
-                Text("\(choice.number)").font(.footnote.monospaced()).foregroundStyle(.secondary)
-                Text(choice.label).multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-              }
-              .padding(.horizontal, 12)
-              .padding(.vertical, 10)
-              .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
-            .accessibilityIdentifier("plan-choice-\(choice.number)")
+        VStack(spacing: 0) {
+          Divider()
+          Button {
+            isShowingOptions = true
+          } label: {
+            Label("Respond…", systemImage: "arrowshape.turn.up.left")
+              .font(.body.weight(.semibold))
+              .frame(maxWidth: .infinity)
           }
+          .buttonStyle(.borderedProminent)
+          .controlSize(.large)
+          .disabled(choices.isEmpty)
+          .accessibilityHint("Shows the options for this plan")
+          .accessibilityIdentifier("plan-respond-button")
+          .padding(.horizontal)
+          .padding(.vertical, 10)
         }
-        .padding()
+        .background(.background)
       }
       .accessibilityIdentifier("plan-sheet")
+      .sheet(isPresented: $isShowingOptions) {
+        PlanOptionsSheet(choices: choices) { choice in
+          isShowingOptions = false
+          choose(choice)
+        }
+      }
     }
+  }
+}
+
+/// The plan prompt's options, as an opaque list over the plan.
+private struct PlanOptionsSheet: View {
+  let choices: [ClaudeScreen.Choice]
+  let choose: (ClaudeScreen.Choice) -> Void
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      List(choices) { choice in
+        Button {
+          choose(choice)
+        } label: {
+          HStack(alignment: .firstTextBaseline) {
+            Text("\(choice.number)").font(.footnote.monospaced()).foregroundStyle(.secondary)
+            Text(choice.label).multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+          }
+          .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("plan-choice-\(choice.number)")
+      }
+      .navigationTitle("Respond")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Back to plan") { dismiss() }
+        }
+      }
+      .accessibilityIdentifier("plan-options-sheet")
+    }
+    .presentationDetents([.medium, .large])
   }
 }
 
