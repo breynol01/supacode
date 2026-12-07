@@ -2,6 +2,7 @@ import AppKit
 import ComposableArchitecture
 import Foundation
 import OrderedCollections
+import SupacodeFeatures
 import SupacodeSettingsFeature
 import SupacodeSettingsShared
 import SwiftUI
@@ -89,6 +90,9 @@ struct AppFeature {
   struct State: Equatable {
     var agentPresence = AgentPresenceFeature.State()
     var repositories: RepositoriesFeature.State
+    /// Fork (shared Claude panel): the sidebar panel of the selected worktree's
+    /// Claude Code tab, for the Claude inspector pane and its toolbar badge.
+    var claudePanel: SidePanelFeature.State?
     var settings: SettingsFeature.State
     var updates = UpdatesFeature.State()
     var license = LicenseFeature.State()
@@ -292,6 +296,9 @@ struct AppFeature {
     case appLaunched
     case scenePhaseChanged(ScenePhase)
     case repositories(RepositoriesFeature.Action)
+    /// Fork (shared Claude panel).
+    case claudePanel(SidePanelFeature.Action)
+    case claudePanelSurfaceChanged(UUID?)
     case refreshWorktreesRequested
     case settings(SettingsFeature.Action)
     case license(LicenseFeature.Action)
@@ -1912,6 +1919,15 @@ struct AppFeature {
       case .commandPalette:
         return .none
 
+      case .claudePanelSurfaceChanged(let surface):
+        let surfaceID = surface?.uuidString
+        guard state.claudePanel?.surfaceID != surfaceID else { return .none }
+        state.claudePanel = surfaceID.map { SidePanelFeature.State(source: .claude(surfaceID: $0)) }
+        return .none
+
+      case .claudePanel:
+        return .none
+
       case .terminalEvent(
         .notificationReceived(let worktreeID, let surfaceID, let title, let body, let isViewed)):
         var effects: [Effect<Action>] = []
@@ -2179,6 +2195,7 @@ struct AppFeature {
       }
     }
     core
+      .ifLet(\.claudePanel, action: \.claudePanel) { SidePanelFeature() }
     Scope(state: \.terminals, action: \.terminals) {
       TerminalsFeature()
     }
@@ -2736,7 +2753,7 @@ struct AppFeature {
     case .select, .stop, .stopScript, .tab, .tabRename, .tabDestroy, .surfaceDestroy,
       .archive, .unarchive, .delete, .pin, .unpin, .appearance,
       .tabMove, .paneFocus, .paneFocusDirection, .paneDestroy, .paneZoom, .paneWindow, .paneEqualize,
-      .paneResize:
+      .paneResize, .inspector:
       spawnsShell = false
     }
     if spawnsShell, let worktree = state.repositories.worktree(for: worktreeID), worktree.isMissing {
@@ -3183,6 +3200,17 @@ struct AppFeature {
     case .paneEqualize:
       return sendTerminalCommand(worktreeID: worktreeID, state: &state) { worktree in
         .equalizeSplits(worktree)
+      }
+    case .inspector(let pane, let mode):
+      // Fork (shared Claude panel): the inspector belongs to the selected
+      // worktree; a background worktree's request is dropped, not queued.
+      guard worktreeID == state.repositories.selectedWorktreeID else { return .none }
+      let isShowing = state.repositories.inspectorPresented && state.repositories.inspectorPane == pane
+      switch mode {
+      case .show where isShowing, .hide where !isShowing:
+        return .none
+      case .show, .hide, .toggle:
+        return .send(.repositories(.toggleInspectorPane(pane)))
       }
     case .paneResize(let token, let direction, let amount):
       guard validatePane(worktreeID: worktreeID, token: token, state: &state) else { return .none }

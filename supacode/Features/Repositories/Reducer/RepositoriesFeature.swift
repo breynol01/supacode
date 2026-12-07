@@ -96,6 +96,8 @@ enum WorktreeInspectorPane: Hashable, Sendable {
   case git
   case files
   case notifications
+  /// Fork (shared Claude panel): the Claude Code session's plan, tasks and "Your move".
+  case claude
 }
 
 @Reducer

@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import Foundation
+import SupacodeFeatures
 import SupacodeRemoteKit
 
 /// Native view of a Claude Code session running in a Mac tab.
@@ -39,6 +40,10 @@ struct ClaudeChatFeature {
     var openingAttachments: Set<RemoteAttachment.ID> = []
     var failedPreviews: Set<RemoteAttachment.ID> = []
     var viewer: AttachmentViewer?
+    /// Fork (shared Claude panel): this session's sidebar panel, the same
+    /// feature and view the Mac inspector draws. Shown in `.inspector`.
+    var sidePanel: SidePanelFeature.State
+    var isShowingSidePanel = false
 
     var id: String { surfaceID }
     var isBusy: Bool { screen.isBusy || status == "busy" }
@@ -60,6 +65,7 @@ struct ClaudeChatFeature {
     init(surfaceID: String, tabTitle: String) {
       self.surfaceID = surfaceID
       self.tabTitle = tabTitle
+      self.sidePanel = SidePanelFeature.State(source: .claude(surfaceID: surfaceID), title: tabTitle)
     }
   }
 
@@ -87,6 +93,7 @@ struct ClaudeChatFeature {
     case attachmentAppeared(RemoteAttachment.ID)
     case attachmentTapped(RemoteAttachment.ID)
     case attachmentLoaded(RemoteAttachment.ID, RemoteAttachment.Variant, Result<URL, any Error>)
+    case sidePanel(SidePanelFeature.Action)
     case delegate(Delegate)
 
     enum Delegate: Equatable {
@@ -109,9 +116,10 @@ struct ClaudeChatFeature {
 
   var body: some ReducerOf<Self> {
     BindingReducer()
+    Scope(state: \.sidePanel, action: \.sidePanel) { SidePanelFeature() }
     Reduce { state, action in
       switch action {
-      case .binding, .delegate:
+      case .binding, .delegate, .sidePanel:
         return .none
 
       case .task:
