@@ -126,16 +126,26 @@ struct SidePanelFeature {
     guard !state.updatingHumans.contains(id), SidePanel.HumanTask.isTickable(id) else { return .none }
     state.updatingHumans.insert(id)
     let host = state.host
-    let screen = host.commands.claudeSession(surfaceID: state.surfaceID, since: Int.max)
-    let input = host.commands.claudeInput(
-      surfaceID: state.surfaceID, text: status == "dropped" ? "/done drop \(id)" : "/done \(id)")
+    let commands = host.commands
+    // The panel is its own split pane; `/done` goes to the Claude tab whose
+    // session the panel shows. Older panels carry no session ID: try the pane.
+    let sessionID = state.panel?.sessionId
+    let paneSurface = state.surfaceID
+    let text = status == "dropped" ? "/done drop \(id)" : "/done \(id)"
     return .run { [remoteClient] send in
       let result = await Result {
-        let output = try await remoteClient.run(screen, host)
+        var surface = paneSurface
+        if let sessionID, !sessionID.isEmpty {
+          let resolved = try await remoteClient.run(commands.claudeSurface(sessionID: sessionID), host)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+          guard UUID(uuidString: resolved) != nil else { throw HumanError.noSession }
+          surface = resolved
+        }
+        let output = try await remoteClient.run(commands.claudeSession(surfaceID: surface, since: Int.max), host)
         let session = try RemoteCoding.decoder().decode(ClaudeSessionResponse.self, from: Data(output.utf8))
         guard session.sessionID != nil else { throw HumanError.noSession }
         guard ClaudeScreen(lines: session.screen ?? []).choices.isEmpty else { throw HumanError.claudeIsAsking }
-        _ = try await remoteClient.run(input, host)
+        _ = try await remoteClient.run(commands.claudeInput(surfaceID: surface, text: text), host)
       }
       await send(.humanUpdated(id, status: status, result))
     }
