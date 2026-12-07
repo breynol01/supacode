@@ -1,0 +1,19 @@
+# fork/* branches merged into `personal`, in order. One per line; # comments ignored.
+fork/tooling
+fork/no-auto-update
+fork/browser-pane
+fork/link-routing
+fork/obsidian-open
+fork/ghostty-renderer-fixes
+fork/hyperlinks-env
+fork/defer-merged-archive
+# Linear stack (2026-12-05): each branch contains the one above it.
+fork/background-work
+fork/context-dial
+fork/sidebar-folders
+fork/sidebar-groups
+fork/remote-companion
+fork/shared-sidebar
+fork/remote-pager
+fork/remote-send
+fork/shared-claude-panel
