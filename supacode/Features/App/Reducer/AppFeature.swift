@@ -389,13 +389,13 @@ struct AppFeature {
   @Dependency(RepositoryPersistenceClient.self) private var repositoryPersistence
   @Dependency(WorkspaceClient.self) private var workspaceClient
   @Dependency(\.openActionAvailability) private var openActionAvailability
-  @Dependency(\.gitClient) private var langGraphGitClient  // Fork (LangGraph runs)
   @Dependency(NotificationSoundClient.self) private var notificationSoundClient
   @Dependency(SystemNotificationClient.self) private var systemNotificationClient
   @Dependency(TerminalClient.self) private var terminalClient
   @Dependency(WorktreeInfoWatcherClient.self) private var worktreeInfoWatcher
   @Dependency(\.date.now) private var now
   @Dependency(\.continuousClock) private var clock
+  @Dependency(\.gitClient) private var langGraphGitClient  // Fork (LangGraph runs)
 
   var body: some Reducer<State, Action> {
     let core = Reduce<State, Action> { state, action in
