@@ -16,3 +16,4 @@ fork/remote-companion
 fork/shared-sidebar
 fork/remote-pager
 fork/remote-send
+fork/shared-claude-panel
