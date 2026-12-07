@@ -137,9 +137,11 @@ comma := ,
 # Fork (remote companion): build Debug for a cabled iPhone/iPad and install
 # and launch it in about two minutes; the everyday loop. TestFlight
 # (make testflight) is only for shipping. Replaces a TestFlight install.
-IOS_DEVICE_ID ?= $(shell xcrun devicectl list devices 2>/dev/null | awk '/physical/ && /connected/ { for (i = 1; i <= NF; i++) if ($$i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$$/) { print $$i; exit } }')
-install-ios-device: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Build Supacode Remote (Debug) and install it on the connected device
-	@test -n "$(IOS_DEVICE_ID)" || { echo "No connected device; plug one in or pass IOS_DEVICE_ID=<udid>"; exit 1; }
+# Fork: a cabled device first, else one paired over the network (same Wi-Fi;
+# the phone needs "Connect via network" ticked once in Xcode's Devices window).
+IOS_DEVICE_ID ?= $(shell xcrun devicectl list devices 2>/dev/null | awk '/physical/ && (/connected/ || /available \(paired\)/) { for (i = 1; i <= NF; i++) if ($$i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$$/) { id = $$i; break }; if (/connected/) { print id; done = 1; exit } else if (!wifi && /iPhone/) wifi = id } END { if (!done && wifi) print wifi }')
+install-ios-device: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Build Supacode Remote (Debug) and install it on the iPhone (cable, else Wi-Fi)
+	@test -n "$(IOS_DEVICE_ID)" || { echo "No iPhone found by cable or Wi-Fi; plug one in, join the same Wi-Fi, or pass IOS_DEVICE_ID=<udid>"; exit 1; }
 	@$(SELECT_DEVELOPER_DIR); \
 	bash -o pipefail -c 'xcodebuild -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios -configuration Debug -destination "id=$(IOS_DEVICE_ID)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates build -skipMacroValidation -skipPackagePluginValidation $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }' && \
 	app="$(DERIVED_DATA_PATH)/Build/Products/Debug-iphoneos/SupacodeRemote.app" && \
