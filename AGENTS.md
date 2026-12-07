@@ -69,3 +69,4 @@ This checkout is a personal fork. Everything above is upstream's guidance and st
 - Don't strip or bypass license gating (`Features/License`, `LicenseBuild.isEnforced`). The fork owner holds a paid Supacode license, so fork builds are licensed, not cracked.
 - Sidebar row UI goes into `SidebarRowPresentation` (`SupacodeRemoteKit`) plus a `SupacodeUI` component, never straight into `SidebarItemView`. The Mac sidebar and Supacode Remote both draw that model, so a row feature built this way reaches the iPhone and iPad with no iOS work. `SharedSidebarPresentationTests` must pass: it fails on any `SidebarItemFeature.State` field nobody classified.
 - Record durable decisions in `MEMORY.md`.
+- Hands-on QA steps (anything that needs a person with the device) go in a GitHub issue labeled `qa` and `human-only`, one checkbox per step saying where to look and what passes. The PR links that issue. The session sidebar only mirrors it, because the issue outlives the session.
