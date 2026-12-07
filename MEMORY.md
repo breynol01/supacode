@@ -88,7 +88,7 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **Shared first** (Benjamin, 2026-12-06): one `SidePanelFeature` in the new multiplatform `SupacodeFeatures` target and one view in `SupacodeUI`; each app registers only its live client (Mac: bundled CLI; phone: the same command lines over SSH). Rule recorded in `AGENTS.md`.
 - The plan renders as block Markdown (`MarkdownBlocksView`: headings, lists, task boxes, code, tables); Files changed is a collapsed drawer; Context is a footer pinned under the list.
 - A tick's error (Claude is asking) lives in `humanError`: a successful poll used to clear it within 2s, before it could be read. Caught by the fake-Mac XCUITest `testPanelButtonOpensTheClaudePanelAndTicks`.
-- Follow-ups: see the issues linked from this entry's PR.
+- Follow-ups: https://github.com/breynol01/supacode/issues/62 (drop a worktree's .build on archive), https://github.com/breynol01/supacode/issues/63 (phone Panel badge).
 
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
