@@ -1,6 +1,7 @@
 import ComposableArchitecture
 import SupacodeRemoteKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 /// Chat with a Claude Code session on the Mac: one page of the worktree
 /// pager, which owns the navigation bar (title, Done, Terminal).
@@ -11,6 +12,8 @@ struct ClaudeChatContent: View {
   @FocusState private var composerFocused: Bool
   /// The chat's visible height, to cap the choice card so its Submit button stays on screen.
   @State private var viewHeight: CGFloat = 800
+  /// Fork (remote upload): a drag is over the chat.
+  @State private var isDropTargeted = false
 
   var body: some View {
     Group {
@@ -34,12 +37,14 @@ struct ClaudeChatContent: View {
                   open: { store.send(.attachmentTapped(attachment.id)) }
                 )
                 .onAppear { store.send(.attachmentAppeared(attachment.id)) }
+              } else if case .user(_, let text) = item {
+                userPrompt(text)
               } else {
                 ChatRow(item: item)
               }
             }
             if let pending = store.pendingPrompt {
-              UserBubble(text: pending).opacity(0.5)
+              userPrompt(pending).opacity(0.5)
             }
             if store.isBusy {
               WorkingIndicator()
@@ -74,6 +79,24 @@ struct ClaudeChatContent: View {
         }
       }
       .safeAreaInset(edge: .bottom, spacing: 0) { bottomBar }
+      // Fork (remote upload): drop files or images anywhere on the chat (iPad).
+      .onDrop(of: [.item], isTargeted: $isDropTargeted) { providers in
+        guard !store.isAsking, AttachmentIntake.canAccept(providers) else { return false }
+        Task {
+          let loaded = await AttachmentIntake.sources(from: providers)
+          attach(loaded.sources, failure: loaded.failure)
+        }
+        return true
+      }
+      .overlay {
+        if isDropTargeted, !store.isAsking {
+          RoundedRectangle(cornerRadius: 18)
+            .strokeBorder(.tint, style: StrokeStyle(lineWidth: 2, dash: [8]))
+            .padding(6)
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+      }
       .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewHeight = $0 }
       .onChange(of: store.screen.choices.isEmpty) { _, noQuestion in
         // A question needs taps, not typing; the keyboard would squeeze the card.
@@ -111,6 +134,13 @@ struct ClaudeChatContent: View {
           .foregroundStyle(.red)
           .lineLimit(2)
       }
+      if let attachmentError = store.attachmentError {
+        Label(attachmentError, systemImage: "exclamationmark.triangle")
+          .font(.caption)
+          .foregroundStyle(.red)
+          .lineLimit(3)
+          .accessibilityIdentifier("attachment-error")
+      }
       if !store.screen.choices.isEmpty {
         ChoiceCard(
           screen: store.screen,
@@ -123,7 +153,21 @@ struct ClaudeChatContent: View {
         )
       }
       pills
+      if !store.outgoing.isEmpty || store.preparingCount > 0 {
+        AttachmentChipRow(
+          chips: store.outgoing.elements,
+          preparingCount: store.preparingCount,
+          isUploading: store.isUploading,
+          remove: { store.send(.chipRemoveTapped($0)) }
+        )
+      }
       HStack(alignment: .bottom, spacing: 8) {
+        AttachMenu(
+          attach: { attach($0, failure: nil) },
+          pasteText: { store.draft += $0 },
+          fail: { store.send(.attachmentPickFailed($0)) }
+        )
+        .disabled(store.isAsking || store.isUploading)
         TextField(composerPlaceholder, text: $store.draft, axis: .vertical)
           .lineLimit(1...6)
           .focused($composerFocused)
@@ -143,6 +187,25 @@ struct ClaudeChatContent: View {
     }
     .padding(.horizontal)
     .padding(.vertical, 8)
+  }
+
+  private func attach(_ sources: [AttachmentSource], failure: String?) {
+    if !sources.isEmpty { store.send(.attachmentsPicked(sources)) }
+    if let failure { store.send(.attachmentPickFailed(failure)) }
+  }
+
+  /// A prompt's bubble, with any files it carried as cards above it.
+  @ViewBuilder
+  private func userPrompt(_ prompt: String) -> some View {
+    let parsed = RemoteUpload.parse(prompt)
+    if parsed.paths.isEmpty {
+      UserBubble(text: prompt)
+    } else {
+      VStack(alignment: .trailing, spacing: 8) {
+        SentAttachmentCards(paths: parsed.paths, surfaceID: store.surfaceID) { store.viewer = $0 }
+        if !parsed.text.isEmpty { UserBubble(text: parsed.text) }
+      }
+    }
   }
 
   private var composerPlaceholder: String {
@@ -246,8 +309,9 @@ private struct ChatRow: View {
 
   var body: some View {
     switch item {
-    case .user(_, let text):
-      UserBubble(text: text)
+    case .user:
+      // Drawn by `userPrompt`, which needs the store.
+      EmptyView()
     case .assistant(_, let text):
       MarkdownBlocks(text: text)
         .frame(maxWidth: .infinity, alignment: .leading)
