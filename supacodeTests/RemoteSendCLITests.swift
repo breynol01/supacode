@@ -97,7 +97,171 @@ struct RemoteSendCLITests {
     }
   }
 
+  @Test(.timeLimit(.minutes(2)))
+  func sendPrunesOrphanFoldersAndOldRecords() async throws {
+    let outbox = try Self.temporaryDirectory()
+    let files = try Self.temporaryDirectory()
+    let surface = UUID()
+    let environment = Self.environment(outbox: outbox, surface: surface.uuidString)
+    let now = Date()
+
+    // Closed tabs: one idle for 8 days, one that sent 2 days ago.
+    let staleOrphan = UUID()
+    let staleID = try Self.seed(outbox, staleOrphan, age: Self.days(8), now: now)
+    let recentOrphan = UUID()
+    let recentID = try Self.seed(outbox, recentOrphan, age: Self.days(2), now: now)
+    // The sending tab: one record past 30 days, one inside, one malformed line.
+    let expiredID = try Self.seed(outbox, surface, age: Self.days(31), now: now)
+    let keptID = try Self.seed(outbox, surface, age: Self.days(29), now: now)
+    let index = outbox.appending(path: "\(surface.uuidString)/\(RemoteAttachment.indexName)")
+    try Data((try String(contentsOf: index, encoding: .utf8) + "not json\n").utf8).write(to: index)
+
+    let file = files.appending(path: "a.txt")
+    try Data("hi".utf8).write(to: file)
+    let sent = try await Self.cli(["remote", "send", file.path], environment)
+    #expect(sent.exitCode == 0, "\(sent.standardError)")
+    let attachment = try JSONDecoder().decode(RemoteAttachment.self, from: Data(sent.standardOutput.utf8))
+
+    let manager = FileManager.default
+    #expect(!manager.fileExists(atPath: outbox.appending(path: staleOrphan.uuidString).path))
+    #expect(Self.ids(outbox, recentOrphan) == [recentID])
+    #expect(manager.fileExists(atPath: outbox.appending(path: "\(recentOrphan.uuidString)/\(recentID).original").path))
+
+    let folder = outbox.appending(path: surface.uuidString)
+    #expect(Self.ids(outbox, surface) == [keptID, attachment.id])
+    #expect(try String(contentsOf: index, encoding: .utf8).contains("not json\n"))
+    #expect(!manager.fileExists(atPath: folder.appending(path: "\(expiredID).original").path))
+    #expect(!manager.fileExists(atPath: folder.appending(path: "\(expiredID).preview").path))
+    #expect(manager.fileExists(atPath: folder.appending(path: "\(keptID).original").path))
+    #expect(manager.fileExists(atPath: folder.appending(path: "\(keptID).preview").path))
+    // Only the index and the surviving files: no temporary file is left behind.
+    #expect(
+      Set(try manager.contentsOfDirectory(atPath: folder.path)) == [
+        RemoteAttachment.indexName, "\(keptID).original", "\(keptID).preview", "\(attachment.id).original",
+      ])
+
+    for id in [expiredID, staleID] {
+      let owner = id == expiredID ? surface : staleOrphan
+      let gone = try await Self.cli(
+        ["remote", "outbox", "read", "--surface", owner.uuidString, "--id", id], environment)
+      #expect(gone.exitCode != 0)
+      #expect(gone.standardError.contains("That file is no longer on the Mac."))
+    }
+  }
+
+  @Test(.timeLimit(.minutes(2)))
+  func sendCapsTheOutboxOldestFirst() async throws {
+    let outbox = try Self.temporaryDirectory()
+    let files = try Self.temporaryDirectory()
+    let surface = UUID()
+    let other = UUID()
+    let environment = Self.environment(outbox: outbox, surface: surface.uuidString)
+    let now = Date()
+    let megabyte = 1024 * 1024
+
+    // 600 MB of recent files across two tabs (sparse, so the test stays cheap).
+    let oldest = try Self.seed(outbox, other, age: Self.days(3), now: now, bytes: 200 * megabyte)
+    let middle = try Self.seed(outbox, surface, age: Self.days(2), now: now, bytes: 200 * megabyte)
+    let newest = try Self.seed(outbox, other, age: Self.days(1), now: now, bytes: 200 * megabyte)
+
+    let file = files.appending(path: "a.txt")
+    try Data("hi".utf8).write(to: file)
+    let sent = try await Self.cli(["remote", "send", file.path], environment)
+    #expect(sent.exitCode == 0, "\(sent.standardError)")
+    let attachment = try JSONDecoder().decode(RemoteAttachment.self, from: Data(sent.standardOutput.utf8))
+
+    #expect(Self.ids(outbox, other) == [newest])
+    #expect(Self.ids(outbox, surface) == [middle, attachment.id])
+    let dropped = outbox.appending(path: "\(other.uuidString)/\(oldest).original")
+    #expect(!FileManager.default.fileExists(atPath: dropped.path))
+    #expect(try Self.totalBytes(outbox) <= 500 * megabyte)
+  }
+
+  @Test(.timeLimit(.minutes(2)))
+  func sendSucceedsWhenPruningFails() async throws {
+    let outbox = try Self.temporaryDirectory()
+    let files = try Self.temporaryDirectory()
+    let surface = UUID()
+    let environment = Self.environment(outbox: outbox, surface: surface.uuidString)
+    let now = Date()
+    let manager = FileManager.default
+
+    // A folder that can't be listed, and one whose index isn't a file.
+    let unreadable = outbox.appending(path: UUID().uuidString)
+    try manager.createDirectory(at: unreadable, withIntermediateDirectories: true)
+    try manager.setAttributes([.posixPermissions: 0o000], ofItemAtPath: unreadable.path)
+    defer { try? manager.setAttributes([.posixPermissions: 0o755], ofItemAtPath: unreadable.path) }
+    let broken = outbox.appending(path: UUID().uuidString)
+    try manager.createDirectory(
+      at: broken.appending(path: RemoteAttachment.indexName), withIntermediateDirectories: true)
+    // Pruning still does the rest of its work.
+    let expiredID = try Self.seed(outbox, surface, age: Self.days(31), now: now)
+
+    let file = files.appending(path: "a.txt")
+    try Data("hi".utf8).write(to: file)
+    let sent = try await Self.cli(["remote", "send", file.path], environment)
+    #expect(sent.exitCode == 0, "\(sent.standardError)")
+    let attachment = try JSONDecoder().decode(RemoteAttachment.self, from: Data(sent.standardOutput.utf8))
+    #expect(Self.ids(outbox, surface) == [attachment.id])
+    #expect(!manager.fileExists(atPath: outbox.appending(path: "\(surface.uuidString)/\(expiredID).original").path))
+    #expect(manager.fileExists(atPath: unreadable.path))
+    #expect(manager.fileExists(atPath: broken.path))
+
+    let read = try await Self.read(attachment, variant: .original, chunk: 1024, surface: surface, environment)
+    #expect(read == Data("hi".utf8))
+  }
+
   // MARK: Helpers.
+
+  private static func days(_ count: Double) -> TimeInterval { count * 24 * 60 * 60 }
+
+  /// Writes a record as a send `age` ago would have left it: the files, the
+  /// index line and their modification dates. Returns the record's ID.
+  private static func seed(
+    _ outbox: URL, _ surface: UUID, age: TimeInterval, now: Date, bytes: Int = 4
+  ) throws -> String {
+    let manager = FileManager.default
+    let folder = outbox.appending(path: surface.uuidString)
+    try manager.createDirectory(at: folder, withIntermediateDirectories: true)
+    let date = now.addingTimeInterval(-age)
+    let id = "\(Int(date.timeIntervalSince1970 * 1000))-\(UUID().uuidString.lowercased().prefix(8))"
+    let record = RemoteAttachment(
+      id: id, name: "old.png", mime: "image/png", bytes: bytes,
+      createdAt: date.formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true)), previewBytes: 4)
+    let index = folder.appending(path: RemoteAttachment.indexName)
+    var lines = manager.contents(atPath: index.path) ?? Data()
+    lines.append(try JSONEncoder().encode(record))
+    lines.append(0x0A)
+    try lines.write(to: index)
+    let original = folder.appending(path: "\(id).original")
+    #expect(manager.createFile(atPath: original.path, contents: nil))
+    let handle = try FileHandle(forWritingTo: original)
+    try handle.truncate(atOffset: UInt64(bytes))
+    try handle.close()
+    let preview = folder.appending(path: "\(id).preview")
+    try Data("prev".utf8).write(to: preview)
+    for url in [index, original, preview] {
+      try manager.setAttributes([.modificationDate: date], ofItemAtPath: url.path)
+    }
+    return id
+  }
+
+  /// The IDs in a surface's index, in order; malformed lines are skipped.
+  private static func ids(_ outbox: URL, _ surface: UUID) -> [String] {
+    let index = outbox.appending(path: "\(surface.uuidString)/\(RemoteAttachment.indexName)")
+    guard let data = FileManager.default.contents(atPath: index.path) else { return [] }
+    return data.split(separator: 0x0A).compactMap {
+      (try? JSONDecoder().decode(RemoteAttachment.self, from: Data($0)))?.id
+    }
+  }
+
+  private static func totalBytes(_ outbox: URL) throws -> Int {
+    let manager = FileManager.default
+    return try manager.subpathsOfDirectory(atPath: outbox.path).reduce(0) { total, path in
+      let attributes = try manager.attributesOfItem(atPath: outbox.appending(path: path).path)
+      return attributes[.type] as? FileAttributeType == .typeRegular ? total + (attributes[.size] as? Int ?? 0) : total
+    }
+  }
 
   private static func read(
     _ attachment: RemoteAttachment,
