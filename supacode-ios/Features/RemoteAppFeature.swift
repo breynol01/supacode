@@ -40,6 +40,12 @@ struct RemoteAppFeature {
     var pendingOpenMisses = 0
     /// Reports and breadcrumbs go to the Mac once per foreground session.
     var diagnosticsShipped = false
+    /// Fork (remote upload): what the Share Extension saved, until the chat
+    /// it is for is on screen.
+    var pendingShares: IdentifiedArrayOf<RemoteSharedItems> = []
+    /// Shares already handed to a chat: a check that read the inbox just
+    /// before one left it must not open it again.
+    var claimedShareIDs: Set<RemoteSharedItems.ID> = []
     @Presents var destination: Destination.State?
     /// Fork (remote pager): the worktree's tabs, swipeable, full screen.
     @Presents var pager: WorktreePagerFeature.State?
@@ -108,6 +114,10 @@ struct RemoteAppFeature {
     case pushTapped(RemotePushPayload)
     case pendingOpenExpired
     case diagnosticsShipped(Int)
+    /// Fork (remote upload): look for what the Share Extension saved.
+    case sharedItemsCheck
+    case sharedItemsFound([RemoteSharedItems])
+    case sharedItemsClaimed(RemoteSharedItems, [AttachmentSource])
     case destination(PresentationAction<Destination.Action>)
     case pager(PresentationAction<WorktreePagerFeature.Action>)
 
@@ -127,6 +137,7 @@ struct RemoteAppFeature {
 
   @Dependency(\.remoteClient) var remoteClient
   @Dependency(\.diagnosticsShipper) var diagnosticsShipper
+  @Dependency(\.shareInboxClient) var shareInboxClient
   @Dependency(\.continuousClock) var clock
   @Dependency(\.uuid) var uuid
 
@@ -134,6 +145,7 @@ struct RemoteAppFeature {
   /// How long a push tap waits for its tab before saying it's gone.
   static let pendingOpenTimeout: Duration = .seconds(15)
   static let tabClosedMessage = "That tab is no longer open on your Mac."
+  static let shareMissedMessage = "The shared items missed their chat. Share them again."
 
   private enum CancelID {
     case polling
@@ -160,7 +172,7 @@ struct RemoteAppFeature {
           state.destination = .settings(RemoteSettingsFeature.State())
           return .none
         }
-        return startPolling(&state)
+        return .merge(startPolling(&state), checkSharedItems())
 
       case .scenePhaseChanged(let isActive):
         guard isActive else {
@@ -172,7 +184,7 @@ struct RemoteAppFeature {
           )
         }
         state.diagnosticsShipped = false
-        return state.host.isComplete ? startPolling(&state) : .none
+        return state.host.isComplete ? .merge(startPolling(&state), checkSharedItems()) : .none
 
       case .refresh:
         guard state.host.isComplete else { return .none }
@@ -201,7 +213,11 @@ struct RemoteAppFeature {
           state.pager?.update(tabs: worktree?.tabs ?? [], worktreeName: worktree?.name)
         }
         let resolved = resolvePendingOpen(&state)
-        return .merge(resolved, registerPushIfNeeded(state), shipDiagnosticsIfNeeded(&state))
+        let targets = RemoteShareTarget.targets(in: snapshot)
+        return .merge(
+          resolved, registerPushIfNeeded(state), shipDiagnosticsIfNeeded(&state),
+          .run { [shareInboxClient] _ in await shareInboxClient.saveTargets(targets) }
+        )
 
       case .snapshotResponse(.failure(let error)):
         let message = error.localizedDescription
@@ -214,6 +230,33 @@ struct RemoteAppFeature {
       case .diagnosticsShipped(let count):
         if count > 0 { DiagnosticsStore.log("diagnostics", "sent \(count) file(s) to the Mac") }
         return .none
+
+      case .sharedItemsCheck:
+        return checkSharedItems()
+
+      case .sharedItemsFound(let shares):
+        // A share already waiting here keeps waiting; only a new one moves the screen.
+        let fresh = shares.filter {
+          state.pendingShares[id: $0.id] == nil && !state.claimedShareIDs.contains($0.id)
+        }
+        guard let newest = fresh.last else { return .none }
+        state.pendingShares.append(contentsOf: fresh)
+        state.selectedWorktreeID = newest.worktreeID
+        state.pendingOpen = .surface(worktreeID: newest.worktreeID, surfaceID: newest.surfaceID)
+        state.pendingOpenAsChat = true
+        state.pendingOpenMisses = 0
+        if resolveIfPresent(&state) { return .merge(.cancel(id: CancelID.pendingOpen), .send(.refresh)) }
+        return .merge(.send(.refresh), expirePendingOpen())
+
+      case .sharedItemsClaimed(let share, let sources):
+        guard let chat = state.pager?.live?.chat,
+          chat.surfaceID.caseInsensitiveCompare(share.surfaceID) == .orderedSame
+        else {
+          state.banner = Self.shareMissedMessage
+          return .none
+        }
+        let received = ClaudeChatFeature.Action.sharedItemsReceived(text: share.text, sources: sources)
+        return .send(.pager(.presented(.live(.presented(.chat(received))))))
 
       case .selectWorktree(let id):
         state.selectedWorktreeID = id
@@ -345,6 +388,21 @@ struct RemoteAppFeature {
     }
     .ifLet(\.$destination, action: \.destination)
     .ifLet(\.$pager, action: \.pager) { WorktreePagerFeature() }
+    // Fork (remote upload): after any action (a push tap, a swipe), hand a
+    // waiting share to its chat once that chat is the live page.
+    Reduce { state, _ in
+      guard !state.pendingShares.isEmpty, let chat = state.pager?.live?.chat,
+        let share = state.pendingShares.first(where: {
+          $0.surfaceID.caseInsensitiveCompare(chat.surfaceID) == .orderedSame
+        })
+      else { return .none }
+      state.pendingShares.remove(id: share.id)
+      state.claimedShareIDs.insert(share.id)
+      return .run { [shareInboxClient] send in
+        let sources = await shareInboxClient.claim(share)
+        await send(.sharedItemsClaimed(share, sources))
+      }
+    }
   }
 
   // MARK: Helpers.
@@ -357,6 +415,13 @@ struct RemoteAppFeature {
       }
     }
     .cancellable(id: CancelID.polling, cancelInFlight: true)
+  }
+
+  private func checkSharedItems() -> Effect<Action> {
+    .run { [shareInboxClient] send in
+      let shares = await shareInboxClient.pending()
+      if !shares.isEmpty { await send(.sharedItemsFound(shares)) }
+    }
   }
 
   private func runCommand(_ state: inout State, _ command: String) -> Effect<Action> {

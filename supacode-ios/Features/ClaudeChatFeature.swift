@@ -130,6 +130,8 @@ struct ClaudeChatFeature {
     case attachmentLoaded(RemoteAttachment.ID, RemoteAttachment.Variant, Result<URL, any Error>)
     case attachmentsPicked([AttachmentSource])
     case attachmentPickFailed(String)
+    /// Text and files the Share Extension saved for this tab.
+    case sharedItemsReceived(text: String?, sources: [AttachmentSource])
     case attachmentPrepared(Result<OutgoingAttachment, any Error>)
     case chipRemoveTapped(OutgoingAttachment.ID)
     case uploadProgress(OutgoingAttachment.ID, Double)
@@ -269,6 +271,12 @@ struct ClaudeChatFeature {
             await send(.attachmentPrepared(Result { try await attachmentClient.prepare(source) }))
           }
         }
+
+      case .sharedItemsReceived(let text, let sources):
+        if let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+          state.draft = state.draft.isEmpty ? text : "\(state.draft)\n\(text)"
+        }
+        return .send(.attachmentsPicked(sources))
 
       case .attachmentPickFailed(let message):
         state.attachmentError = message
