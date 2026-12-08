@@ -27,6 +27,9 @@ struct RemoteRootView: View {
     .onChange(of: scenePhase) { _, phase in
       store.send(.scenePhaseChanged(isActive: phase == .active))
     }
+    // Fork (remote upload): the Share Extension opens the app when it is done;
+    // already on screen (Split View), the scene phase doesn't change.
+    .onOpenURL { _ in store.send(.sharedItemsCheck) }
     // Fork (remote pager): one cover for every tab, so a push tap can retarget
     // it instead of stacking a second cover on top.
     .fullScreenCover(item: $store.scope(state: \.pager, action: \.pager)) { pagerStore in

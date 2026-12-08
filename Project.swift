@@ -392,6 +392,15 @@ let project = Project(
         "NSLocalNetworkUsageDescription": "Supacode Remote connects to your Mac over SSH on your local network.",
         // Fork (remote upload): the composer's Camera option.
         "NSCameraUsageDescription": "Take a photo to attach to a message for Claude Code on your Mac.",
+        // Fork (remote upload): the Share Extension leaves files in this App
+        // Group and opens the app through this scheme.
+        "SupacodeRemoteAppGroup": "$(SUPACODE_REMOTE_APP_GROUP)",
+        "CFBundleURLTypes": [
+          [
+            "CFBundleURLName": "$(SUPACODE_REMOTE_BUNDLE_ID)",
+            "CFBundleURLSchemes": ["supacode-remote"],
+          ]
+        ],
         // SSH uses standard encryption only (exempt), so TestFlight uploads skip
         // the export-compliance question.
         "ITSAppUsesNonExemptEncryption": false,
@@ -426,6 +435,7 @@ let project = Project(
       dependencies: [
         .target(name: "SupacodeRemoteKit"),
         .target(name: "SupacodeUI"),  // Fork (shared sidebar)
+        .target(name: "supacode-ios-share"),  // Fork (remote upload): embedded in the app
         .external(name: "ComposableArchitecture"),
         .external(name: "Dependencies"),
         .external(name: "Sharing"),
@@ -447,6 +457,52 @@ let project = Project(
           // metadata in NIO's `ManagedAtomic` on the first SSH connect
           // (tuist/tuist#5794). -ObjC keeps every object file of those libraries.
           "OTHER_LDFLAGS": "$(inherited) -ObjC",
+        ],
+        configurations: [
+          .debug(name: .debug, xcconfig: "Configurations/Remote.xcconfig"),
+          .release(name: .release, xcconfig: "Configurations/Remote.xcconfig"),
+        ],
+        defaultSettings: .essential
+      )
+    ),
+    // Fork (remote upload): "Share → Supacode Remote" from Photos, Files,
+    // Safari, Mail. It only copies what was shared into the App Group it has
+    // in common with the app; the app does the upload.
+    .target(
+      name: "supacode-ios-share",
+      destinations: [.iPhone, .iPad],
+      product: .appExtension,
+      productName: "SupacodeRemoteShare",
+      bundleId: "$(SUPACODE_REMOTE_BUNDLE_ID).share",
+      deploymentTargets: .iOS("26.0"),
+      infoPlist: .extendingDefault(with: [
+        "CFBundleDisplayName": "Supacode Remote",
+        "SupacodeRemoteAppGroup": "$(SUPACODE_REMOTE_APP_GROUP)",
+        "NSExtension": [
+          "NSExtensionPointIdentifier": "com.apple.share-services",
+          "NSExtensionPrincipalClass": "$(PRODUCT_MODULE_NAME).ShareViewController",
+          "NSExtensionAttributes": [
+            "NSExtensionActivationRule": [
+              "NSExtensionActivationSupportsFileWithMaxCount": 10,
+              "NSExtensionActivationSupportsImageWithMaxCount": 10,
+              "NSExtensionActivationSupportsMovieWithMaxCount": 10,
+              "NSExtensionActivationSupportsWebURLWithMaxCount": 1,
+              "NSExtensionActivationSupportsText": true,
+            ]
+          ],
+        ],
+      ]),
+      buildableFolders: [
+        "supacode-ios-share"
+      ],
+      entitlements: .file(path: "supacode-ios/SupacodeRemoteShare.entitlements"),
+      dependencies: [
+        .target(name: "SupacodeRemoteKit")
+      ],
+      settings: .settings(
+        base: [
+          "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
+          "TARGETED_DEVICE_FAMILY": "1,2",
         ],
         configurations: [
           .debug(name: .debug, xcconfig: "Configurations/Remote.xcconfig"),
