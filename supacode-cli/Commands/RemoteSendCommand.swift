@@ -41,7 +41,8 @@ extension RemoteCommand {
       }
       let source = URL(filePath: (file as NSString).expandingTildeInPath)
       let caption = caption?.trimmingCharacters(in: .whitespacesAndNewlines)
-      let attachment = try RemoteOutbox(environment: environment).send(
+      let outbox = RemoteOutbox(environment: environment)
+      let attachment = try outbox.send(
         source, caption: caption?.isEmpty == false ? caption : nil, surfaceID: surfaceID, now: Date())
       // Best effort: the file is already in the outbox, and the phone shows it
       // on its next poll whether or not the app pushes.
@@ -58,6 +59,39 @@ extension RemoteCommand {
       let data = try JSONSerialization.data(withJSONObject: attachment, options: [.sortedKeys])
       FileHandle.standardOutput.write(data)
       FileHandle.standardOutput.write(Data("\n".utf8))
+
+      // Best effort: the send has succeeded whatever pruning runs into.
+      var liveSurfaceIDs = Self.liveSurfaceIDs(timeoutSeconds: min(timeoutOption.timeout, 5))
+      liveSurfaceIDs?.insert(surfaceID)
+      let pruner = RemoteOutboxPruner(
+        root: outbox.root, now: Date(), liveSurfaceIDs: liveSurfaceIDs,
+        keepID: attachment[RemoteOutbox.Key.id] as? String ?? "")
+      for problem in outbox.withIndexLock({ pruner.prune() }) {
+        FileHandle.standardError.write(Data("Couldn't prune the send folder: \(problem)\n".utf8))
+      }
+    }
+
+    /// The surfaces of the tabs open in the app; none when no app is running.
+    /// Nil when the app is there but didn't answer. Never launches the app.
+    static func liveSurfaceIDs(timeoutSeconds: Int) -> Set<UUID>? {
+      if SocketDiscovery.fromEnvironment().map(SocketDiscovery.isAlive) != true {
+        guard let sockets = try? SocketDiscovery.listAll() else { return nil }
+        guard !sockets.isEmpty else { return [] }
+      }
+      guard let data = try? QueryDispatcher.rawQuery(resource: Query.snapshot, timeoutSeconds: timeoutSeconds),
+        let snapshot = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        let repositories = snapshot["repositories"] as? [[String: Any]]
+      else { return nil }
+      var surfaceIDs: Set<UUID> = []
+      for repository in repositories {
+        for worktree in repository["worktrees"] as? [[String: Any]] ?? [] {
+          for tab in worktree["tabs"] as? [[String: Any]] ?? [] {
+            guard let raw = tab[Param.surfaceID] as? String, let surfaceID = UUID(uuidString: raw) else { continue }
+            surfaceIDs.insert(surfaceID)
+          }
+        }
+      }
+      return surfaceIDs
     }
   }
 
@@ -189,8 +223,17 @@ nonisolated struct RemoteOutbox {
       try Self.writeAtomically(preview, to: previewURL)
       record[Key.previewBytes] = preview.count
     }
-    try append(record, to: folder.appending(path: Self.indexName))
+    try withIndexLock { try append(record, to: folder.appending(path: Self.indexName)) }
     return record
+  }
+
+  /// Held to append to an index and to prune, so a prune rewriting an index
+  /// never loses the line a concurrent send appends. Unlocked if it can't lock.
+  func withIndexLock<T>(_ body: () throws -> T) rethrows -> T {
+    let descriptor = open(root.appending(path: ".lock").path(percentEncoded: false), O_RDWR | O_CREAT, 0o644)
+    defer { if descriptor >= 0 { close(descriptor) } }
+    if descriptor >= 0 { flock(descriptor, LOCK_EX) }
+    return try body()
   }
 
   /// One whole line per write with O_APPEND, so a reader sees complete records.
