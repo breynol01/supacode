@@ -180,6 +180,25 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
         + (append ? ["--append"] : []))
   }
 
+  /// Fork (remote upload): one base64 chunk of a file for the tab's inbox
+  /// (`RemoteUpload`). Prints the file's path on the Mac once `total` bytes
+  /// have arrived, nothing before that.
+  public func upload(surfaceID: String, name: String, offset: Int, total: Int, base64: String) -> String {
+    line([
+      "remote", "upload",
+      "--surface", surfaceID,
+      "--name", name,
+      "--offset", String(offset),
+      "--total", String(total),
+      "--data", base64,
+    ])
+  }
+
+  /// Drops a half-sent file from the tab's inbox.
+  public func uploadAbort(surfaceID: String, name: String) -> String {
+    line(["remote", "upload", "--surface", surfaceID, "--name", name, "--abort"])
+  }
+
   /// The Mac-side checks, as a `RemoteDoctorReport` JSON document.
   public func doctor() -> String {
     line(["remote", "doctor", "--json"])

@@ -23,6 +23,7 @@ struct RemoteCommand: ParsableCommand {
       Panel.self,
       Send.self,
       Outbox.self,
+      Upload.self,
       Diagnostics.self,
       Doctor.self,
     ]

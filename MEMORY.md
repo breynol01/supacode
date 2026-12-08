@@ -90,6 +90,13 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - A tick's error (Claude is asking) lives in `humanError`: a successful poll used to clear it within 2s, before it could be read. Caught by the fake-Mac XCUITest `testPanelButtonOpensTheClaudePanelAndTicks`.
 - Follow-ups: https://github.com/breynol01/supacode/issues/62 (drop a worktree's .build on archive), https://github.com/breynol01/supacode/issues/63 (phone Panel badge).
 
+## 2026-12-08: attach files from Supacode Remote (phone → Mac), issue #60
+- The composer's `+` (Photos, Camera, Files, Paste), drag and drop, and chips above the field. Send uploads the chips first, then types the prompt. A failed upload keeps the draft and its chips, and a retry sends only what's missing.
+- Transport: `supacode remote upload --surface --name --offset --total --data <base64>` (`--abort` drops a half-sent file). Files build in `.<name>.partial` and are renamed into `~/.supacode/remote-inbox/<SURFACE>/` on the last chunk, which prints the path. Chunks ride in the command line like `diagnostics upload`, not stdin: 96 KB raw each, because sshd drops packets over 256 KB.
+- The prompt lists the paths under an `Attached files:` line (`RemoteUpload.prompt`). The line keeps a lone image path from being the whole paste, which Claude Code would turn into `[Image #1]` and never echo back. The chat parses the same shape back into cards (`RemoteUpload.parse`), drawn with `AttachmentCard` from this device's kept copy.
+- Photos become JPEG at most 2048 px unless already a small JPEG, PNG or GIF. 25 MB cap, as `remote send`.
+- **Not built: the Share Extension** ("Share → Supacode Remote"). It needs a new target and an App Group on the signing identity, which can't be checked from the Linux harness. The iOS code in this change was written there too, without a compiler: CI builds only the Mac app and CLI, so build `make build-ios` and run `make test-ios` before trusting it.
+
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).

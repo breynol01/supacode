@@ -10,6 +10,9 @@ struct AttachmentCard: View {
   let preview: URL?
   let isOpening: Bool
   let open: () -> Void
+  /// Trailing for a file this side sent (fork: remote upload).
+  var alignment: Alignment = .leading
+  var identifier = "attachment-card"
 
   var body: some View {
     Button(action: open) {
@@ -30,7 +33,7 @@ struct AttachmentCard: View {
           Spacer(minLength: 0)
           if isOpening {
             ProgressView().controlSize(.small)
-          } else {
+          } else if attachment.bytes > 0 {
             Text(attachment.bytes.formatted(.byteCount(style: .file)))
               .font(.caption.monospacedDigit())
               .foregroundStyle(.secondary)
@@ -43,10 +46,10 @@ struct AttachmentCard: View {
       .contentShape(.rect(cornerRadius: 14))
     }
     .buttonStyle(.plain)
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(maxWidth: .infinity, alignment: alignment)
     .accessibilityLabel(accessibilityText)
     .accessibilityHint("Opens the file full screen.")
-    .accessibilityIdentifier("attachment-card")
+    .accessibilityIdentifier(identifier)
   }
 
   @ViewBuilder
