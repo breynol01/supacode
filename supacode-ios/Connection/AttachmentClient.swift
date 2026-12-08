@@ -12,28 +12,64 @@ struct AttachmentClient: Sendable {
     @Sendable (
       _ attachment: RemoteAttachment, _ variant: RemoteAttachment.Variant, _ surfaceID: String, HostConfig
     ) async throws -> URL
+  /// Fork (remote upload): copies a picked item into the app's temporary
+  /// folder ready to send; photos are scaled down and HEIC becomes JPEG.
+  var prepare: @Sendable (_ source: AttachmentSource) async throws -> OutgoingAttachment
+  /// Sends a prepared file to the tab's inbox on the Mac and returns its path
+  /// there. `progress` gets the fraction sent after each chunk.
+  var upload:
+    @Sendable (
+      _ attachment: OutgoingAttachment, _ surfaceID: String, HostConfig,
+      _ progress: @Sendable (Double) async -> Void
+    ) async throws -> String
 }
 
 extension AttachmentClient: DependencyKey {
   /// Raw bytes per command; about 2.7 MB of base64 on the wire.
   static let chunkSize = 2 * 1024 * 1024
 
-  static let liveValue = AttachmentClient { attachment, variant, surfaceID, host in
-    @Dependency(\.remoteClient) var remoteClient
-    return try await download(
-      attachment, variant: variant, surfaceID: surfaceID,
-      into: cacheDirectory(surfaceID: surfaceID)
-    ) { offset, length in
-      try await remoteClient.run(
-        host.commands.outboxRead(
-          surfaceID: surfaceID, id: attachment.id, variant: variant, offset: offset, length: length),
-        host)
+  static let liveValue = AttachmentClient(
+    load: { attachment, variant, surfaceID, host in
+      @Dependency(\.remoteClient) var remoteClient
+      return try await download(
+        attachment, variant: variant, surfaceID: surfaceID,
+        into: cacheDirectory(surfaceID: surfaceID)
+      ) { offset, length in
+        try await remoteClient.run(
+          host.commands.outboxRead(
+            surfaceID: surfaceID, id: attachment.id, variant: variant, offset: offset, length: length),
+          host)
+      }
+    },
+    prepare: { source in
+      try prepareFile(source, into: outgoingDirectory, id: UUID())
+    },
+    upload: { attachment, surfaceID, host, progress in
+      @Dependency(\.remoteClient) var remoteClient
+      do {
+        let path = try await uploadChunks(attachment, progress: progress) { offset, total, base64 in
+          try await remoteClient.run(
+            host.commands.upload(
+              surfaceID: surfaceID, name: attachment.name, offset: offset, total: total, base64: base64),
+            host)
+        }
+        keepSentCopy(of: attachment, remotePath: path, surfaceID: surfaceID)
+        return path
+      } catch {
+        // Best effort: a refused chunk already removed the partial file, and
+        // the Mac sweeps stale ones when the connection itself is gone.
+        _ = try? await remoteClient.run(
+          host.commands.uploadAbort(surfaceID: surfaceID, name: attachment.name), host)
+        throw error
+      }
     }
-  }
+  )
 
-  static let testValue = AttachmentClient { _, _, _, _ in
-    throw AttachmentError.message("No attachments in tests.")
-  }
+  static let testValue = AttachmentClient(
+    load: { _, _, _, _ in throw AttachmentError.message("No attachments in tests.") },
+    prepare: { _ in throw AttachmentError.message("No attachments in tests.") },
+    upload: { _, _, _, _ in throw AttachmentError.message("No attachments in tests.") }
+  )
 
   enum AttachmentError: LocalizedError, Equatable {
     case message(String)
