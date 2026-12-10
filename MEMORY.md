@@ -99,6 +99,13 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - Signing: the App Group must exist on the team and be enabled on both App IDs (automatic signing does it on a device build). TestFlight needs a second profile for `<bundle id>.share` (`SUPACODE_REMOTE_SHARE_PROFILE`) and a regenerated app profile.
 - **Unverified:** all the iOS code in this change, the extension included, was written in the Linux harness without a compiler or Tuist. CI builds only the Mac app and CLI, so run `make build-ios` and `make test-ios` before trusting it. The share sheet and drag and drop on real devices are left for Benjamin.
 
+## 2026-12-10: harness carriers landed, paste a screenshot from the phone
+
+- Harness PRs #69 (#60 attachments) and #70 (#61 send-folder prune) were carriers only: their commits were cherry-picked onto `fork/remote-send` and shipped via `sync.sh` (see FORK.md, "Overnight harness work").
+- A screenshot copied on the phone now pastes straight into the chat's text box (long-press → Paste, or ⌘V) as an attachment (be27d217). Covered by `FakeMacUITests.testPastingAnImageIntoTheComposerAttachesIt`.
+- The Share Extension's App Group can only be provisioned with an Apple ID signed into Xcode; the App Store Connect API key (App Manager) fails with "Authentication failed".
+- `sync.sh` now builds outside `~/Documents` (`~/Library/Caches/supacode-fork-sync/`), copies `RemoteLocal.xcconfig` into its checkout, and `install-release.sh` unregisters stray `supacode.app` copies from LaunchServices.
+
 ## Lessons (non-obvious)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).
@@ -128,3 +135,6 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **Screen polling races taps:** a `zmx history --screen` read already in flight when a key is sent returns the old screen. Applying it undoes an optimistic update (the multiselect flicker). Keep pending local edits until a read agrees, with a read budget so a lost key can't stick forever.
 - **SwiftUI height caps:** `ViewThatFits` inside `.frame(maxHeight:)` stretches short content to the cap. Measure the content with `onGeometryChange` and set `.frame(height: min(measured, cap))`. A `safeAreaInset` bottom bar never scrolls, so anything tall in it must cap and scroll itself.
 - **iPhone installs need `RemoteLocal.xcconfig`:** `make install-ios-device` only signs in a checkout that has the gitignored `Configurations/RemoteLocal.xcconfig` (team and bundle ID). The sync's `.build/fork-sync-checkout` and fresh clones lack it and fail with "requires a development team" or wildcard-profile push errors. Install from the main checkout right after a sync, when nothing else is building there.
+- **"Multiple Supacode instances found" (2026-12-10):** a build product registered with LaunchServices (here the sync cache's Release app) got launched by bundle id and ran beside `/Applications/supacode.app`; two sockets in `/tmp/supacode-<uid>/` break the CLI and Remote. `install-release.sh` now unregisters every other `supacode.app` after install. To diagnose: `ls /tmp/supacode-$(id -u)` and `ps -o command -p <pid>`.
+- **iOS `TextField` can't paste images:** SwiftUI's text field offers Paste only when the clipboard has text. The Remote composer is a `UITextView` (`ComposerTextView`) that overrides `canPerformAction`/`paste(_:)` and checks `UIPasteboard.hasImages`, which asks no paste permission.
+- **Supersedes the `RemoteLocal.xcconfig` lesson above (2026-12-10):** `sync.sh` copies the file into its checkout, now at `~/Library/Caches/supacode-fork-sync/checkout`, so `make install-ios-device` from there signs.
