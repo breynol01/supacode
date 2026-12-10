@@ -58,7 +58,7 @@ extension RemoteCommand {
       }
       let chunk = Data(base64Encoded: data ?? "") ?? Data()
       let path = try inbox.write(
-        chunk, surfaceID: surfaceID, name: name, offset: offset, total: total ?? 0, now: Date())
+        .init(data: chunk, offset: offset, total: total ?? 0), surfaceID: surfaceID, name: name, now: Date())
       if let path { print(path) }
     }
   }
@@ -105,9 +105,19 @@ nonisolated struct RemoteInbox {
     folder.appending(path: ".\(name).partial", directoryHint: .notDirectory)
   }
 
-  /// Appends `chunk` at `offset`. Returns the final path once the file is
-  /// whole, nil while more chunks are due. Any failure removes the partial file.
-  func write(_ chunk: Data, surfaceID: UUID, name: String, offset: Int, total: Int, now: Date) throws -> String? {
+  /// One upload chunk: `data` lands at byte `offset` of a `total`-byte file.
+  struct Chunk {
+    let data: Data
+    let offset: Int
+    let total: Int
+  }
+
+  /// Appends `chunk.data` at `chunk.offset`. Returns the final path once the file
+  /// is whole, nil while more chunks are due. Any failure removes the partial file.
+  func write(_ upload: Chunk, surfaceID: UUID, name: String, now: Date) throws -> String? {
+    let chunk = upload.data
+    let offset = upload.offset
+    let total = upload.total
     guard total <= Self.maxBytes else {
       throw ValidationError("The file is \(total.formatted(.byteCount(style: .file))); the limit is 25 MB.")
     }
