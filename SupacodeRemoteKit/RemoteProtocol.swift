@@ -12,9 +12,10 @@ public enum RemoteProtocol {
   public static let version = 1
 
   /// Additive revisions within `version`, which older companions ignore (they
-  /// skip unknown keys). Revision 2 adds `RemoteSnapshot.sidebar`. Bumping
-  /// `version` instead would make every installed companion refuse the Mac.
-  public static let revision = 2
+  /// skip unknown keys). Revision 2 adds `RemoteSnapshot.sidebar`; revision 3
+  /// adds `RemoteTab.view`. Bumping `version` instead would make every
+  /// installed companion refuse the Mac.
+  public static let revision = 3
 
   /// Socket query resource names (`{"query": "<name>"}`).
   public enum Query {
@@ -193,6 +194,9 @@ public struct RemoteTab: Codable, Equatable, Identifiable, Sendable {
   /// The content (surface) UUID hosted by the tab; the zmx session is `supa-<surfaceID>`.
   public var surfaceID: String
   public var agents: [RemoteAgent]
+  /// Fork (remote pager): a structured view the tab's process publishes
+  /// (revision 3+), drawn natively instead of the terminal. Nil otherwise.
+  public var view: RemoteTabView?
 
   public init(
     id: String,
@@ -200,7 +204,8 @@ public struct RemoteTab: Codable, Equatable, Identifiable, Sendable {
     kind: Kind,
     isFocused: Bool,
     surfaceID: String,
-    agents: [RemoteAgent]
+    agents: [RemoteAgent],
+    view: RemoteTabView? = nil
   ) {
     self.id = id
     self.title = title
@@ -208,7 +213,11 @@ public struct RemoteTab: Codable, Equatable, Identifiable, Sendable {
     self.isFocused = isFocused
     self.surfaceID = surfaceID
     self.agents = agents
+    self.view = view
   }
+
+  /// Runs Claude Code: the companion opens it as chat.
+  public var runsClaude: Bool { agents.contains { $0.agent == "claude" } }
 
   /// Sort key putting agent tabs first: 0 needs you, 1 working, 2 idle, 3 no agent.
   public var activityRank: Int { RemoteAgent.rank(agents) ?? 3 }
