@@ -25,6 +25,7 @@ public nonisolated enum AppShortcutID: Codable, Hashable, Sendable, CodingKeyRep
   case toggleSplitZoom, equalizeSplits
   case jumpToLatestUnread
   case togglePullRequestInspector, toggleFilesInspector, toggleNotificationsInspector
+  case toggleClaudeInspector  // Fork (shared Claude panel)
   case startSearch, findNext, findPrevious, useSelectionForFind
 
   // False for sidebar-only actions; their chords stay with the terminal (⌘⌫ deletes the line).
@@ -43,7 +44,7 @@ public nonisolated enum AppShortcutID: Codable, Hashable, Sendable, CodingKeyRep
       .focusSplitLeft, .focusSplitRight, .focusSplitUp, .focusSplitDown,
       .resizePaneLeft, .resizePaneRight, .resizePaneUp, .resizePaneDown,
       .toggleSplitZoom, .equalizeSplits, .jumpToLatestUnread,
-      .togglePullRequestInspector, .toggleFilesInspector, .toggleNotificationsInspector,
+      .togglePullRequestInspector, .toggleFilesInspector, .toggleNotificationsInspector, .toggleClaudeInspector,
       .startSearch, .findNext, .findPrevious, .useSelectionForFind:
       true
     }
@@ -123,6 +124,7 @@ public nonisolated enum AppShortcutID: Codable, Hashable, Sendable, CodingKeyRep
     case .togglePullRequestInspector: "togglePullRequestInspector"
     case .toggleFilesInspector: "toggleFilesInspector"
     case .toggleNotificationsInspector: "toggleNotificationsInspector"
+    case .toggleClaudeInspector: "toggleClaudeInspector"
     case .startSearch: "startSearch"
     case .findNext: "findNext"
     case .findPrevious: "findPrevious"
@@ -185,6 +187,7 @@ public nonisolated enum AppShortcutID: Codable, Hashable, Sendable, CodingKeyRep
     "togglePullRequestInspector": .togglePullRequestInspector,
     "toggleFilesInspector": .toggleFilesInspector,
     "toggleNotificationsInspector": .toggleNotificationsInspector,
+    "toggleClaudeInspector": .toggleClaudeInspector,
     "startSearch": .startSearch,
     "findNext": .findNext,
     "findPrevious": .findPrevious,
@@ -266,6 +269,7 @@ public nonisolated enum AppShortcutID: Codable, Hashable, Sendable, CodingKeyRep
     case .togglePullRequestInspector: "Toggle Pull Request Inspector"
     case .toggleFilesInspector: "Toggle Files Inspector"
     case .toggleNotificationsInspector: "Toggle Notifications Inspector"
+    case .toggleClaudeInspector: "Toggle Claude Inspector"
     case .startSearch: "Find"
     case .findNext: "Find Next"
     case .findPrevious: "Find Previous"
@@ -660,6 +664,10 @@ public enum AppShortcuts {
   public static let toggleNotificationsInspector = AppShortcut(
     id: .toggleNotificationsInspector, key: "n", modifiers: [.command, .option]
   )
+  // Fork (shared Claude panel): P for plan.
+  public static let toggleClaudeInspector = AppShortcut(
+    id: .toggleClaudeInspector, key: "p", modifiers: [.command, .option]
+  )
   // The terminal's search chords are owned by the app: each generates a Ghostty
   // `unbind` so the surface never drives search, and the Find menu triggers it.
   public static let startSearch = AppShortcut(id: .startSearch, key: "f", modifiers: .command)
@@ -744,7 +752,7 @@ public enum AppShortcuts {
       shortcuts: [
         openWorktree, revealInFinder, openRepository, addRemoteRepository, cloneRepository,
         openPullRequest, copyPath, runScript, stopRunScript, jumpToLatestUnread,
-        togglePullRequestInspector, toggleFilesInspector, toggleNotificationsInspector,
+        togglePullRequestInspector, toggleFilesInspector, toggleNotificationsInspector, toggleClaudeInspector,
       ]
     ),
   ]
