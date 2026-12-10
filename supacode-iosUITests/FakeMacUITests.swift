@@ -136,9 +136,8 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Pick a color for the theme"].waitForExistence(timeout: 10), "chat never loaded")
     let blue = app.buttons["choice-2"]
     XCTAssertTrue(blue.waitForExistence(timeout: 5), "question card missing")
-    // Pills would type into the open question, so they wait until it's answered.
-    XCTAssertFalse(app.buttons["pill-model"].isEnabled)
-    XCTAssertFalse(app.buttons["pill-compact"].isEnabled)
+    // The options would type into the open question, so they wait until it's answered.
+    XCTAssertFalse(app.buttons["chat-options"].isEnabled)
     // Option descriptions come from the transcript, collapsed until asked for.
     XCTAssertFalse(app.staticTexts["choice-detail-2"].exists)
     app.buttons["choice-detail-toggle-2"].tap()
@@ -146,7 +145,7 @@ final class FakeMacUITests: XCTestCase {
     blue.tap()
     XCTAssertTrue(app.staticTexts["You picked Blue"].waitForExistence(timeout: 10))
     XCTAssertFalse(app.buttons["choice-2"].exists)
-    XCTAssertTrue(app.buttons["pill-model"].isEnabled)
+    XCTAssertTrue(app.buttons["chat-options"].isEnabled)
   }
 
   /// A file the Mac sent with `supacode remote send` shows as a card and opens full screen.
@@ -179,13 +178,41 @@ final class FakeMacUITests: XCTestCase {
     app.buttons["claude-send"].tap()
     XCTAssertTrue(app.staticTexts["Echo: hello there"].waitForExistence(timeout: 10))
 
-    let mode = app.buttons["pill-mode"]
-    XCTAssertTrue(mode.label.contains("Accept edits"), "mode was \(mode.label)")
-    mode.tap()
-    app.buttons["Plan"].tap()
-    let plan = NSPredicate(format: "label CONTAINS 'Plan'")
+    let options = app.buttons["chat-options"]
+    XCTAssertEqual(options.value as? String, "Accept edits")
+    XCTAssertFalse(app.buttons["pill-mode"].exists, "the pill row should be gone")
+    options.tap()
+    menuItem("chat-options-mode", label: "Mode").tap()
+    menuItem("chat-options-mode-plan", label: "Plan").tap()
+    let plan = NSPredicate(format: "value == 'Plan'")
     XCTAssertEqual(
-      XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: plan, object: mode)], timeout: 15), .completed)
+      XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: plan, object: options)], timeout: 15), .completed)
+  }
+
+  func testCompactAndClearFromTheChatOptionsMenu() {
+    app.staticTexts["working-y"].tap()
+    let options = app.buttons["chat-options"]
+    XCTAssertTrue(options.waitForExistence(timeout: 10), "no options button")
+    options.tap()
+    menuItem("chat-options-compact", label: "Compact").tap()
+    XCTAssertTrue(app.staticTexts["Echo: /compact"].waitForExistence(timeout: 10), "/compact never sent")
+
+    options.tap()
+    menuItem("chat-options-clear", label: "Clear…").tap()
+    XCTAssertTrue(
+      app.staticTexts["Runs /clear in Claude Code on the Mac. The session starts over."]
+        .waitForExistence(timeout: 5), "Clear didn't ask first")
+    XCTAssertFalse(app.staticTexts["Echo: /clear"].exists, "/clear ran before the confirmation")
+    app.buttons["Clear"].tap()
+    XCTAssertTrue(app.staticTexts["Echo: /clear"].waitForExistence(timeout: 10), "/clear never sent")
+  }
+
+  /// A menu item by identifier, or by its title where UIKit drops the identifier (submenus).
+  private func menuItem(_ identifier: String, label: String) -> XCUIElement {
+    let item = app.buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@", identifier, label))
+      .firstMatch
+    XCTAssertTrue(item.waitForExistence(timeout: 5), "\(label) missing from the options menu")
+    return item
   }
 
   // MARK: Pager.
