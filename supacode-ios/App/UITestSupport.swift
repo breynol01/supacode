@@ -143,7 +143,22 @@ enum UITestMode {
                   id: "T-AGENT",
                   title: "Claude Code",
                   agents: [RemoteAgent(agent: "claude", displayName: "Claude Code", activity: .awaitingInput)]
-                )
+                ),
+                // The /side panel, which publishes a native view (revision 3).
+                Self.tab(id: "T-SIDE", title: "side", view: .claudeSidebar),
+              ]
+            ),
+            // Two Claude tabs: a tap can't guess which, so it opens the tab list.
+            Self.worktree(
+              name: "two-agents",
+              status: .unpinned,
+              tabs: [
+                Self.tab(
+                  id: "T-DUO-1", title: "Claude One",
+                  agents: [RemoteAgent(agent: "claude", displayName: "Claude Code", activity: .idle)]),
+                Self.tab(
+                  id: "T-DUO-2", title: "Claude Two",
+                  agents: [RemoteAgent(agent: "claude", displayName: "Claude Code", activity: .idle)]),
               ]
             ),
           ]
@@ -245,6 +260,9 @@ enum UITestMode {
           screen: chat.screen
         )
         return String(decoding: (try? JSONEncoder().encode(response)) ?? Data(), as: UTF8.self)
+      case ["remote", "view"]:
+        guard value("--surface") == "T-SIDE" else { throw FakeMacError.noView }
+        return String(decoding: (try? JSONEncoder().encode(Self.sidePanel)) ?? Data(), as: UTF8.self)
       case ["remote", "input"]:
         guard let surface = value("--surface"), var chat = chats[surface] else { return "" }
         if let text = value("--text") {
@@ -306,9 +324,30 @@ enum UITestMode {
       )
     }
 
-    private static func tab(id: String, title: String, agents: [RemoteAgent] = []) -> RemoteTab {
-      RemoteTab(id: id, title: title, kind: .terminal, isFocused: false, surfaceID: id, agents: agents)
+    private static func tab(
+      id: String, title: String, agents: [RemoteAgent] = [], view: RemoteTabView? = nil
+    ) -> RemoteTab {
+      RemoteTab(id: id, title: title, kind: .terminal, isFocused: false, surfaceID: id, agents: agents, view: view)
     }
+
+    enum FakeMacError: LocalizedError {
+      case noView
+      var errorDescription: String? { "That tab doesn't publish a view." }
+    }
+
+    /// What the /side panel of feature-x publishes.
+    static let sidePanel = SidePanel(
+      sessionId: "fake-session",
+      cwd: "/fake/demo-repo/feature-x",
+      plan: SidePanel.Plan(title: "Theme colors", text: "# Theme colors\n- [ ] Pick one", status: "approved"),
+      tasks: [
+        SidePanel.TaskItem(id: "1", title: "Pick a color", status: "in_progress", activeForm: "Picking a color"),
+        SidePanel.TaskItem(id: "2", title: "Apply it", status: "pending"),
+      ],
+      files: [SidePanel.File(path: "/fake/demo-repo/feature-x/Theme.swift", added: 12, removed: 3)],
+      humans: [SidePanel.HumanTask(id: "h1", title: "Check the phone", detail: "Pass: colors match", status: "pending")],
+      context: SidePanel.Context(tokens: 90_000, window: 200_000, percent: 45)
+    )
 
     /// Splits a POSIX command line as `RemoteCommandBuilder` quotes it:
     /// single-quoted words, with `'\''` for an embedded quote.
