@@ -152,7 +152,7 @@ struct ClaudeChatContent: View {
           maxChoicesHeight: max(160, viewHeight * 0.4)
         )
       }
-      pills
+      stopPill
       if !store.outgoing.isEmpty || store.preparingCount > 0 {
         AttachmentChipRow(
           chips: store.outgoing.elements,
@@ -168,6 +168,7 @@ struct ClaudeChatContent: View {
           fail: { store.send(.attachmentPickFailed($0)) }
         )
         .disabled(store.isAsking || store.isUploading)
+        optionsMenu
         TextField(composerPlaceholder, text: $store.draft, axis: .vertical)
           .lineLimit(1...6)
           .focused($composerFocused)
@@ -220,66 +221,76 @@ struct ClaudeChatContent: View {
     if choice.isFreeText { composerFocused = true }
   }
 
-  private var pills: some View {
-    ScrollView(.horizontal) {
-      HStack(spacing: 8) {
-        Menu {
-          ForEach(ClaudeMode.allCases, id: \.self) { mode in
-            Button {
-              store.send(.modeSelected(mode))
-            } label: {
-              if mode == store.mode { Label(mode.label, systemImage: "checkmark") } else { Text(mode.label) }
+  /// Stop, shown only while Claude is busy.
+  @ViewBuilder
+  private var stopPill: some View {
+    if store.isBusy {
+      Button {
+        store.send(.keyTapped(.esc))
+      } label: {
+        Pill(title: "Stop", systemImage: "stop.fill", tint: .red)
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("pill-stop")
+    }
+  }
+
+  /// Mode, model, compact and clear behind one button.
+  private var optionsMenu: some View {
+    Menu {
+      Menu {
+        ForEach(ClaudeMode.allCases, id: \.self) { mode in
+          Button {
+            store.send(.modeSelected(mode))
+          } label: {
+            if mode == store.mode { Label(mode.label, systemImage: "checkmark") } else { Text(mode.label) }
+          }
+          .accessibilityIdentifier("chat-options-mode-\(mode.rawValue)")
+        }
+      } label: {
+        Label(store.isSwitchingMode ? "Switching…" : "Mode", systemImage: Self.icon(for: store.mode))
+      }
+      .disabled(store.isSwitchingMode)
+      .accessibilityIdentifier("chat-options-mode")
+
+      Menu {
+        ForEach(Self.models, id: \.self) { model in
+          Button {
+            store.send(.slashCommand("/model \(model)"))
+          } label: {
+            if store.transcript.model?.contains(model) == true {
+              Label(model.capitalized, systemImage: "checkmark")
+            } else {
+              Text(model.capitalized)
             }
           }
-        } label: {
-          Pill(
-            title: store.isSwitchingMode ? "Switching…" : (store.mode?.label ?? "Mode"),
-            systemImage: Self.icon(for: store.mode)
-          )
+          .accessibilityIdentifier("chat-options-model-\(model)")
         }
-        .disabled(store.isSwitchingMode || store.isAsking)
-        .accessibilityIdentifier("pill-mode")
-
-        Menu {
-          ForEach(["opus", "sonnet", "haiku"], id: \.self) { model in
-            Button(model.capitalized) { store.send(.slashCommand("/model \(model)")) }
-          }
-        } label: {
-          Pill(title: Self.modelName(store.transcript.model), systemImage: "cpu")
-        }
-        .disabled(store.isAsking)
-        .accessibilityIdentifier("pill-model")
-
-        if store.isBusy {
-          Button {
-            store.send(.keyTapped(.esc))
-          } label: {
-            Pill(title: "Stop", systemImage: "stop.fill", tint: .red)
-          }
-          .accessibilityIdentifier("pill-stop")
-        }
-
-        Button {
-          store.send(.slashCommand("/compact"))
-        } label: {
-          Pill(title: "Compact", systemImage: "rectangle.compress.vertical")
-        }
-        .disabled(store.isAsking)
-        .accessibilityIdentifier("pill-compact")
-        Button {
-          confirmClear = true
-        } label: {
-          Pill(title: "Clear", systemImage: "eraser")
-        }
-        .disabled(store.isAsking)
-        .accessibilityIdentifier("pill-clear")
+      } label: {
+        Label("Model", systemImage: "cpu")
       }
-      .padding(.vertical, 2)
+      .accessibilityIdentifier("chat-options-model")
+
+      Button("Compact", systemImage: "rectangle.compress.vertical") { store.send(.slashCommand("/compact")) }
+        .accessibilityIdentifier("chat-options-compact")
+      Button("Clear…", systemImage: "eraser", role: .destructive) { confirmClear = true }
+        .accessibilityIdentifier("chat-options-clear")
+    } label: {
+      Image(systemName: Self.icon(for: store.mode))
+        .font(.title3.weight(.semibold))
+        .frame(width: 44, height: 44)
+        .contentShape(.circle)
+        .glassEffect(.regular.interactive(), in: .circle)
     }
-    .scrollIndicators(.hidden)
-    .scrollEdgeEffectHidden(true, for: .all)
     .buttonStyle(.plain)
+    .disabled(store.isAsking)
+    .help("Chat options: mode, model, compact and clear")
+    .accessibilityLabel("Chat options")
+    .accessibilityValue(store.isSwitchingMode ? "Switching…" : (store.mode?.label ?? ""))
+    .accessibilityIdentifier("chat-options")
   }
+
+  static let models = ["opus", "sonnet", "haiku"]
 
   static func icon(for mode: ClaudeMode?) -> String {
     switch mode {
@@ -290,15 +301,6 @@ struct ClaudeChatContent: View {
     case .bypass: "bolt.fill"
     case nil: "slider.horizontal.3"
     }
-  }
-
-  /// `claude-opus-5-5` → `Opus 5.5`.
-  static func modelName(_ model: String?) -> String {
-    guard let model else { return "Model" }
-    let parts = model.replacingOccurrences(of: "claude-", with: "").split(separator: "-")
-    guard let family = parts.first else { return model }
-    let version = parts.dropFirst().prefix(2).joined(separator: ".")
-    return version.isEmpty ? family.capitalized : "\(family.capitalized) \(version)"
   }
 }
 
