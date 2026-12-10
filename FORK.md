@@ -8,6 +8,7 @@ Canon: `AGENTS.md` (upstream's guidance plus a **Fork** section at the end), `CL
 A local `pre-push` hook (`.git/hooks/pre-push`, not versioned) blocks pushes that match those markers or that gitleaks flags. Machine-specific config (the skill, the launchd plist) stays outside the repo.
 
 ## Policy
+- Install only through `.fork/sync.sh`, never Homebrew's `supacode` cask: `brew upgrade` replaces the fork build with upstream's (no Remote, no fork branches). The sync's preflight refuses to run while the cask is installed.
 - Follow **upstream releases only**: `v*` tags. Never sync to `tip` or `main`.
 - Build on Supacode's own mechanisms (OSC 7501 program status, `AgentPresenceFeature`, the sidebar row snapshot, the kind-agnostic `TabContent` layer) before inventing a parallel path.
 - Each fork change lives on its own `fork/*` branch, small enough to offer upstream as a PR.
