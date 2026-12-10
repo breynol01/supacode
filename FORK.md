@@ -13,6 +13,17 @@ A local `pre-push` hook (`.git/hooks/pre-push`, not versioned) blocks pushes tha
 - Build on Supacode's own mechanisms (OSC 7501 program status, `AgentPresenceFeature`, the sidebar row snapshot, the kind-agnostic `TabContent` layer) before inventing a parallel path.
 - Each fork change lives on its own `fork/*` branch, small enough to offer upstream as a PR.
 
+## Overnight harness work (decided 2026-12-10)
+The autonomous harness builds; an agent session lands. GitHub Actions is off on this fork, and the repo's default branch is `personal`, so harness PRs (`harness/issue-N` → `personal`) never get CI and park as `ci-never-triggered`. That's expected; don't merge them. `personal` is regenerated on every sync, so a merge there would be lost anyway.
+- **Landing:**
+  - cherry-pick the PR's own commits (`git log $(git merge-base <pr> <old personal>)..<pr>`) onto the `fork/*` branch that owns the code;
+  - move any FORK.md / MEMORY.md hunks to `fork/tooling`;
+  - rebase the branches stacked above it;
+  - run `sync.sh --rebuild`, plus `make build-ios` / `make test-ios` for iOS code;
+  - install, then close the PR with a comment naming the landed commits.
+- The harness writes iOS code on Linux without a compiler: expect compile fixes.
+- `make test` launches an unsigned Debug app from DerivedData. Under `~/Documents`, that trips a Documents-access prompt; on a locked Mac nobody answers it, and the run dies with "test runner hung before establishing connection". Re-run with `DERIVED_DATA_PATH` outside `~/Documents`.
+
 ## Branches
 | Branch | Purpose |
 |---|---|
@@ -49,7 +60,8 @@ A local `pre-push` hook (`.git/hooks/pre-push`, not versioned) blocks pushes tha
     - A tall "Review your answers" page (several questions) shows Submit: the heading is found anywhere once the page ends in its Submit answers choice.
     - `make install-ios-device` falls back to an iPhone paired over Wi-Fi.
     - Live simulator tests against this Mac: `make test-ios-live-human` (taps a throwaway Your move item) and `make test-ios-live-review` (submits a real review page in a scratch tab).
-  - Open gap: the send folder is never pruned.
+  - Pruning (`RemoteOutboxPruner`, after every send, best effort; problems go to stderr and never fail the send): folders of surfaces with no open tab whose newest file is over 7 days old go; records over 30 days go; the whole outbox is capped at 500 MB, oldest records first. `index.jsonl` is rewritten through a temp file and a rename, under `<outbox>/.lock` (appends take it too). A pruned ID reads as "That file is no longer on the Mac."
+  - Open gap: "no open tab" comes from `remoteSnapshot`, which lists only worktrees opened this launch (and nothing when the app isn't running). A tab the app would still restore can lose its folder after 7 idle days instead of 30.
 - `fork/remote-pager`: **Stacked under `fork/remote-send`.** Supacode Remote opens a worktree's only Claude tab in one tap, swipes across its tabs in one pager (`WorktreePagerFeature`, only the visible page is live), and lands push taps on their tab (retargeting an open pager; a closed tab gives up with a banner).
   - Published views: a tab's process writes `~/.supacode/remote-views/<surface>.json` (`RemoteViewDescriptor`); the Mac sets `RemoteTab.view` (protocol revision 3, additive) and `supacode remote view --surface` prints the source. The sidebar mod's `/side` (claude-mods sidebar ≥ 0.10.0) publishes `claude-sidebar`, drawn by `SidePanelView`.
   - Tests: `supacodeTests/RemotePagerTests.swift`, the pager and push cases in `RemoteAppFeatureTests`, and the pager UI tests in `FakeMacUITests`.
