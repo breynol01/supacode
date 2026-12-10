@@ -201,6 +201,10 @@ prepare_build_checkout() {
   git -C "$build_dir" fetch -q --force --tags "$FORK_REPO" personal || return 1
   git -C "$build_dir" checkout -q --force --detach FETCH_HEAD || return 1
   git -C "$build_dir" clean -fdq || return 1  # ignored build caches stay
+  # Git-ignored local signing (team, bundle id) for Supacode Remote builds.
+  if [ -f "$FORK_REPO/Configurations/RemoteLocal.xcconfig" ]; then
+    cp "$FORK_REPO/Configurations/RemoteLocal.xcconfig" "$build_dir/Configurations/" || return 1
+  fi
   [ -f "$build_dir/.gitmodules" ] || return 0
   local path
   while IFS= read -r path; do
