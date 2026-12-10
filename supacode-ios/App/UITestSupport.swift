@@ -74,6 +74,8 @@ enum UITestMode {
     private var repositories: [RemoteRepository]
     /// Revision 2: the snapshot carries the Mac's sidebar presentation.
     private let sendsSidebar: Bool
+    /// Your move items ticked by `/done <id>` typed into T-AGENT.
+    private var doneHumans: Set<String> = []
     /// Claude sessions by surface ID, for `remote claude` / `remote input`.
     private var chats: [String: FakeChat] = [
       "T-AGENT": FakeChat(
@@ -280,12 +282,24 @@ enum UITestMode {
           offset < Self.photo.count
         else { return "" }
         return Self.photo[offset..<min(offset + length, Self.photo.count)].base64EncodedString()
+      // Fork (shared Claude panel): the panel of the Claude session in a tab.
+      case ["remote", "panel"]:
+        guard value("--surface") == "T-AGENT" else { return "" }
+        var panel = Self.sidePanel
+        panel.humans = panel.humans?.map { human in
+          var human = human
+          if doneHumans.contains(human.id) { human.status = "done" }
+          return human
+        }
+        return String(decoding: (try? JSONEncoder().encode(panel)) ?? Data(), as: UTF8.self)
       case ["remote", "view"]:
         guard value("--surface") == "T-SIDE" else { throw FakeMacError.noView }
         return String(decoding: (try? JSONEncoder().encode(Self.sidePanel)) ?? Data(), as: UTF8.self)
       case ["remote", "input"]:
         guard let surface = value("--surface"), var chat = chats[surface] else { return "" }
-        if let text = value("--text") {
+        if let text = value("--text"), text.hasPrefix("/done ") {
+          doneHumans.insert(String(text.dropFirst("/done ".count)))
+        } else if let text = value("--text") {
           chat.lines.append(FakeChat.user(text))
           chat.lines.append(FakeChat.assistant("Echo: \(text)"))
         } else if let key = value("--key") {
