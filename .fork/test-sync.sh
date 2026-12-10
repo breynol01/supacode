@@ -36,7 +36,8 @@ setup() {
 }
 
 run_sync() { # args...; prints the log, returns sync's exit code
-  FORK_REPO="$root/a" bash "$sync" --no-install "$@" >"$root/sync.log" 2>&1
+  FORK_REPO="$root/a" FORK_SYNC_BUILD_DIR="$root/a/.build/fork-sync-checkout" \
+    FORK_SYNC_DERIVED_DATA="$root/DerivedData" bash "$sync" --no-install "$@" >"$root/sync.log" 2>&1
   local code=$?
   sed 's/^/    | /' "$root/sync.log"
   return $code
