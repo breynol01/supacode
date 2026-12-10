@@ -293,6 +293,9 @@ struct RemoteSendCLITests {
       "SUPACODE_SURFACE_ID": surface,
       // No app to push through: the send must still succeed.
       "SUPACODE_SOCKET_PATH": "/tmp/supacode-remote-send-tests-\(UUID().uuidString).sock",
+      // ...and none to ask for open tabs, even when a real Supacode is running
+      // beside the test host: pruning then treats every other folder as closed.
+      "SUPACODE_SOCKET_DIR": "/tmp/supacode-remote-send-tests-\(UUID().uuidString)",
     ]
   }
 
