@@ -505,12 +505,29 @@ struct SupacodeApp: App {
       handleWorktreeAppearanceQuery(params: params, repos: repos, clientFD: clientFD, store: store)
     case "scripts":
       handleScriptsQuery(params: params, repos: repos, clientFD: clientFD, store: store)
-    case let remote where RemoteQueryHandler.handles(remote):
+    default:
+      handleForkQuery(
+        resource: resource, params: params, clientFD: clientFD, terminalManager: terminalManager, store: store)
+    }
+  }
+
+  /// Fork: queries the fork's features add, kept out of the upstream switch.
+  private static func handleForkQuery(
+    resource: String,
+    params: [String: String],
+    clientFD: Int32,
+    terminalManager: WorktreeTerminalManager,
+    store: StoreOf<AppFeature>
+  ) {
+    if RemoteQueryHandler.handles(resource) {
       // Fork (remote companion): iOS-companion queries, see `Features/Remote`.
       RemoteQueryHandler.handle(
-        resource: remote, params: params, clientFD: clientFD,
+        resource: resource, params: params, clientFD: clientFD,
         terminalManager: terminalManager, store: store)
-    default:
+    } else if LangSmithQueryHandler.handles(resource) {
+      // Fork (LangGraph runs): `supacode langsmith set-key`.
+      LangSmithQueryHandler.handle(params: params, clientFD: clientFD, store: store)
+    } else {
       AgentHookSocketServer.sendCommandResponse(
         clientFD: clientFD, ok: false, error: "Unknown resource: \(resource)")
     }

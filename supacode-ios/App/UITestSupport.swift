@@ -1,6 +1,7 @@
 import Dependencies
 import Foundation
 import Sharing
+import SupacodeFeatures
 import SupacodeRemoteKit
 
 /// Launch modes for the XCUITest suites (`supacode-iosUITests`).
@@ -55,6 +56,7 @@ enum UITestMode {
       prepareDependencies {
         $0.defaultFileStorage = .inMemory
         $0.remoteClient = .fake(mac)
+        $0.langSmithClient = .fake
       }
       @Shared(.hostConfig) var host
       $host.withLock {
@@ -465,6 +467,50 @@ enum UITestMode {
         message: .init(
           id: nextID(), role: "assistant", model: "claude-opus-5-5",
           content: .blocks([.init(type: "tool_use", id: id, name: name, input: .object(input))])))
+    }
+  }
+
+  /// Fork (LangGraph runs): one live run with a registered topology, so UI
+  /// tests can open the graph without LangSmith.
+  extension LangSmithClient {
+    static var fake: Self {
+      let start = Date().addingTimeInterval(-90)
+      let project = LangSmithProject(id: "p-demo", name: "demo-agent", tenantID: "t1", lastRunStartTime: start)
+      func run(_ id: String, node: String?, status: LangSmithRunStatus, from: TimeInterval, to: TimeInterval?, model: String? = nil)
+        -> LangSmithRun
+      {
+        LangSmithRun(
+          id: id, traceID: "trace-1", projectID: project.id, name: node ?? "devops_loop",
+          runType: model == nil ? "chain" : "llm", status: status, startTime: start.addingTimeInterval(from),
+          endTime: to.map { start.addingTimeInterval($0) }, parentRunIDs: node == nil ? [] : ["trace-1"],
+          metadata: LangSmithRunMetadata(langgraphNode: node, graphName: "devops_loop", graphHash: "h-fake", modelName: model),
+          totalTokens: model == nil ? nil : 1200)
+      }
+      let root = run("trace-1", node: nil, status: .pending, from: 0, to: nil)
+      var llm = run("llm-1", node: "pr_scanner", status: .success, from: 2, to: 10, model: "claude-sonnet-5-5")
+      llm.name = "claude:pr_scanner"
+      let runs = [
+        root,
+        run("n-1", node: "pr_scanner", status: .success, from: 1, to: 12),
+        llm,
+        run("n-2", node: "issue_scanner", status: .pending, from: 12, to: nil),
+      ]
+      let topology = LangGraphTopology(
+        nodes: ["__start__", "pr_scanner", "issue_scanner", "issue_router", "__end__"].map { .init(id: $0) },
+        edges: [
+          .init(source: "__start__", target: "pr_scanner"), .init(source: "pr_scanner", target: "issue_scanner"),
+          .init(source: "issue_scanner", target: "issue_router"),
+          .init(source: "issue_router", target: "__end__", conditional: true),
+        ])
+      return LangSmithClient(
+        hasAPIKey: { true },
+        saveAPIKey: { _ in },
+        projects: { [project] },
+        recentRoots: { _, _, _ in [root] },
+        traceRuns: { _, _ in runs },
+        topology: { _ in topology },
+        findRoot: { _, _ in root }
+      )
     }
   }
 
