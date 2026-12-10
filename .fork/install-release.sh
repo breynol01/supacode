@@ -62,6 +62,13 @@ if [ $install -eq 1 ]; then
   rm -rf "$dst"
   ditto "$app" "$dst"
   log "installed $dst"
+  # Fork: a launch by bundle id or URL scheme can pick any registered copy, and
+  # a build product won once (2026-12-10): a second instance made the CLI and
+  # Remote fail with "multiple Supacode instances". Keep only /Applications.
+  lsr=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+  "$lsr" -dump 2>/dev/null | sed -nE 's/^path: +(.*\/supacode\.app) \(0x[0-9a-f]+\)$/\1/p' | sort -u \
+    | grep -vx "$dst" | while IFS= read -r stray; do "$lsr" -u "$stray" 2>/dev/null || true; done || true
+  "$lsr" -f "$dst" 2>/dev/null || true
   # A running Supacode keeps the replaced binary. macOS then fails its privacy
   # checks: Screen Recording captures come back black even with the toggle on.
   # Every install path (manual sync, --rebuild, agents) lands here, so warn here.
