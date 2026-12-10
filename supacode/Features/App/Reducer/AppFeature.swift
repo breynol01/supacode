@@ -473,6 +473,9 @@ struct AppFeature {
           .cancellable(id: CancelID.agentPresencePersist, cancelInFlight: true)
         )
 
+      case .agentPresence(.delegate(.contextUsageChanged(let surfaces))):
+        return contextUsageFanOutEffect(surfaces: surfaces, state: state)
+
       case .agentPresence:
         return .none
 
@@ -2154,6 +2157,9 @@ struct AppFeature {
       case .terminalEvent(.programStatusPromptReturned(let surfaceID)):
         return .send(.agentPresence(.programStatusPromptReturned(surfaceID: surfaceID)))
 
+      case .terminalEvent(.agentContextUsageReceived(let usage)):
+        return .send(.agentPresence(.contextUsageReceived(usage)))
+
       // The user is looking at this surface, so whatever was parked on them there
       // is acknowledged. Scoped to the focused surface, so a broken session in
       // another split of the same worktree keeps its warning.
@@ -2227,6 +2233,35 @@ struct AppFeature {
       state: state,
       badgesEnabled: badgesEnabled
     )
+  }
+
+  /// Routes a context-usage change to the affected rows only. Separate from the
+  /// presence fan-out so a per-turn figure never re-sends the agent snapshot,
+  /// whose action rebuilds the sidebar structure.
+  private func contextUsageFanOutEffect(
+    surfaces: Set<UUID>,
+    state: State
+  ) -> Effect<Action> {
+    @Shared(.settingsFile) var settingsFile: SettingsFile
+    let badgesEnabled = settingsFile.global.agentPresenceBadgesEnabled
+    let surfaceToItemID = state.repositories.surfaceToItemID
+    let rowIDs = Set(surfaces.compactMap { surfaceToItemID[$0] })
+    return .merge(
+      rowIDs.compactMap { rowID in
+        contextUsageEffect(for: rowID, state: state, badgesEnabled: badgesEnabled)
+      }
+    )
+  }
+
+  private func contextUsageEffect(
+    for rowID: SidebarItemID,
+    state: State,
+    badgesEnabled: Bool
+  ) -> Effect<Action>? {
+    guard let row = state.repositories.sidebarItems[id: rowID] else { return nil }
+    let percent = state.agentPresence.contextUsedPercent(across: row.surfaceIDs, badgesEnabled: badgesEnabled)
+    guard row.contextUsedPercent != percent else { return nil }
+    return .send(.repositories(.sidebarItems(.element(id: rowID, action: .contextUsageChanged(percent)))))
   }
 
   // Per-surface fan-out, deliberately separate from `agentPresenceFanOutEffect`:
@@ -2337,6 +2372,10 @@ struct AppFeature {
           )
         )
       )
+      // Rides along so a badge toggle or a surface moving rows re-derives the dial.
+      if let contextEffect = contextUsageEffect(for: rowID, state: state, badgesEnabled: badgesEnabled) {
+        effects.append(contextEffect)
+      }
     }
     // Per-tab badge fan-out: write each affected content's chrome directly.
     // Chrome is content-owned and observable, so the strips re-render per tab
