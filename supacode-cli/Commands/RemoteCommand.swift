@@ -18,6 +18,7 @@ struct RemoteCommand: ParsableCommand {
       PushTest.self,
       Claude.self,
       Input.self,
+      View.self,
       Diagnostics.self,
       Doctor.self,
     ]
