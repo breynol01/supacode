@@ -43,5 +43,8 @@ let package = Package(
     .package(url: "https://github.com/orlandos-nl/Citadel", exact: "0.12.1"),
     .package(url: "https://github.com/Wellz26/swift-nio-ssh.git", "0.3.4"..<"0.4.0"),
     .package(url: "https://github.com/apple/swift-nio.git", from: "2.81.0"),
+    // Fork (LangGraph runs): Grape's force simulation for the run graph. Pinned
+    // past 1.1.0, which keeps node positions package-private.
+    .package(url: "https://github.com/swiftgraphs/Grape", revision: "bdfad750d2a973af48159119eaf90530d0e30ea7"),
   ]
 )
