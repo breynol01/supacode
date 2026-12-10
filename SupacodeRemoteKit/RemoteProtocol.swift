@@ -11,6 +11,11 @@ public enum RemoteProtocol {
   /// drive a Mac that reports a higher major version than it understands.
   public static let version = 1
 
+  /// Additive revisions within `version`, which older companions ignore (they
+  /// skip unknown keys). Revision 2 adds `RemoteSnapshot.sidebar`. Bumping
+  /// `version` instead would make every installed companion refuse the Mac.
+  public static let revision = 2
+
   /// Socket query resource names (`{"query": "<name>"}`).
   public enum Query {
     public static let snapshot = "remoteSnapshot"
@@ -36,20 +41,31 @@ public enum RemoteProtocol {
 /// Everything the companion's dashboard shows, in one poll.
 public struct RemoteSnapshot: Codable, Equatable, Sendable {
   public var protocolVersion: Int
+  /// `RemoteProtocol.revision` of the Mac that built this; nil before revision 2.
+  public var protocolRevision: Int?
   public var hostName: String
   public var generatedAt: Date
+  /// Every repository and worktree, archived ones included. Drives actions,
+  /// the worktree detail and tabs.
   public var repositories: [RemoteRepository]
+  /// The Mac sidebar exactly as it renders (revision 2+). Nil from an older
+  /// Mac, where the companion falls back to its own `activityRank` sections.
+  public var sidebar: SidebarPresentation?
 
   public init(
     protocolVersion: Int = RemoteProtocol.version,
+    protocolRevision: Int? = RemoteProtocol.revision,
     hostName: String,
     generatedAt: Date,
-    repositories: [RemoteRepository]
+    repositories: [RemoteRepository],
+    sidebar: SidebarPresentation? = nil
   ) {
     self.protocolVersion = protocolVersion
+    self.protocolRevision = protocolRevision
     self.hostName = hostName
     self.generatedAt = generatedAt
     self.repositories = repositories
+    self.sidebar = sidebar
   }
 }
 
@@ -145,6 +161,8 @@ public struct RemoteWorktree: Codable, Equatable, Identifiable, Sendable {
     agents.contains { $0.activity == .awaitingInput || $0.activity == .error }
   }
 
+  /// Legacy (pre-revision-2 Mac) only: with `RemoteSnapshot.sidebar` the Mac
+  /// decides Active itself. Remove once every Mac sends revision 2.
   /// Belongs in the companion's Active section, mirroring the Mac sidebar's
   /// `SidebarActiveClassification`: any agent (idle included), an error, or
   /// commands left running. The Mac's unread signal isn't on the wire.
