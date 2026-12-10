@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// Drives Supacode Remote against the in-memory `FakeMac` (see
@@ -149,6 +150,22 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(app.buttons["pill-model"].isEnabled)
   }
 
+  /// A file the Mac sent with `supacode remote send` shows as a card and opens full screen.
+  func testSentPhotoShowsInChatAndOpensFullScreen() {
+    app.staticTexts["working-y"].tap()
+    let card = app.buttons["attachment-card"]
+    XCTAssertTrue(card.waitForExistence(timeout: 10), "sent photo never showed")
+    XCTAssertTrue(card.label.contains("Grid screenshot"), "card label was \(card.label)")
+    card.tap()
+    let done = app.buttons["attachment-viewer-done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 10), "viewer never opened")
+    XCTAssertTrue(app.navigationBars["Grid screenshot"].exists)
+    XCTAssertTrue(app.buttons["Share"].exists)
+    done.tap()
+    XCTAssertTrue(waitForNonExistence(done, timeout: 5), "viewer didn't close")
+    XCTAssertTrue(card.exists)
+  }
+
   func testSendStopAndSwitchModeFromChat() {
     app.staticTexts["working-y"].tap()
     let stop = app.buttons["pill-stop"]
@@ -156,7 +173,7 @@ final class FakeMacUITests: XCTestCase {
     stop.tap()
     XCTAssertTrue(waitForNonExistence(stop, timeout: 10), "Stop didn't interrupt")
 
-    let composer = app.textFields["claude-composer"]
+    let composer = app.textViews["claude-composer"]
     XCTAssertTrue(composer.waitForExistence(timeout: 5))
     composer.tap()
     composer.typeText("hello there")
@@ -170,6 +187,33 @@ final class FakeMacUITests: XCTestCase {
     let plan = NSPredicate(format: "label CONTAINS 'Plan'")
     XCTAssertEqual(
       XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: plan, object: mode)], timeout: 15), .completed)
+  }
+
+  /// Fork (remote upload): a screenshot copied on the phone pastes into the
+  /// text box as an attachment, through the text box's own Paste.
+  func testPastingAnImageIntoTheComposerAttachesIt() {
+    let size = CGSize(width: 300, height: 200)
+    UIPasteboard.general.image = UIGraphicsImageRenderer(size: size).image { context in
+      UIColor.systemTeal.setFill()
+      context.fill(CGRect(origin: .zero, size: size))
+    }
+    app.staticTexts["feature-x"].tap()
+    let blue = app.buttons["choice-2"]
+    XCTAssertTrue(blue.waitForExistence(timeout: 10), "chat never loaded")
+    // Answer the open question first: pastes wait while Claude is asking.
+    blue.tap()
+    XCTAssertTrue(app.staticTexts["You picked Blue"].waitForExistence(timeout: 10))
+
+    let composer = app.textViews["claude-composer"]
+    XCTAssertTrue(composer.waitForExistence(timeout: 5))
+    composer.tap()
+    composer.press(forDuration: 1.2)
+    let paste = app.menuItems["Paste"]
+    XCTAssertTrue(paste.waitForExistence(timeout: 5), "the text box offers no Paste for an image")
+    paste.tap()
+    let chip = app.descendants(matching: .any)["attachment-chip"]
+    XCTAssertTrue(chip.waitForExistence(timeout: 10), "the pasted image never became a chip")
+    XCTAssertEqual(composer.value as? String ?? "", "", "the image shouldn't paste as text")
   }
 
   // MARK: Pager.

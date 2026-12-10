@@ -21,7 +21,9 @@ nonisolated enum SocketDiscovery {
   /// Throws when the directory exists but cannot be read (e.g. permission denied).
   static func listAll() throws -> [String] {
     let uid = getuid()
-    let directory = "/tmp/supacode-\(uid)"
+    // Fork (remote send): `SUPACODE_SOCKET_DIR` lets CLI tests see no running
+    // app even when a real Supacode (and the test host) are up.
+    let directory = ProcessInfo.processInfo.environment["SUPACODE_SOCKET_DIR"] ?? "/tmp/supacode-\(uid)"
     let entries: [String]
     do {
       entries = try FileManager.default.contentsOfDirectory(atPath: directory)
