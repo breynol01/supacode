@@ -205,12 +205,18 @@ prepare_build_checkout() {
 log "preparing build checkout: $build_dir"
 prepare_build_checkout > "$(logfile checkout)" 2>&1 || { log "build checkout failed; see $(logfile checkout)"; exit 3; }
 
+# DerivedData lives outside ~/Documents. `make test` launches an unsigned Debug
+# app from it, and an unsigned app opening files under ~/Documents waits on a
+# Documents-access prompt. On a locked Mac nobody answers, and the run dies with
+# "test runner hung before establishing connection" (2026-12-10).
+derived_data="${FORK_SYNC_DERIVED_DATA:-$HOME/Library/Caches/supacode-fork-sync/DerivedData}"
 for step in build-app lint test; do
   # A project generated for one step leaves `make test` hanging ("test runner
   # hung before establishing connection"); regenerate before each step.
   rm -f "$build_dir/.build/.tuist-generated-stamps/development"
   log "make $step"
-  (cd "$build_dir" && make "$step") > "$(logfile "$step")" 2>&1 || { log "make $step failed; see $(logfile "$step")"; exit 3; }
+  (cd "$build_dir" && make "$step" DERIVED_DATA_PATH="$derived_data") > "$(logfile "$step")" 2>&1 \
+    || { log "make $step failed; see $(logfile "$step")"; exit 3; }
 done
 
 if [ $install -eq 1 ]; then
