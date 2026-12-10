@@ -33,7 +33,7 @@ A local `pre-push` hook (`.git/hooks/pre-push`, not versioned) blocks pushes tha
   - `BackgroundWorkProbe` finds `claude` processes by `SUPACODE_SURFACE_ID` and looks for children carrying Claude Code's `~/.claude/shell-snapshots/` wrapper.
   - The probe is injected as `BackgroundWorkClient`; its `testValue` is empty, because the test host is the live app.
   - Known gap: daemon-hosted Claude sessions (`claude daemon` / `bg-spare`) aren't under the tab and their surface ID goes stale. The fallback idea is `~/.claude/sessions/*.json`.
-- `fork/ghostty-renderer-fixes`: upstream Ghostty renderer fixes not yet in Supacode's pin; drop once the pin passes ffaaf5d7a and 3e29fcd62.
+- `fork/ghostty-renderer-fixes`: upstream Ghostty's dirty-row render retry (3e29fcd62), not yet in Supacode's pin; drop once the pin passes it. (The DisplayLink patch, ffaaf5d7a, was dropped at v0.11.10.)
 - `fork/remote-companion`: **Stacked on `fork/sidebar-groups`** (linear stack since 2026-12-05, see below). Supacode Remote, an iPhone/iPad companion. It reaches the Mac over SSH (Tailscale) and drives the bundled CLI, attaches to a tab's live zmx session, and gets APNs pushes the Mac sends directly with a `.p8` key in the Keychain.
   - Mac side: `SupacodeRemoteKit/`, `supacode/Features/Remote/`, `supacode/Clients/RemotePush/`, `supacode remote …`. iOS side: `supacode-ios/`.
   - Conflict-prone hunks are marked `Fork (remote companion)`: the `handleQuery` case, two `AppFeature` call sites, `SettingsSection.remote`, and the target/package blocks in `Project.swift` and `Tuist/Package.swift`.
