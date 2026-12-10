@@ -461,6 +461,19 @@ struct DeeplinkClientTests {
     #expect(parse(url) == nil)
   }
 
+  @Test func worktreeInspector() {
+    let url = URL(string: "supacode://worktree/\(encoded)/inspector/claude?action=show")!
+    #expect(parse(url) == .worktree(id: "/tmp/repo/wt-1", action: .inspector(pane: .claude, mode: .show)))
+    let bare = URL(string: "supacode://worktree/\(encoded)/inspector/files")!
+    #expect(parse(bare) == .worktree(id: "/tmp/repo/wt-1", action: .inspector(pane: .files, mode: .toggle)))
+  }
+
+  @Test(arguments: ["inspector/plan", "inspector", "inspector/claude?action=open"])
+  func worktreeInspectorInvalidReturnsNil(_ path: String) {
+    let url = URL(string: "supacode://worktree/\(encoded)/\(path)")!
+    #expect(parse(url) == nil)
+  }
+
   @Test func worktreePaneEqualize() {
     let url = URL(string: "supacode://worktree/\(encoded)/pane/equalize")!
     #expect(parse(url) == .worktree(id: "/tmp/repo/wt-1", action: .paneEqualize))
