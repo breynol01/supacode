@@ -20,9 +20,7 @@ struct ComposerAttachmentTests {
   }
 
   nonisolated static func chatState() -> ClaudeChatFeature.State {
-    let state = ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")
-    state.$host.withLock { $0 = RemoteAppFeatureTests.host }
-    return state
+    ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")
   }
 
   @Test func pickedItemsBecomeChipsAndCanBeRemoved() async {
@@ -39,8 +37,11 @@ struct ComposerAttachmentTests {
         }
       }
     }
+    // Set through the store: a value set before it exists isn't what it sees.
+    store.state.$host.withLock { $0 = RemoteAppFeatureTests.host }
     #expect(!store.state.canSend)
-    await store.send(.attachmentsPicked([.data(Data([1]), name: "photo.heic"), .file(URL(filePath: "/tmp/spec.pdf"))])) {
+    let picked: [AttachmentSource] = [.data(Data([1]), name: "photo.heic"), .file(URL(filePath: "/tmp/spec.pdf"))]
+    await store.send(.attachmentsPicked(picked)) {
       $0.preparingCount = 2
     }
     await store.receive(\.attachmentPrepared.success) {
@@ -62,6 +63,7 @@ struct ComposerAttachmentTests {
     } withDependencies: {
       $0.attachmentClient.prepare = { _ in throw AttachmentClient.tooLarge("movie.mov", bytes: 30 * 1024 * 1024) }
     }
+    store.state.$host.withLock { $0 = RemoteAppFeatureTests.host }
     await store.send(.attachmentsPicked([.file(URL(filePath: "/tmp/movie.mov"))])) { $0.preparingCount = 1 }
     await store.receive(\.attachmentPrepared.failure) {
       $0.preparingCount = 0
@@ -92,6 +94,7 @@ struct ComposerAttachmentTests {
         return ""
       }
     }
+    store.state.$host.withLock { $0 = RemoteAppFeatureTests.host }
     store.exhaustivity = .off(showSkippedAssertions: false)
 
     await store.send(.sendTapped) { $0.isUploading = true }
@@ -140,6 +143,7 @@ struct ComposerAttachmentTests {
         return ""
       }
     }
+    store.state.$host.withLock { $0 = RemoteAppFeatureTests.host }
     store.exhaustivity = .off(showSkippedAssertions: false)
 
     await store.send(.sendTapped) { $0.isUploading = true }
@@ -174,6 +178,7 @@ struct ComposerAttachmentTests {
     state.outgoing = [.init(attachment: Self.outgoing(1, "photo.jpg"))]
     state.isUploading = true
     let store = TestStore(initialState: state) { ClaudeChatFeature() }
+    store.state.$host.withLock { $0 = RemoteAppFeatureTests.host }
     await store.send(.chipRemoveTapped(UUID(1)))
     await store.send(.sendTapped)
 
