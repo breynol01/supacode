@@ -129,12 +129,8 @@ struct WorktreeDetailView: View {
       // Match the inspector's accent to the terminal background.
       .tint(terminalManager.chromeOverlayTint())
     }
-    let content = followingClaudePanel(
-      contentWithInspector,
-      surface: Self.claudePanelSurface(in: state, worktreeID: selectedWorktree?.id)
-    )
     return applyFocusedActions(
-      content: content,
+      content: followingClaudePanel(contentWithInspector, state: state, worktreeID: selectedWorktree?.id),
       state: state,
       terminalAccess: terminalAccess,
       canRevealLocally: hasActiveWorktree && selectedWorktree?.host == nil,
@@ -348,8 +344,11 @@ struct WorktreeDetailView: View {
 
   /// Fork (shared Claude panel): follow the selected worktree's Claude tab and
   /// keep its panel polling while the detail shows, for the toolbar badge.
-  private func followingClaudePanel(_ content: some View, surface: UUID?) -> some View {
-    content.task(id: surface) {
+  private func followingClaudePanel(
+    _ content: some View, state: AppFeature.State, worktreeID: Worktree.ID?
+  ) -> some View {
+    let surface = Self.claudePanelSurface(in: state, worktreeID: worktreeID)
+    return content.task(id: surface) {
       store.send(.claudePanelSurfaceChanged(surface))
       guard surface != nil else { return }
       await store.send(.claudePanel(.task)).finish()
