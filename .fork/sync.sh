@@ -102,7 +102,8 @@ sync_with_origin() {
     # keeps both).
     local missing="" c
     for c in $(git cherry "$local_sha" "$remote_sha" | sed -n 's/^+ //p'); do
-      git log --format='%at %s' "$local_sha" | grep -qxF "$(git log -1 --format='%at %s' "$c")" || missing+="$c "
+      # Not grep -q: an early exit SIGPIPEs git log, and pipefail reads that as a miss.
+      git log --format='%at %s' "$local_sha" | grep -xF "$(git log -1 --format='%at %s' "$c")" >/dev/null || missing+="$c "
     done
     [ -z "$missing" ] && return 0
     log "$b has commits on origin that local lacks; reconcile it, then re-run"
