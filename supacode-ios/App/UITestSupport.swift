@@ -109,6 +109,20 @@ enum UITestMode {
       ),
     ]
 
+    /// Fork (remote send): files `supacode remote send` put in a tab's outbox.
+    private let attachments: [String: [RemoteAttachment]] = [
+      "T-BUSY": [
+        RemoteAttachment(
+          id: "1-ab", name: "grid.png", caption: "Grid screenshot", mime: "image/png",
+          bytes: FakeMac.photo.count, createdAt: "2026-12-05T20:00:10.000Z", previewBytes: FakeMac.photo.count)
+      ]
+    ]
+
+    /// A 1x1 PNG, served as both the original and the preview.
+    static let photo = Data(
+      base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
+      ?? Data()
+
     init(sendsSidebar: Bool = true) {
       self.sendsSidebar = sendsSidebar
       repositories = [
@@ -257,9 +271,15 @@ enum UITestMode {
           status: chat.isBusy ? "busy" : "idle",
           offset: chat.lines.count,
           lines: Array(chat.lines.dropFirst(min(since, chat.lines.count))),
-          screen: chat.screen
+          screen: chat.screen,
+          attachments: attachments[surface]
         )
         return String(decoding: (try? JSONEncoder().encode(response)) ?? Data(), as: UTF8.self)
+      case ["remote", "outbox"]:
+        guard let offset = value("--offset").flatMap(Int.init), let length = value("--length").flatMap(Int.init),
+          offset < Self.photo.count
+        else { return "" }
+        return Self.photo[offset..<min(offset + length, Self.photo.count)].base64EncodedString()
       case ["remote", "view"]:
         guard value("--surface") == "T-SIDE" else { throw FakeMacError.noView }
         return String(decoding: (try? JSONEncoder().encode(Self.sidePanel)) ?? Data(), as: UTF8.self)

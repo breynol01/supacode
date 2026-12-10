@@ -47,7 +47,7 @@ TEST_RESULT_BUNDLE := build/supacode-tests.xcresult
 SELECT_DEVELOPER_DIR = DEVELOPER_DIR="$$(./scripts/select-developer-dir.sh)"; export DEVELOPER_DIR
 
 .DEFAULT_GOAL := help
-.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream testflight install-ios-device
+.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream testflight install-ios-device test-ios-live-human test-ios-live-review
 
 ifdef CI
 TUIST_INSTALL_FLAGS := --force-resolved-versions
@@ -137,9 +137,11 @@ comma := ,
 # Fork (remote companion): build Debug for a cabled iPhone/iPad and install
 # and launch it in about two minutes; the everyday loop. TestFlight
 # (make testflight) is only for shipping. Replaces a TestFlight install.
-IOS_DEVICE_ID ?= $(shell xcrun devicectl list devices 2>/dev/null | awk '/physical/ && /connected/ { for (i = 1; i <= NF; i++) if ($$i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$$/) { print $$i; exit } }')
-install-ios-device: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Build Supacode Remote (Debug) and install it on the connected device
-	@test -n "$(IOS_DEVICE_ID)" || { echo "No connected device; plug one in or pass IOS_DEVICE_ID=<udid>"; exit 1; }
+# Fork: a cabled device first, else one paired over the network (same Wi-Fi;
+# the phone needs "Connect via network" ticked once in Xcode's Devices window).
+IOS_DEVICE_ID ?= $(shell xcrun devicectl list devices 2>/dev/null | awk '/physical/ && (/connected/ || /available \(paired\)/) { for (i = 1; i <= NF; i++) if ($$i ~ /^[0-9A-F]{8}-[0-9A-F]{16}$$/) { id = $$i; break }; if (/connected/) { print id; done = 1; exit } else if (!wifi && /iPhone/) wifi = id } END { if (!done && wifi) print wifi }')
+install-ios-device: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Build Supacode Remote (Debug) and install it on the iPhone (cable, else Wi-Fi)
+	@test -n "$(IOS_DEVICE_ID)" || { echo "No iPhone found by cable or Wi-Fi; plug one in, join the same Wi-Fi, or pass IOS_DEVICE_ID=<udid>"; exit 1; }
 	@$(SELECT_DEVELOPER_DIR); \
 	bash -o pipefail -c 'xcodebuild -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios -configuration Debug -destination "id=$(IOS_DEVICE_ID)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates build -skipMacroValidation -skipPackagePluginValidation $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }' && \
 	app="$(DERIVED_DATA_PATH)/Build/Products/Debug-iphoneos/SupacodeRemote.app" && \
@@ -162,6 +164,23 @@ test-ios-live: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # End-to-end UI smoke test 
 	marker=/tmp/sc-uitest-$$$$; rm -f $$marker; \
 	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_REPO="$(SUPACODE_LIVE_REPO)" TEST_RUNNER_SUPACODE_LIVE_MARKER=$$marker bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }' || exit $$?; \
 	test -e $$marker || { echo "Send a Line never reached the Mac ($$marker missing)"; exit 1; }; rm -f $$marker; echo "Send a Line reached the Mac"
+
+# Fork (remote send): taps a throwaway "Your move" item in a live tab's /side
+# panel and checks the Mac-side panel file says it's done. The agent creates
+# the item first. Needs IOS_SIMULATOR_ID (the authorized simulator),
+# LIVE_HUMAN=<item id>, LIVE_WORKTREE=<worktree>, LIVE_PANEL_FILE=<sidebar json>.
+test-ios-live-human: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # UI test: a Your move tap on the phone ticks the item on the Mac
+	@test -n "$(LIVE_HUMAN)" -a -n "$(LIVE_WORKTREE)" || { echo "set LIVE_HUMAN=<id> LIVE_WORKTREE=<name>"; exit 1; }
+	$(SELECT_DEVELOPER_DIR); \
+	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_HUMAN="$(LIVE_HUMAN)" TEST_RUNNER_SUPACODE_LIVE_WORKTREE="$(LIVE_WORKTREE)" TEST_RUNNER_SUPACODE_LIVE_PANEL_FILE="$(LIVE_PANEL_FILE)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests/testYourMoveTapTicksTheItemOnTheMac $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+
+# Fork: a tall "Review your answers" page in a scratch tab shows Submit and
+# submits. The agent opens the tab and answers its questions first. Needs
+# IOS_SIMULATOR_ID, LIVE_REVIEW_TAB=<tab title>, LIVE_WORKTREE=<worktree row>.
+test-ios-live-review: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # UI test: a tall review page can be submitted from the phone
+	@test -n "$(LIVE_REVIEW_TAB)" -a -n "$(LIVE_WORKTREE)" || { echo "set LIVE_REVIEW_TAB=<title> LIVE_WORKTREE=<name>"; exit 1; }
+	$(SELECT_DEVELOPER_DIR); \
+	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_REVIEW_TAB="$(LIVE_REVIEW_TAB)" TEST_RUNNER_SUPACODE_LIVE_WORKTREE="$(LIVE_WORKTREE)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests/testTallReviewPageCanBeSubmitted $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
 
 # Notification tap routing without APNs: local pushes via simctl while the
 # fake-Mac UI test waits for the banner. Needs IOS_SIMULATOR_ID.
