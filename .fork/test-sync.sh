@@ -134,6 +134,17 @@ check "exit 0" [ "$code" -eq 0 ]
 check "fork/a not rewritten" sh -c "[ \"\$(git -C '$root/a' rev-parse fork/a)\" = '$before' ]"
 check "main checkout back on personal" sh -c "[ \"\$(git -C '$root/a' symbolic-ref --short HEAD)\" = personal ]"
 
+echo "9. a commit re-applied with a conflict fix (new patch id) doesn't block the re-run"
+setup
+commit "$root/upstream" up.txt "upstream change" && git -C "$root/upstream" tag v1.1.0
+git -C "$root/a" fetch -q upstream --tags
+git -C "$root/a" checkout -q fork/a && git -C "$root/a" rebase -q v1.1.0
+echo resolved >>"$root/a/a.txt" && git -C "$root/a" commit -qa --amend --no-edit
+git -C "$root/a" checkout -q personal
+run_sync --rebuild; code=$?
+check "exit 0" [ "$code" -eq 0 ]
+check "origin fork/a holds the resolved commit" origin_has "$(git -C "$root/a" rev-parse fork/a)" fork/a
+
 echo
 [ $failures -eq 0 ] && echo "all passed" || echo "$failures failed"
 exit $((failures > 0))

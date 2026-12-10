@@ -64,6 +64,11 @@ echo $$ >"$lock/pid"
 trap 'rm -rf "$lock"' EXIT
 
 # Preflight.
+# A Homebrew cask install of upstream Supacode gets upgraded by `brew upgrade`
+# and overwrites the fork build in /Applications (2026-12-09).
+if command -v brew >/dev/null && brew list --cask supacode >/dev/null 2>&1; then
+  log "Homebrew's supacode cask is installed; 'brew upgrade' will overwrite the fork build. Remove it: brew uninstall --cask supacode"; exit 1
+fi
 if [ -n "$(git status --porcelain --untracked-files=no)" ]; then log "working tree has changes; commit or stash first"; exit 1; fi
 if [ -d .git/rebase-merge ] || [ -d .git/rebase-apply ] || [ -d "$(git rev-parse --git-dir)/rebase-merge" ]; then
   log "a rebase is in progress; finish it (git rebase --continue) then re-run"; exit 1
@@ -92,9 +97,16 @@ sync_with_origin() {
   if ! git merge-base --is-ancestor "$local_sha" "$remote_sha"; then
     # Ahead, or rebased (an earlier --no-push sync): fine while origin holds no
     # commit that local lacks by patch.
-    git cherry "$local_sha" "$remote_sha" | grep -q '^+' || return 0
+    # A commit re-applied with a conflict fix has a new patch id, so also
+    # accept one whose author date and subject local already has (rebase
+    # keeps both).
+    local missing="" c
+    for c in $(git cherry "$local_sha" "$remote_sha" | sed -n 's/^+ //p'); do
+      git log --format='%at %s' "$local_sha" | grep -qxF "$(git log -1 --format='%at %s' "$c")" || missing+="$c "
+    done
+    [ -z "$missing" ] && return 0
     log "$b has commits on origin that local lacks; reconcile it, then re-run"
-    git cherry -v "$local_sha" "$remote_sha" | grep '^+' | sed 's/^+ /  origin only: /'
+    for c in $missing; do echo "  origin only: $(git log -1 --format='%H %s' "$c")"; done
     return 1
   fi
   if [ "$b" = "$current" ]; then
