@@ -344,3 +344,98 @@ private struct CameraPicker: UIViewControllerRepresentable {
     }
   }
 }
+
+/// Fork (remote upload): the chat's text box. A SwiftUI `TextField` offers
+/// Paste only for text, so a copied screenshot couldn't be pasted into it.
+/// This text view also offers Paste when the clipboard holds an image, and
+/// hands it to `pasteAttachments` as an attachment instead of inserting it.
+struct ComposerTextView: UIViewRepresentable {
+  @Binding var text: String
+  @Binding var isFocused: Bool
+  let placeholder: String
+  let pasteAttachments: ([NSItemProvider]) -> Void
+  var maxLines = 6
+
+  func makeUIView(context: Context) -> PastingTextView {
+    let view = PastingTextView()
+    view.delegate = context.coordinator
+    view.font = .preferredFont(forTextStyle: .body)
+    view.adjustsFontForContentSizeCategory = true
+    view.backgroundColor = .clear
+    view.textContainerInset = .zero
+    view.textContainer.lineFragmentPadding = 0
+    view.autocapitalizationType = .sentences
+    view.isScrollEnabled = false
+    view.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    view.accessibilityIdentifier = "claude-composer"
+    return view
+  }
+
+  func updateUIView(_ view: PastingTextView, context: Context) {
+    context.coordinator.parent = self
+    if view.text != text { view.text = text }
+    view.accessibilityLabel = placeholder
+    view.pasteAttachments = pasteAttachments
+    if isFocused != view.isFirstResponder {
+      let focus = isFocused
+      Task { @MainActor in
+        if focus { view.becomeFirstResponder() } else { view.resignFirstResponder() }
+      }
+    }
+  }
+
+  func sizeThatFits(_ proposal: ProposedViewSize, uiView: PastingTextView, context: Context) -> CGSize? {
+    guard let width = proposal.width, width.isFinite, width > 0 else { return nil }
+    let lineHeight = ceil(uiView.font?.lineHeight ?? 20)
+    let fitting = ceil(uiView.sizeThatFits(CGSize(width: width, height: .greatestFiniteMagnitude)).height)
+    let maxHeight = lineHeight * CGFloat(maxLines)
+    let scrolls = fitting > maxHeight
+    if uiView.isScrollEnabled != scrolls { uiView.isScrollEnabled = scrolls }
+    return CGSize(width: width, height: min(max(fitting, lineHeight), maxHeight))
+  }
+
+  func makeCoordinator() -> Coordinator { Coordinator(parent: self) }
+
+  @MainActor
+  final class Coordinator: NSObject, UITextViewDelegate {
+    var parent: ComposerTextView
+
+    init(parent: ComposerTextView) { self.parent = parent }
+
+    nonisolated deinit {}
+
+    func textViewDidChange(_ textView: UITextView) {
+      if parent.text != textView.text { parent.text = textView.text }
+    }
+
+    func textViewDidBeginEditing(_ textView: UITextView) {
+      if !parent.isFocused { parent.isFocused = true }
+    }
+
+    func textViewDidEndEditing(_ textView: UITextView) {
+      if parent.isFocused { parent.isFocused = false }
+    }
+  }
+}
+
+/// A text view whose Paste (edit menu or ⌘V) turns a clipboard image into an
+/// attachment. Text pastes as usual.
+final class PastingTextView: UITextView {
+  var pasteAttachments: (([NSItemProvider]) -> Void)?
+
+  nonisolated deinit {}
+
+  /// `hasImages` reads only what kind of item is there, so it asks no
+  /// permission; reading the image happens on the user's own Paste.
+  private var clipboardHasImage: Bool { pasteAttachments != nil && UIPasteboard.general.hasImages }
+
+  override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {
+    if action == #selector(paste(_:)), clipboardHasImage { return true }
+    return super.canPerformAction(action, withSender: sender)
+  }
+
+  override func paste(_ sender: Any?) {
+    guard clipboardHasImage, let pasteAttachments else { return super.paste(sender) }
+    pasteAttachments(UIPasteboard.general.itemProviders)
+  }
+}

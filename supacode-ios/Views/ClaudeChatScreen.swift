@@ -9,7 +9,8 @@ struct ClaudeChatContent: View {
   @Bindable var store: StoreOf<ClaudeChatFeature>
   @State private var isNearBottom = true
   @State private var confirmClear = false
-  @FocusState private var composerFocused: Bool
+  /// Fork (remote upload): plain state, since the composer is a UIKit text view.
+  @State private var composerFocused = false
   /// The chat's visible height, to cap the choice card so its Submit button stays on screen.
   @State private var viewHeight: CGFloat = 800
   /// Fork (remote upload): a drag is over the chat.
@@ -168,14 +169,24 @@ struct ClaudeChatContent: View {
           fail: { store.send(.attachmentPickFailed($0)) }
         )
         .disabled(store.isAsking || store.isUploading)
-        TextField(composerPlaceholder, text: $store.draft, axis: .vertical)
-          .lineLimit(1...6)
-          .focused($composerFocused)
-          .textInputAutocapitalization(.sentences)
-          .padding(.horizontal, 14)
-          .padding(.vertical, 10)
-          .glassEffect(.regular, in: .rect(cornerRadius: 22))
-          .accessibilityIdentifier("claude-composer")
+        ComposerTextView(
+          text: $store.draft,
+          isFocused: $composerFocused,
+          placeholder: composerPlaceholder,
+          pasteAttachments: pasteAttachments
+        )
+        .overlay(alignment: .topLeading) {
+          if store.draft.isEmpty {
+            Text(composerPlaceholder)
+              .foregroundStyle(.tertiary)
+              .lineLimit(1)
+              .allowsHitTesting(false)
+              .accessibilityHidden(true)
+          }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .glassEffect(.regular, in: .rect(cornerRadius: 22))
         Button("Send", systemImage: "arrow.up") { store.send(.sendTapped) }
           .labelStyle(.iconOnly)
           .font(.title3.weight(.semibold))
@@ -187,6 +198,16 @@ struct ClaudeChatContent: View {
     }
     .padding(.horizontal)
     .padding(.vertical, 8)
+  }
+
+  /// A screenshot pasted into the text box becomes an attachment.
+  private func pasteAttachments(_ providers: [NSItemProvider]) {
+    guard !store.isAsking, !store.isUploading else { return }
+    Task {
+      let loaded = await AttachmentIntake.sources(from: providers)
+      let failure = loaded.failure ?? (loaded.sources.isEmpty ? "Couldn't paste that image." : nil)
+      attach(loaded.sources, failure: failure)
+    }
   }
 
   private func attach(_ sources: [AttachmentSource], failure: String?) {
