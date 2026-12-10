@@ -545,6 +545,10 @@ private struct TrailingView: View {
           PullRequestBadgeContent(text: prText, reviewDecision: reviewDecision)
             .equatable()
         }
+        if let contextUsedPercent = store.contextUsedPercent {
+          ContextUsageBadge(usedPercent: contextUsedPercent)
+            .equatable()
+        }
         if !agents.isEmpty {
           RunningAgentsBadgeContent(agents: agents)
             .equatable()
