@@ -22,7 +22,7 @@ The autonomous harness builds; an agent session lands. GitHub Actions is off on 
   - run `sync.sh --rebuild`, plus `make build-ios` / `make test-ios` for iOS code;
   - install, then close the PR with a comment naming the landed commits.
 - The harness writes iOS code on Linux without a compiler: expect compile fixes.
-- `make test` launches an unsigned Debug app from DerivedData. Under `~/Documents`, that trips a Documents-access prompt; on a locked Mac nobody answers it, and the run dies with "test runner hung before establishing connection". Re-run with `DERIVED_DATA_PATH` outside `~/Documents`.
+- `make test` launches an unsigned Debug app from DerivedData. Under `~/Documents`, that trips a Documents-access prompt; on a locked Mac nobody answers it, and the run dies with "test runner hung before establishing connection". `sync.sh` keeps its build checkout and DerivedData under `~/Library/Caches/supacode-fork-sync/` for this reason; do the same for manual runs.
 
 ## Branches
 | Branch | Purpose |

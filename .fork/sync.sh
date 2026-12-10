@@ -185,7 +185,14 @@ done
 # deletes the shared workspace and .build/DerivedData mid-build. A shared clone
 # (not `git worktree add`, which would show up in Supacode's own sidebar)
 # borrows this repo's objects; it is kept between syncs so builds stay warm.
-build_dir="${FORK_SYNC_BUILD_DIR:-$FORK_REPO/.build/fork-sync-checkout}"
+# Outside ~/Documents: tests run an unsigned Debug app and CLI from here, and
+# anything they touch under ~/Documents waits on a Documents-access prompt that
+# nobody answers on a locked Mac (tests time out at 3 minutes; 2026-12-10).
+build_dir="${FORK_SYNC_BUILD_DIR:-$HOME/Library/Caches/supacode-fork-sync/checkout}"
+legacy_build_dir="$FORK_REPO/.build/fork-sync-checkout"
+if [ -z "${FORK_SYNC_BUILD_DIR:-}" ] && [ -d "$legacy_build_dir/.git" ] && [ ! -e "$build_dir" ]; then
+  mkdir -p "$(dirname "$build_dir")" && mv "$legacy_build_dir" "$build_dir"  # keeps the warm caches
+fi
 prepare_build_checkout() {
   if [ ! -d "$build_dir/.git" ]; then
     rm -rf "$build_dir"; mkdir -p "$(dirname "$build_dir")"
@@ -205,10 +212,9 @@ prepare_build_checkout() {
 log "preparing build checkout: $build_dir"
 prepare_build_checkout > "$(logfile checkout)" 2>&1 || { log "build checkout failed; see $(logfile checkout)"; exit 3; }
 
-# DerivedData lives outside ~/Documents. `make test` launches an unsigned Debug
-# app from it, and an unsigned app opening files under ~/Documents waits on a
-# Documents-access prompt. On a locked Mac nobody answers, and the run dies with
-# "test runner hung before establishing connection" (2026-12-10).
+# DerivedData lives outside ~/Documents for the same reason as the checkout:
+# a test host launched from under it hangs on the Documents prompt ("test
+# runner hung before establishing connection").
 derived_data="${FORK_SYNC_DERIVED_DATA:-$HOME/Library/Caches/supacode-fork-sync/DerivedData}"
 for step in build-app lint test; do
   # A project generated for one step leaves `make test` hanging ("test runner
