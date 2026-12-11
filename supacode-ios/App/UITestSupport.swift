@@ -123,8 +123,10 @@ enum UITestMode {
     ]
 
     /// A 1x1 PNG, served as both the original and the preview.
-    static let photo = Data(
-      base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
+    static let photo =
+      Data(
+        base64Encoded:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
       ?? Data()
 
     init(sendsSidebar: Bool = true) {
@@ -381,8 +383,16 @@ enum UITestMode {
         SidePanel.TaskItem(id: "2", title: "Apply it", status: "pending"),
       ],
       files: [SidePanel.File(path: "/fake/demo-repo/feature-x/Theme.swift", added: 12, removed: 3)],
-      humans: [SidePanel.HumanTask(id: "h1", title: "Check the phone", detail: "Pass: colors match", status: "pending")],
-      context: SidePanel.Context(tokens: 90_000, window: 200_000, percent: 45)
+      humans: [
+        SidePanel.HumanTask(id: "h1", title: "Check the phone", detail: "Pass: colors match", status: "pending")
+      ],
+      context: SidePanel.Context(tokens: 90_000, window: 200_000, percent: 45),
+      jira: [
+        SidePanel.JiraIssue(
+          key: "REL-74", url: "https://alternativepartners.atlassian.net/browse/REL-74",
+          summary: "Theme colors on the phone", status: "In Progress", statusCategory: "indeterminate",
+          priority: "High", due: "2026-12-20", assignee: "Sam Lee", source: "prompt")
+      ]
     )
 
     /// Splits a POSIX command line as `RemoteCommandBuilder` quotes it:
