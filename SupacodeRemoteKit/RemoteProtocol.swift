@@ -340,11 +340,25 @@ public struct RemotePushPayload: Codable, Equatable, Sendable {
   /// Percent-encoded worktree ID (snapshot form).
   public var worktreeID: String?
   public var surfaceID: String?
+  /// Fork (actionable pushes): the prompt the agent waits on. Absent from an
+  /// older Mac, with actionable notifications off, and on every other kind.
+  public var prompt: RemotePushPrompt?
 
-  public init(kind: Kind, worktreeID: String?, surfaceID: String?) {
+  public init(kind: Kind, worktreeID: String?, surfaceID: String?, prompt: RemotePushPrompt? = nil) {
     self.kind = kind
     self.worktreeID = worktreeID
     self.surfaceID = surfaceID
+    self.prompt = prompt
+  }
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.container(keyedBy: CodingKeys.self)
+    kind = try container.decode(Kind.self, forKey: .kind)
+    worktreeID = try container.decodeIfPresent(String.self, forKey: .worktreeID)
+    surfaceID = try container.decodeIfPresent(String.self, forKey: .surfaceID)
+    // A prompt this build can't read (a newer Mac's) must not cost the tap
+    // its tab: the push still opens the chat.
+    prompt = try? container.decodeIfPresent(RemotePushPrompt.self, forKey: .prompt)
   }
 }
 

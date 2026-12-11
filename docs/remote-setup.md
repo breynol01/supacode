@@ -75,6 +75,23 @@ What triggers a push:
 
 By default pushes go out only when you're away from the Mac: the screen is locked, or there's been no input for 2 minutes. Each tab gets at most one push every 20 seconds. Tapping a push opens that tab's terminal.
 
+### Actionable notifications (iPhone and Apple Watch)
+With **Actionable notifications** on (Settings → Remote Access → Notify Me When; on by default), the push for a waiting Claude Code tab shows the prompt itself and carries buttons. A paired Apple Watch mirrors the iPhone's notification and runs the same buttons; there is no watch app.
+
+| Prompt | The push shows | Buttons |
+|---|---|---|
+| Plan approval | The start of the plan | **Approve** (or **Approve 1**, **Approve 2**… when the plan offers several ways to approve, numbered as in the body), **Reject with feedback** |
+| Question with 2 to 4 options | The question and "1) Foo · 2) Bar" | **1** to **4**, **Other…** (typed or dictated) |
+| Permission request | The request and its options | **Allow**, **Deny** |
+| Multi-select, more than 4 options, sign-in (`auth`) | The prompt, when there is one | None. Tap to open the chat. |
+
+- **A button never types blind.** The phone connects over SSH, reads the tab's live screen and presses a key only while the same prompt is still up. If you already answered on the Mac, or a different prompt took its place, it presses nothing and posts "Prompt changed". If the Mac can't be reached within 20 seconds it posts "Couldn't answer from here". Tapping either opens the tab.
+- **Buttons need an unlocked device.** On a locked iPhone, iOS asks for Face ID or the passcode first. A watch on your wrist is already unlocked.
+- **Answered elsewhere:** the next time the app is open and refreshes, it removes the notifications of prompts whose tab is no longer waiting.
+- **Mac asleep:** pushes come from the Mac, so none arrive while it sleeps, and a button tapped after it fell asleep ends in "Couldn't answer from here". See step 2.
+- **Timing:** each SSH round trip of a button is written to the phone's diagnostics log as `[prompt-action] round trip took …`. iOS gives a notification button about 30 seconds in the background.
+- An older companion build ignores the new fields and shows the push without buttons.
+
 ## 7. Let remote commands through
 Remote tab commands (`tab new` with input, `tab send`) arrive as CLI commands. If **Developer → Allow dangerous actions** doesn't cover the CLI, Supacode shows a confirmation dialog on the Mac and the remote command waits until it times out. Choose an option that includes the CLI.
 

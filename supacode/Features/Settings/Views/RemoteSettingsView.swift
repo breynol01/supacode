@@ -155,6 +155,10 @@ struct RemoteSettingsView: View {
         in: 0...60
       )
       .disabled(!settings.onlyWhenAway)
+      Toggle(isOn: Binding($settings).actionablePush) {
+        Text("Actionable notifications")
+        Text("Show the agent's question or plan, with buttons to answer from the iPhone or Apple Watch.")
+      }
     }
     .disabled(!settings.pushEnabled)
   }
