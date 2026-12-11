@@ -54,6 +54,11 @@ public struct SidePanelContent: View {
 
   @ViewBuilder
   private func sections(_ panel: SidePanel) -> some View {
+    if let issues = panel.jira, !issues.isEmpty {
+      Section("Jira") {
+        ForEach(issues) { JiraRow(issue: $0) }
+      }
+    }
     if let goal = panel.goal, let condition = goal.condition, goal.status != "cleared" {
       Section("Goal") {
         VStack(alignment: .leading, spacing: 4) {
@@ -210,6 +215,18 @@ public struct SidePanelContent: View {
       ?? AttributedString(text)
   }
 
+  public enum JiraTone: Equatable {
+    case todo, inProgress, done
+  }
+
+  public static func jiraTone(_ statusCategory: String?) -> JiraTone {
+    switch statusCategory {
+    case "done": .done
+    case "indeterminate": .inProgress
+    default: .todo
+    }
+  }
+
   public static func shortPath(_ path: String, cwd: String?) -> String {
     guard let cwd, path.hasPrefix(cwd + "/") else { return path }
     return String(path.dropFirst(cwd.count + 1))
@@ -267,5 +284,68 @@ struct HumanRow: View {
     .accessibilityLabel(item.title ?? "")
     .accessibilityHint("Marks this step done. Swipe or open the context menu to drop it.")
     .accessibilityIdentifier("side-human-\(item.id)")
+  }
+}
+
+/// A Jira issue: the key (opens Jira), its status, the due date; the summary
+/// under it, then priority and assignee as space allows.
+struct JiraRow: View {
+  let issue: SidePanel.JiraIssue
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        if let link = issue.link {
+          Link(issue.key, destination: link)
+            .font(.body.monospaced())
+            .help("Open \(issue.key) in Jira")
+            .accessibilityIdentifier("side-jira-\(issue.key)")
+        } else {
+          Text(issue.key).font(.body.monospaced())
+        }
+        if let status = issue.status {
+          JiraStatusPill(status: status, tone: SidePanelContent.jiraTone(issue.statusCategory))
+        }
+        Spacer(minLength: 0)
+        if let due = issue.dueDate {
+          Text(due, format: .dateTime.month(.abbreviated).day())
+            .font(.caption)
+            .foregroundStyle(issue.isOverdue(now: .now) ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
+            .help(issue.isOverdue(now: .now) ? "Overdue" : "Due date")
+        }
+      }
+      if let summary = issue.summary, !summary.isEmpty {
+        Text(summary).lineLimit(2)
+      } else if let error = issue.error {
+        Text(error).font(.caption).foregroundStyle(.secondary)
+      }
+      let meta = [issue.priority, issue.assignee].compactMap { $0 }.filter { !$0.isEmpty }
+      if !meta.isEmpty {
+        Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+    }
+  }
+}
+
+struct JiraStatusPill: View {
+  let status: String
+  let tone: SidePanelContent.JiraTone
+
+  var body: some View {
+    Text(status)
+      .font(.caption.weight(.medium))
+      .lineLimit(1)
+      .padding(.horizontal, 6)
+      .padding(.vertical, 1)
+      .foregroundStyle(color)
+      .background(color.opacity(0.15), in: .capsule)
+  }
+
+  private var color: Color {
+    switch tone {
+    case .done: .green
+    case .inProgress: .blue
+    case .todo: .secondary
+    }
   }
 }
