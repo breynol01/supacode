@@ -152,6 +152,70 @@ public struct SidePanel: Codable, Equatable, Sendable {
     }
   }
 
+  /// A Jira issue the session works on, with the fields Jira last answered.
+  public struct JiraIssue: Codable, Equatable, Sendable, Identifiable {
+    public var key: String
+    public var url: String?
+    public var summary: String?
+    public var status: String?
+    /// Jira's status category key: new, indeterminate, done.
+    public var statusCategory: String?
+    public var priority: String?
+    /// yyyy-MM-dd.
+    public var due: String?
+    public var assignee: String?
+    /// prompt, branch, tool, pin.
+    public var source: String?
+    /// Why the last lookup failed; the key still links.
+    public var error: String?
+    public var id: String { key }
+
+    public init(
+      key: String,
+      url: String? = nil,
+      summary: String? = nil,
+      status: String? = nil,
+      statusCategory: String? = nil,
+      priority: String? = nil,
+      due: String? = nil,
+      assignee: String? = nil,
+      source: String? = nil,
+      error: String? = nil
+    ) {
+      self.key = key
+      self.url = url
+      self.summary = summary
+      self.status = status
+      self.statusCategory = statusCategory
+      self.priority = priority
+      self.due = due
+      self.assignee = assignee
+      self.source = source
+      self.error = error
+    }
+
+    /// The issue's page: the mod's URL, or the site's browse link.
+    public var link: URL? {
+      URL(string: url ?? "https://alternativepartners.atlassian.net/browse/\(key)")
+    }
+
+    /// The due date as a calendar day (midnight, current time zone).
+    public var dueDate: Date? { Self.day(due) }
+
+    /// Due before today's date; done issues are never overdue.
+    public func isOverdue(now: Date, calendar: Calendar = .current) -> Bool {
+      guard let dueDate, statusCategory != "done" else { return false }
+      return dueDate < calendar.startOfDay(for: now)
+    }
+
+    static func day(_ text: String?) -> Date? {
+      guard let text else { return nil }
+      let parts = text.split(separator: "-").compactMap { Int($0) }
+      guard parts.count == 3 else { return nil }
+      return Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
+    }
+  }
+
   public struct Context: Codable, Equatable, Sendable {
     public var tokens: Int?
     public var window: Int?
@@ -173,6 +237,7 @@ public struct SidePanel: Codable, Equatable, Sendable {
   public var files: [File]?
   public var humans: [HumanTask]?
   public var context: Context?
+  public var jira: [JiraIssue]?
   /// Milliseconds since 1970.
   public var updatedAt: Double?
 
@@ -186,6 +251,7 @@ public struct SidePanel: Codable, Equatable, Sendable {
     files: [File]? = nil,
     humans: [HumanTask]? = nil,
     context: Context? = nil,
+    jira: [JiraIssue]? = nil,
     updatedAt: Double? = nil
   ) {
     self.sessionId = sessionId
@@ -197,6 +263,7 @@ public struct SidePanel: Codable, Equatable, Sendable {
     self.files = files
     self.humans = humans
     self.context = context
+    self.jira = jira
     self.updatedAt = updatedAt
   }
 
