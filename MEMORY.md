@@ -138,3 +138,10 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **"Multiple Supacode instances found" (2026-12-10):** a build product registered with LaunchServices (here the sync cache's Release app) got launched by bundle id and ran beside `/Applications/supacode.app`; two sockets in `/tmp/supacode-<uid>/` break the CLI and Remote. `install-release.sh` now unregisters every other `supacode.app` after install. To diagnose: `ls /tmp/supacode-$(id -u)` and `ps -o command -p <pid>`.
 - **iOS `TextField` can't paste images:** SwiftUI's text field offers Paste only when the clipboard has text. The Remote composer is a `UITextView` (`ComposerTextView`) that overrides `canPerformAction`/`paste(_:)` and checks `UIPasteboard.hasImages`, which asks no paste permission.
 - **Supersedes the `RemoteLocal.xcconfig` lesson above (2026-12-10):** `sync.sh` copies the file into its checkout, now at `~/Library/Caches/supacode-fork-sync/checkout`, so `make install-ios-device` from there signs.
+
+## 2026-12-11: Jira issues in the Claude panel
+- claude-mods sidebar 0.12.0 (https://github.com/breynol01/claude-mods/pull/45) detects Jira keys (typed prompts, worktree/branch name, Jira tool inputs, `/jira pin|unpin`) and writes `jira` to the snapshot with live status, summary, priority, due date and assignee.
+- `fork/shared-claude-panel` renders it as the panel's first section (`SidePanel.JiraIssue`, `JiraRow`), on the Mac inspector and the phone alike. The app makes no Jira calls.
+- Tests: `SupacodeFeaturesTests/SidePanelJiraTests.swift`; the FakeMac UI tests' panel fixture carries a Jira issue.
+- QA passed on Mac, pin/unpin and iPhone (https://github.com/breynol01/supacode/issues/77).
+- The sync's first `make test` crashed in `WorktreeTerminalManager.deinit` (`assumeIsolated` off main), and a re-run passed. Tracked in https://github.com/breynol01/supacode/issues/78.
