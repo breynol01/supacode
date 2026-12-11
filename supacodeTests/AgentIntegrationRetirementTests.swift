@@ -150,7 +150,11 @@ struct AgentIntegrationRetirementTests {
   func programStatusAgentsRetireTheirHooksAndKeepTheirSkills(_ agent: SkillAgent) {
     let integration = AgentIntegrationFactory.make(for: agent, homeDirectoryURL: temporaryDirectory())
 
-    if agent.programStatusApp != nil {
+    if agent == .claude {
+      // The status line feeds the sidebar's context dial; the old hooks stay retired.
+      #expect(integration.components.map(\.kind) == [.hooks, .skills])
+      #expect(integration.retiredComponents.map(\.kind) == [.hooks])
+    } else if agent.programStatusApp != nil {
       #expect(integration.components.map(\.kind) == [.skills])
       #expect(integration.retiredComponents.map(\.kind) == [.hooks])
     } else {
@@ -193,7 +197,11 @@ struct AgentIntegrationRetirementTests {
     let settings = try String(contentsOf: settingsURL, encoding: .utf8)
     #expect(settings.contains("say done"))
     #expect(settings.contains("opus"))
-    #expect(!settings.contains("3008"))
+    // The retired hooks are gone; only the status line still speaks OSC 3008.
+    let object = try JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: settingsURL)).objectValue
+    let hooks = String(bytes: try JSONEncoder().encode(object?["hooks"] ?? .null), encoding: .utf8) ?? ""
+    #expect(!hooks.contains("3008"))
+    #expect(object?["statusLine"] == ClaudeStatusLineInstaller.canonicalEntry)
     #expect(
       FileManager.default.fileExists(
         atPath: configDirectory.appending(path: "skills/supacode-cli/SKILL.md").path(percentEncoded: false)))
