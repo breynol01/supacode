@@ -3,16 +3,9 @@ import Foundation
 import SupacodeRemoteKit
 
 /// Root of Supacode Remote: polls the Mac's snapshot, runs control commands
-/// through the bundled CLI over SSH, and routes push taps to a terminal.
+/// through the bundled CLI over SSH, and routes push taps to the tab that sent them.
 @Reducer
 struct RemoteAppFeature {
-  /// The tab a full-screen terminal is attached to.
-  struct TerminalTarget: Equatable, Identifiable, Sendable {
-    var surfaceID: String
-    var title: String
-    var id: String { surfaceID }
-  }
-
   enum ConnectionState: Equatable, Sendable {
     case idle
     case connecting
@@ -31,7 +24,6 @@ struct RemoteAppFeature {
     /// Local expand/collapse choices for the Mac's repository groups (true =
     /// collapsed). A group without an entry follows the Mac.
     var groupOverrides: [String: Bool] = [:]
-    var terminal: TerminalTarget?
     var actionInFlight = false
     var banner: String?
     var pushToken: String?
@@ -43,11 +35,13 @@ struct RemoteAppFeature {
     var pendingOpen: PendingOpen?
     /// The pending new tab runs Claude Code: open it as chat, not a terminal.
     var pendingOpenAsChat = false
+    /// Snapshots that arrived without a pushed surface; two means it closed.
+    var pendingOpenMisses = 0
     /// Reports and breadcrumbs go to the Mac once per foreground session.
     var diagnosticsShipped = false
     @Presents var destination: Destination.State?
-    /// Native view of a tab running Claude Code (instead of its terminal).
-    @Presents var chat: ClaudeChatFeature.State?
+    /// Fork (remote pager): the worktree's tabs, swipeable, full screen.
+    @Presents var pager: WorktreePagerFeature.State?
 
     /// Read-only view of `host` for views: reading the `@Shared` property
     /// through a `@Bindable` store would go through its deprecated setter.
@@ -73,6 +67,13 @@ struct RemoteAppFeature {
       return snapshot?.repositories.lazy.flatMap(\.worktrees).first { $0.id == selectedWorktreeID }
     }
 
+    /// When the data on screen was last fetched, while connected; nil otherwise
+    /// (the root's bottom bar shows "Offline" instead).
+    var freshness: Date? {
+      guard case .connected = connection else { return nil }
+      return lastUpdated
+    }
+
     var attentionCount: Int {
       snapshot?.repositories.flatMap(\.worktrees).filter(\.needsAttention).count ?? 0
     }
@@ -91,8 +92,7 @@ struct RemoteAppFeature {
     case snapshotResponse(Result<RemoteSnapshot, any Error>)
     case selectWorktree(String?)
     case toggleGroup(name: String)
-    case openTab(RemoteTab)
-    case setTerminal(TerminalTarget?)
+    case openTab(RemoteTab, worktreeID: String)
     case newTabTapped(worktreeID: String, input: String?)
     case sendText(worktreeID: String, tabID: String, text: String)
     case archiveTapped(RemoteWorktree)
@@ -103,9 +103,10 @@ struct RemoteAppFeature {
     case pushTokenReceived(token: String, deviceName: String)
     case pushRegistered(String)
     case pushTapped(RemotePushPayload)
+    case pendingOpenExpired
     case diagnosticsShipped(Int)
     case destination(PresentationAction<Destination.Action>)
-    case chat(PresentationAction<ClaudeChatFeature.Action>)
+    case pager(PresentationAction<WorktreePagerFeature.Action>)
 
     enum Alert: Equatable {
       case confirmArchive(worktreeID: String)
@@ -125,10 +126,14 @@ struct RemoteAppFeature {
   @Dependency(\.uuid) var uuid
 
   static let pollInterval: Duration = .seconds(3)
+  /// How long a push tap waits for its tab before saying it's gone.
+  static let pendingOpenTimeout: Duration = .seconds(15)
+  static let tabClosedMessage = "That tab is no longer open on your Mac."
 
   private enum CancelID {
     case polling
     case snapshot
+    case pendingOpen
   }
 
   var body: some ReducerOf<Self> {
@@ -186,8 +191,12 @@ struct RemoteAppFeature {
           // Archived or deleted on the Mac since the last poll.
           state.selectedWorktreeID = nil
         }
-        resolvePendingOpen(&state)
-        return .merge(registerPushIfNeeded(state), shipDiagnosticsIfNeeded(&state))
+        if let pagerID = state.pager?.worktreeID {
+          let worktree = state.worktree(id: pagerID)
+          state.pager?.update(tabs: worktree?.tabs ?? [], worktreeName: worktree?.name)
+        }
+        let resolved = resolvePendingOpen(&state)
+        return .merge(resolved, registerPushIfNeeded(state), shipDiagnosticsIfNeeded(&state))
 
       case .snapshotResponse(.failure(let error)):
         let message = error.localizedDescription
@@ -203,20 +212,24 @@ struct RemoteAppFeature {
 
       case .selectWorktree(let id):
         state.selectedWorktreeID = id
+        // One Claude Code tab: that's where a tap means to go.
+        if let id, let worktree = state.worktree(id: id) {
+          let claudeTabs = worktree.tabs.filter(\.runsClaude)
+          if claudeTabs.count == 1 { present(claudeTabs[0], in: worktree, &state) }
+        }
         return .none
 
-      case .openTab(let tab):
+      case .openTab(let tab, let worktreeID):
         guard tab.kind == .terminal else {
           state.banner = "Browser tabs can't be opened remotely."
           return .none
         }
-        present(tab, in: &state)
+        if let worktree = state.worktree(id: worktreeID) {
+          present(tab, in: worktree, &state)
+        } else {
+          present(tab, worktreeID: worktreeID, name: tab.title, tabs: [tab], &state)
+        }
         return .none
-
-      case .setTerminal(let target):
-        state.terminal = target
-        // Leaving a terminal: refresh so badges reflect what happened there.
-        return target == nil ? .send(.refresh) : .none
 
       case .newTabTapped(let worktreeID, let input):
         let tabID = uuid().uuidString
@@ -281,11 +294,20 @@ struct RemoteAppFeature {
 
       case .pushTapped(let payload):
         if let worktreeID = payload.worktreeID { state.selectedWorktreeID = worktreeID }
-        if let surfaceID = payload.surfaceID {
-          state.pendingOpen = .surface(worktreeID: payload.worktreeID, surfaceID: surfaceID)
-          resolvePendingOpen(&state)
-        }
-        return .send(.refresh)
+        guard let surfaceID = payload.surfaceID else { return .send(.refresh) }
+        state.pendingOpen = .surface(worktreeID: payload.worktreeID, surfaceID: surfaceID)
+        state.pendingOpenMisses = 0
+        // A tap from the lock screen arrives before the first snapshot: it
+        // resolves (or expires) as fresh snapshots come in.
+        if resolveIfPresent(&state) { return .merge(.cancel(id: CancelID.pendingOpen), .send(.refresh)) }
+        return .merge(.send(.refresh), expirePendingOpen())
+
+      case .pendingOpenExpired:
+        guard state.pendingOpen != nil else { return .none }
+        state.pendingOpen = nil
+        state.pendingOpenAsChat = false
+        state.banner = Self.tabClosedMessage
+        return .none
 
       case .destination(.presented(.newWorktree(.delegate(.created(let worktreeID))))):
         state.destination = nil
@@ -304,24 +326,16 @@ struct RemoteAppFeature {
       case .destination:
         return .none
 
-      case .chat(.presented(.delegate(.openTerminal(let surfaceID, let title)))):
-        state.chat = nil
-        let target = TerminalTarget(surfaceID: surfaceID, title: title)
-        return .run { [clock] send in
-          // One full-screen cover at a time: let the chat finish dismissing.
-          try await clock.sleep(for: .milliseconds(500))
-          await send(.setTerminal(target))
-        }
-
-      case .chat(.dismiss):
+      case .pager(.dismiss):
+        // Leaving a tab: refresh so badges reflect what happened there.
         return .send(.refresh)
 
-      case .chat:
+      case .pager:
         return .none
       }
     }
     .ifLet(\.$destination, action: \.destination)
-    .ifLet(\.$chat, action: \.chat) { ClaudeChatFeature() }
+    .ifLet(\.$pager, action: \.pager) { WorktreePagerFeature() }
   }
 
   // MARK: Helpers.
@@ -376,9 +390,31 @@ struct RemoteAppFeature {
     }
   }
 
-  /// Opens a pending terminal once its surface appears in the snapshot.
-  private func resolvePendingOpen(_ state: inout State) {
-    guard let pending = state.pendingOpen, let snapshot = state.snapshot else { return }
+  private func expirePendingOpen() -> Effect<Action> {
+    .run { [clock] send in
+      try await clock.sleep(for: Self.pendingOpenTimeout)
+      await send(.pendingOpenExpired)
+    }
+    .cancellable(id: CancelID.pendingOpen, cancelInFlight: true)
+  }
+
+  /// After a snapshot: opens a pending tab once it appears, or gives up on a
+  /// pushed surface after two snapshots without it.
+  private func resolvePendingOpen(_ state: inout State) -> Effect<Action> {
+    guard let pending = state.pendingOpen else { return .none }
+    if resolveIfPresent(&state) { return .cancel(id: CancelID.pendingOpen) }
+    guard case .surface = pending else { return .none }
+    state.pendingOpenMisses += 1
+    guard state.pendingOpenMisses >= 2 else { return .none }
+    state.pendingOpen = nil
+    state.banner = Self.tabClosedMessage
+    return .cancel(id: CancelID.pendingOpen)
+  }
+
+  /// Opens the pending tab if the current snapshot has it.
+  @discardableResult
+  private func resolveIfPresent(_ state: inout State) -> Bool {
+    guard let pending = state.pendingOpen, let snapshot = state.snapshot else { return false }
     let worktrees = snapshot.repositories.flatMap(\.worktrees)
     let match: (RemoteWorktree, RemoteTab)? =
       switch pending {
@@ -392,21 +428,32 @@ struct RemoteAppFeature {
           worktree.tabs.first { $0.id.caseInsensitiveCompare(tabID) == .orderedSame }.map { (worktree, $0) }
         }
       }
-    guard let (worktree, tab) = match else { return }
+    guard let (worktree, tab) = match else { return false }
     state.pendingOpen = nil
+    state.pendingOpenMisses = 0
     state.selectedWorktreeID = worktree.id
-    present(tab, in: &state)
+    present(tab, in: worktree, &state)
+    return true
   }
 
-  /// Claude Code tabs open as chat; everything else as a terminal.
-  private func present(_ tab: RemoteTab, in state: inout State) {
-    let isClaude = state.pendingOpenAsChat || tab.agents.contains { $0.agent == "claude" }
+  private func present(_ tab: RemoteTab, in worktree: RemoteWorktree, _ state: inout State) {
+    present(tab, worktreeID: worktree.id, name: worktree.name, tabs: worktree.tabs, &state)
+  }
+
+  /// Opens the pager on `tab`: re-targets one already showing that worktree,
+  /// or replaces whatever is on screen (one full-screen cover at a time).
+  private func present(_ tab: RemoteTab, worktreeID: String, name: String, tabs: [RemoteTab], _ state: inout State) {
+    let forceChat = state.pendingOpenAsChat
     state.pendingOpenAsChat = false
-    if isClaude {
-      state.chat = ClaudeChatFeature.State(surfaceID: tab.surfaceID, tabTitle: tab.title)
-    } else {
-      state.terminal = TerminalTarget(surfaceID: tab.surfaceID, title: tab.title)
+    if state.pager?.worktreeID == worktreeID {
+      state.pager?.update(tabs: tabs, worktreeName: name)
+      if forceChat { state.pager?.modeOverrides[tab.surfaceID] = .chat }
+      state.pager?.select(tab.surfaceID)
+      state.pager?.refreshLive()
+      return
     }
+    state.pager = WorktreePagerFeature.State(
+      worktreeID: worktreeID, worktreeName: name, pages: tabs, selection: tab.surfaceID, forceChat: forceChat)
   }
 }
 
