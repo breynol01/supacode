@@ -46,6 +46,8 @@ struct RemoteAppFeature {
     /// Shares already handed to a chat: a check that read the inbox just
     /// before one left it must not open it again.
     var claimedShareIDs: Set<RemoteSharedItems.ID> = []
+    /// Fork (actionable pushes): answers prompts from notification buttons.
+    var promptAction = PromptActionFeature.State()
     @Presents var destination: Destination.State?
     /// Fork (remote pager): the worktree's tabs, swipeable, full screen.
     @Presents var pager: WorktreePagerFeature.State?
@@ -112,6 +114,7 @@ struct RemoteAppFeature {
     case pushTokenReceived(token: String, deviceName: String)
     case pushRegistered(String)
     case pushTapped(RemotePushPayload)
+    case promptAction(PromptActionFeature.Action)
     case pendingOpenExpired
     case diagnosticsShipped(Int)
     /// Fork (remote upload): look for what the Share Extension saved.
@@ -155,6 +158,7 @@ struct RemoteAppFeature {
 
   var body: some ReducerOf<Self> {
     BindingReducer()
+    Scope(state: \.promptAction, action: \.promptAction) { PromptActionFeature() }
     Reduce { state, action in
       switch action {
       case .binding:
@@ -214,8 +218,13 @@ struct RemoteAppFeature {
         }
         let resolved = resolvePendingOpen(&state)
         let targets = RemoteShareTarget.targets(in: snapshot)
+        let awaiting = Set(
+          snapshot.repositories.flatMap(\.worktrees).flatMap(\.tabs)
+            .filter { tab in tab.agents.contains { $0.activity == .awaitingInput } }
+            .map(\.surfaceID))
         return .merge(
           resolved, registerPushIfNeeded(state), shipDiagnosticsIfNeeded(&state),
+          .send(.promptAction(.awaitingSurfacesChanged(awaiting))),
           .run { [shareInboxClient] _ in await shareInboxClient.saveTargets(targets) }
         )
 
@@ -382,7 +391,7 @@ struct RemoteAppFeature {
         // Leaving a tab: refresh so badges reflect what happened there.
         return .send(.refresh)
 
-      case .pager:
+      case .pager, .promptAction:
         return .none
       }
     }

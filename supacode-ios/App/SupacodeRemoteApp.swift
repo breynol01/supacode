@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import SupacodeFeatures
 import SupacodeRemoteKit
 import SwiftUI
 import UIKit
@@ -35,6 +36,8 @@ enum PushEnvironment {
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
   let store: StoreOf<RemoteAppFeature>
+  /// Fork (actionable pushes): one per notification action being answered.
+  private var backgroundTasks: [UUID: UIBackgroundTaskIdentifier] = [:]
 
   override init() {
     if ReleaseSelfTest.isRequested { ReleaseSelfTest.run() }
@@ -71,6 +74,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     ) { _ in DiagnosticsStore.markForeground() }
     let center = UNUserNotificationCenter.current()
     center.delegate = self
+    // Fork (actionable pushes): the buttons a prompt's push can ask for.
+    center.setNotificationCategories(PromptNotifications.categories)
     // The permission alert would block UI tests.
     guard !UITestMode.skipsNotificationPrompt else { return true }
     Task {
@@ -115,13 +120,46 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     withCompletionHandler completionHandler: @escaping () -> Void
   ) {
     let payload = Self.payload(from: response.notification.request.content.userInfo)
+    // Fork (actionable pushes): a button answers the prompt in the background;
+    // only a plain tap opens the tab.
+    let promptAction = RemotePromptAction(
+      identifier: response.actionIdentifier,
+      text: (response as? UNTextInputNotificationResponse)?.userText
+    )
+    let isTap = response.actionIdentifier == UNNotificationDefaultActionIdentifier
     nonisolated(unsafe) let completion = completionHandler
     DispatchQueue.main.async {
       MainActor.assumeIsolated {
-        if let payload { _ = self.store.send(.pushTapped(payload)) }
+        guard let payload else { return completion() }
+        if let promptAction {
+          self.answer(PromptActionFeature.Request(payload: payload, action: promptAction), completion: completion)
+          return
+        }
+        if isTap { _ = self.store.send(.pushTapped(payload)) }
         completion()
       }
     }
+  }
+
+  /// Holds the system's completion handler (and a background task) until the
+  /// reducer has read the live prompt and pressed, or refused to.
+  private func answer(_ request: PromptActionFeature.Request, completion: @escaping () -> Void) {
+    let key = UUID()
+    backgroundTasks[key] = UIApplication.shared.beginBackgroundTask(withName: "prompt-action") { [weak self] in
+      self?.endBackgroundTask(key)
+    }
+    let task = store.send(.promptAction(.received(request)))
+    nonisolated(unsafe) let completion = completion
+    Task { @MainActor in
+      await task.finish()
+      completion()
+      self.endBackgroundTask(key)
+    }
+  }
+
+  private func endBackgroundTask(_ key: UUID) {
+    guard let identifier = backgroundTasks.removeValue(forKey: key) else { return }
+    UIApplication.shared.endBackgroundTask(identifier)
   }
 
   /// Writes this device's public key to `Documents/device-public-key.txt`, so a
