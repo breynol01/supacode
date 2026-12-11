@@ -16,6 +16,8 @@ nonisolated struct RemotePushClient: Sendable {
     /// Most urgent activity on the surface; nil when no agent record remains.
     var activity: RemoteAgent.Activity?
     var agentName: String?
+    /// The headline agent is Claude Code, whose prompts the push can carry.
+    var runsClaude = false
     var worktreeID: String?
     var worktreeName: String?
     var repositoryName: String?
@@ -89,10 +91,21 @@ nonisolated extension DependencyValues {
 nonisolated extension RemotePushClient {
   static func alert(
     for kind: RemotePushPayload.Kind,
-    update: SurfaceUpdate
+    update: SurfaceUpdate,
+    prompt: RemotePushPrompt? = nil
   ) -> APNsRequestBuilder.Alert {
     let agent = update.agentName ?? "Agent"
     let place = [update.repositoryName, update.worktreeName].compactMap { $0 }.joined(separator: " › ")
+    if kind == .awaitingInput, let prompt {
+      // The body is the prompt itself, so the agent moves up into the title.
+      return APNsRequestBuilder.Alert(
+        title: place.isEmpty ? agent : "\(place) · \(agent)",
+        body: prompt.alertBody,
+        payload: RemotePushPayload(
+          kind: kind, worktreeID: update.worktreeID, surfaceID: update.surfaceID.uuidString, prompt: prompt),
+        threadID: update.worktreeID
+      )
+    }
     let body: String
     switch kind {
     case .awaitingInput: body = "\(agent) is waiting for you."
@@ -108,16 +121,47 @@ nonisolated extension RemotePushClient {
     )
   }
 
-  static func alert(for notification: TerminalNotification) -> APNsRequestBuilder.Alert {
+  /// An agent's own "needs your input" notification can beat the presence
+  /// change to the per-surface send slot, so it carries the prompt as well.
+  static func alert(
+    for notification: TerminalNotification,
+    prompt: RemotePushPrompt? = nil
+  ) -> APNsRequestBuilder.Alert {
     let title = notification.worktreeName.map { "\($0): \(notification.title)" } ?? notification.title
     return APNsRequestBuilder.Alert(
       title: title,
-      body: notification.body,
+      body: prompt?.alertBody ?? notification.body,
       payload: RemotePushPayload(
         kind: .notification, worktreeID: notification.worktreeID,
-        surfaceID: notification.surfaceID.uuidString),
+        surfaceID: notification.surfaceID.uuidString, prompt: prompt),
       threadID: notification.worktreeID
     )
+  }
+}
+
+// MARK: - Prompts.
+
+/// Fork (actionable pushes): reads the prompt a tab is parked on with the
+/// app's own bundled CLI (`supacode remote claude`), the command the phone
+/// runs over SSH, so both ends parse the same screen the same way.
+nonisolated enum RemotePushPromptReader {
+  /// The `blocked` report can land before Claude Code has drawn its prompt.
+  static let attempts = 3
+  static let retryDelay: Duration = .milliseconds(400)
+
+  static func read(surfaceID: UUID, attempts: Int = Self.attempts) async -> RemotePushPrompt? {
+    let surface = surfaceID.uuidString
+    // `--since` past the end: the screen and the plan, no transcript lines.
+    let command = RemoteCommandBuilder(cliPath: SidePanelCLI.path).claudeSession(surfaceID: surface, since: Int.max)
+    for attempt in 0..<attempts {
+      if attempt > 0 { try? await Task.sleep(for: retryDelay) }
+      guard let output = try? await SidePanelCLI.run(command),
+        let session = try? RemoteCoding.decoder().decode(ClaudeSessionResponse.self, from: Data(output.utf8))
+      else { continue }
+      let screen = ClaudeScreen(lines: session.screen ?? [])
+      if let prompt = RemotePushPrompt(surfaceID: surface, screen: screen, plan: session.plan) { return prompt }
+    }
+    return nil
   }
 }
 
@@ -162,13 +206,29 @@ private actor RemotePushService {
   func presenceChanged(_ updates: [RemotePushClient.SurfaceUpdate]) async {
     for update in updates {
       guard let kind = tracker.transition(surfaceID: update.surfaceID, current: update.activity) else { continue }
-      let alert = RemotePushClient.alert(for: kind, update: update)
-      await deliver(alert, surfaceID: update.surfaceID)
+      // Claim the send slot before the prompt read suspends, so the agent's
+      // own notification for the same event can't slip in ahead (#14).
+      guard claim(kind: kind, surfaceID: update.surfaceID) else { continue }
+      var prompt: RemotePushPrompt?
+      if kind == .awaitingInput, update.runsClaude, Self.wantsPromptContent {
+        prompt = await RemotePushPromptReader.read(surfaceID: update.surfaceID)
+      }
+      await post(RemotePushClient.alert(for: kind, update: update, prompt: prompt))
     }
   }
 
   func terminalNotification(_ notification: RemotePushClient.TerminalNotification) async {
-    await deliver(RemotePushClient.alert(for: notification), surfaceID: notification.surfaceID)
+    guard claim(kind: .notification, surfaceID: notification.surfaceID) else { return }
+    var prompt: RemotePushPrompt?
+    if Self.wantsPromptContent {
+      prompt = await RemotePushPromptReader.read(surfaceID: notification.surfaceID, attempts: 1)
+    }
+    await post(RemotePushClient.alert(for: notification, prompt: prompt))
+  }
+
+  private static var wantsPromptContent: Bool {
+    @Shared(.remoteSettings) var settings
+    return settings.wantsPromptContent
   }
 
   /// Someone asked for this file, so it skips the per-surface dedupe, and it
@@ -190,10 +250,19 @@ private actor RemotePushService {
   // MARK: Delivery.
 
   private func deliver(_ alert: APNsRequestBuilder.Alert, surfaceID: UUID, deduplicate: Bool = true) async {
+    guard claim(kind: alert.payload.kind, surfaceID: surfaceID, deduplicate: deduplicate) else { return }
+    await post(alert)
+  }
+
+  /// Whether a push of `kind` may go out for the surface now; takes its slot.
+  private func claim(kind: RemotePushPayload.Kind, surfaceID: UUID, deduplicate: Bool = true) -> Bool {
     @Shared(.remoteSettings) var settings
-    guard settings.pushEnabled, settings.wantsPush(for: alert.payload.kind) else { return }
+    guard settings.pushEnabled, settings.wantsPush(for: kind) else { return false }
     let claimed = tracker.claimSend(surfaceID: surfaceID, now: Date())
-    guard claimed || !deduplicate else { return }
+    return claimed || !deduplicate
+  }
+
+  private func post(_ alert: APNsRequestBuilder.Alert) async {
     if case .failure(let error) = await send(alert, ignoringAwayRule: false) {
       Self.logger.warning("Remote push failed: \(error.message)")
     }
