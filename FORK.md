@@ -83,6 +83,7 @@ The autonomous harness builds; an agent session lands. GitHub Actions is off on 
   - Data: `supacode remote panel --surface <Claude tab>` prints `~/.claude/sidebar/<session>.json` for the session in that tab, so no viewer pane is needed. Ticks type `/done [drop] <id>` into the tab after checking that Claude isn't asking something.
   - Mac: `WorktreeInspectorPane.claude`, a toolbar `checklist` button with an orange dot for pending Your move items, ⌥⌘P, and `AppFeature.claudePanel`, which follows the selected worktree's Claude tab (`WorktreeDetailView.claudePanelSurface`). iOS: a Panel button on the chat page opens the same view in `.inspector`.
   - `supacode inspector show|hide|toggle <pane> [-w]` (deeplink `worktree/<id>/inspector/<pane>?action=`) acts only on the selected worktree and never selects. `supacode inspector panes` lets the mod detect support (claude-mods sidebar ≥ 0.11.0).
+  - Jira (2026-12-11, claude-mods sidebar ≥ 0.12.0): the snapshot's `jira` array (`SidePanel.JiraIssue`) draws as the panel's first section: key links to the issue, status pill, due date (red when overdue), summary, priority · assignee. The mod detects keys and calls Jira; the app only renders.
   - Tests: `SupacodeFeaturesTests/` (both platforms), inspector cases in `DeeplinkClientTests` / `AppFeatureDeeplinkTests`, `AppShortcutsTests`.
 
 - `fork/langgraph-runs`: **Top of the linear stack.** A native LangGraph run viewer (replaces the `/graph` terminal view) on Mac, iPad and iPhone, read straight from LangSmith over HTTPS, so it works with the Mac asleep.
