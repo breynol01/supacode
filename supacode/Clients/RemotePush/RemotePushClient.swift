@@ -67,6 +67,45 @@ nonisolated extension DependencyValues {
   }
 }
 
+// MARK: - Alerts.
+
+/// Pure, so tests can check that the tapped surface survives into the payload
+/// (the companion opens exactly that tab).
+nonisolated extension RemotePushClient {
+  static func alert(
+    for kind: RemotePushPayload.Kind,
+    update: SurfaceUpdate
+  ) -> APNsRequestBuilder.Alert {
+    let agent = update.agentName ?? "Agent"
+    let place = [update.repositoryName, update.worktreeName].compactMap { $0 }.joined(separator: " › ")
+    let body: String
+    switch kind {
+    case .awaitingInput: body = "\(agent) is waiting for you."
+    case .finished: body = "\(agent) finished."
+    case .error: body = "\(agent) hit an error."
+    case .notification, .test: body = agent
+    }
+    return APNsRequestBuilder.Alert(
+      title: place.isEmpty ? "Supacode" : place,
+      body: body,
+      payload: RemotePushPayload(kind: kind, worktreeID: update.worktreeID, surfaceID: update.surfaceID.uuidString),
+      threadID: update.worktreeID
+    )
+  }
+
+  static func alert(for notification: TerminalNotification) -> APNsRequestBuilder.Alert {
+    let title = notification.worktreeName.map { "\($0): \(notification.title)" } ?? notification.title
+    return APNsRequestBuilder.Alert(
+      title: title,
+      body: notification.body,
+      payload: RemotePushPayload(
+        kind: .notification, worktreeID: notification.worktreeID,
+        surfaceID: notification.surfaceID.uuidString),
+      threadID: notification.worktreeID
+    )
+  }
+}
+
 // MARK: - Live service.
 
 private actor RemotePushService {
@@ -90,22 +129,13 @@ private actor RemotePushService {
   func presenceChanged(_ updates: [RemotePushClient.SurfaceUpdate]) async {
     for update in updates {
       guard let kind = tracker.transition(surfaceID: update.surfaceID, current: update.activity) else { continue }
-      let alert = Self.alert(for: kind, update: update)
+      let alert = RemotePushClient.alert(for: kind, update: update)
       await deliver(alert, surfaceID: update.surfaceID)
     }
   }
 
   func terminalNotification(_ notification: RemotePushClient.TerminalNotification) async {
-    let title = notification.worktreeName.map { "\($0): \(notification.title)" } ?? notification.title
-    let alert = APNsRequestBuilder.Alert(
-      title: title,
-      body: notification.body,
-      payload: RemotePushPayload(
-        kind: .notification, worktreeID: notification.worktreeID,
-        surfaceID: notification.surfaceID.uuidString),
-      threadID: notification.worktreeID
-    )
-    await deliver(alert, surfaceID: notification.surfaceID)
+    await deliver(RemotePushClient.alert(for: notification), surfaceID: notification.surfaceID)
   }
 
   func sendTest() async -> Result<Int, RemotePushClient.PushError> {
@@ -213,27 +243,6 @@ private actor RemotePushService {
   }
 
   // MARK: Helpers.
-
-  static func alert(
-    for kind: RemotePushPayload.Kind,
-    update: RemotePushClient.SurfaceUpdate
-  ) -> APNsRequestBuilder.Alert {
-    let agent = update.agentName ?? "Agent"
-    let place = [update.repositoryName, update.worktreeName].compactMap { $0 }.joined(separator: " › ")
-    let body: String
-    switch kind {
-    case .awaitingInput: body = "\(agent) is waiting for you."
-    case .finished: body = "\(agent) finished."
-    case .error: body = "\(agent) hit an error."
-    case .notification, .test: body = agent
-    }
-    return APNsRequestBuilder.Alert(
-      title: place.isEmpty ? "Supacode" : place,
-      body: body,
-      payload: RemotePushPayload(kind: kind, worktreeID: update.worktreeID, surfaceID: update.surfaceID.uuidString),
-      threadID: update.worktreeID
-    )
-  }
 
   static func reason(from data: Data) -> String? {
     (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["reason"] as? String

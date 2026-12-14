@@ -34,6 +34,12 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
     return line(args)
   }
 
+  /// Fork (remote pager): the source JSON of a tab's published view
+  /// (`RemoteTab.view`), e.g. the `/side` panel's `SidePanel`.
+  public func view(surfaceID: String) -> String {
+    line(["remote", "view", "--surface", surfaceID])
+  }
+
   // MARK: Writes.
 
   /// Keys `supacode remote input --key` accepts.

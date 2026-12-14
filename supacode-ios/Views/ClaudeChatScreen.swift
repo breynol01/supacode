@@ -2,10 +2,10 @@ import ComposableArchitecture
 import SupacodeRemoteKit
 import SwiftUI
 
-/// Full-screen chat with a Claude Code session on the Mac.
-struct ClaudeChatScreen: View {
+/// Chat with a Claude Code session on the Mac: one page of the worktree
+/// pager, which owns the navigation bar (title, Done, Terminal).
+struct ClaudeChatContent: View {
   @Bindable var store: StoreOf<ClaudeChatFeature>
-  @Environment(\.dismiss) private var dismiss
   @State private var isNearBottom = true
   @State private var confirmClear = false
   @FocusState private var composerFocused: Bool
@@ -13,7 +13,7 @@ struct ClaudeChatScreen: View {
   @State private var viewHeight: CGFloat = 800
 
   var body: some View {
-    NavigationStack {
+    Group {
       ScrollViewReader { proxy in
         ScrollView {
           LazyVStack(alignment: .leading, spacing: 14) {
@@ -68,17 +68,6 @@ struct ClaudeChatScreen: View {
       .onChange(of: store.screen.choices.isEmpty) { _, noQuestion in
         // A question needs taps, not typing; the keyboard would squeeze the card.
         if !noQuestion, store.freeTextChoice == nil { composerFocused = false }
-      }
-      .navigationTitle(store.title)
-      .navigationBarTitleDisplayMode(.inline)
-      .toolbar {
-        ToolbarItem(placement: .cancellationAction) {
-          Button("Done") { dismiss() }
-        }
-        ToolbarItem(placement: .primaryAction) {
-          Button("Terminal", systemImage: "terminal") { store.send(.openTerminalTapped) }
-            .help("Open the raw terminal for this tab")
-        }
       }
       .sheet(isPresented: $store.isShowingPlan) {
         PlanSheet(plan: store.plan ?? "", choices: store.screen.choices, choose: choose)
