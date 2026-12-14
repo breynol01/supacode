@@ -135,7 +135,6 @@ struct RemoteAppFeatureTests {
 
   @Test func quickWorktreeCreatesRandomlyStartsClaudeAndOpensTheChat() async {
     let commands = LockIsolated<[String]>([])
-    let snapshots = LockIsolated([Self.snapshot()])
     let store = TestStore(initialState: RemoteAppFeature.State()) {
       RemoteAppFeature()
     } withDependencies: {
@@ -143,7 +142,8 @@ struct RemoteAppFeatureTests {
         commands.withValue { $0.append(command) }
         return command.contains("worktree-new") ? "Creating…\n/repo/feature" : ""
       }
-      $0.remoteClient.snapshot = { _ in snapshots.withValue { $0.removeFirst() } }
+      $0.remoteClient.snapshot = { _ in Self.snapshot() }
+      $0.continuousClock = TestClock()
     }
     store.state.$host.withLock { $0 = Self.host }
     store.exhaustivity = .off
@@ -152,8 +152,6 @@ struct RemoteAppFeatureTests {
     await store.send(.newWorktreeTapped(repository)) {
       $0.quickCreatingRepositoryID = "%2Frepo"
     }
-    // A second tap while it's being made does nothing.
-    await store.send(.newWorktreeTapped(repository))
     await store.receive(\.quickWorktreeCreated.success, "%2Frepo%2Ffeature") {
       $0.quickCreatingRepositoryID = nil
       $0.selectedWorktreeID = "%2Frepo%2Ffeature"
@@ -188,6 +186,7 @@ struct RemoteAppFeatureTests {
         return "/repo/feature"
       }
       $0.remoteClient.snapshot = { _ in Self.snapshot() }
+      $0.continuousClock = TestClock()
     }
     store.state.$host.withLock { $0 = Self.host }
     store.state.$quickWorktreeStartCommand.withLock { $0 = "  " }
@@ -200,6 +199,20 @@ struct RemoteAppFeatureTests {
     #expect(commands.value.count == 1)
     await store.receive(\.snapshotResponse.success)
     #expect(store.state.pager?.live == nil)
+  }
+
+  @Test func quickWorktreeIgnoresTapsWhileOneIsBeingMade() async {
+    var state = RemoteAppFeature.State()
+    state.quickCreatingRepositoryID = "%2Fother"
+    let store = TestStore(initialState: state) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { _, _ in
+        Issue.record("A second create must not run")
+        return ""
+      }
+    }
+    await store.send(.newWorktreeTapped(Self.snapshot().repositories[0]))
   }
 
   @Test func quickWorktreeFailureShowsTheMessage() async {
