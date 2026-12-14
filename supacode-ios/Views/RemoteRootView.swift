@@ -251,24 +251,25 @@ private struct NewWorktreeButton: View {
   var body: some View {
     let isCreating = store.quickCreatingRepositoryID == repository.id
     let quick = store.isQuickWorktreeOn
-    Button {
-      store.send(.newWorktreeTapped(repository))
+    // A Menu with a primary action: a tap runs it, a press and hold shows the menu.
+    Menu {
+      Button("New Worktree…", systemImage: "slider.horizontal.3") {
+        store.send(.newWorktreeOptionsTapped(repository))
+      }
+      .accessibilityIdentifier("new-worktree-options")
     } label: {
       if isCreating {
         ProgressView()
       } else {
         Label("New Worktree", systemImage: "plus")
       }
+    } primaryAction: {
+      store.send(.newWorktreeTapped(repository))
     }
     .labelStyle(.iconOnly)
     .disabled(store.quickCreatingRepositoryID != nil)
     .help(quick ? "Start a new worktree in \(title); press and hold for options" : "Create a worktree in \(title)")
     .accessibilityLabel(isCreating ? "Creating worktree" : "New Worktree")
     .accessibilityIdentifier("new-worktree-\(repository.name)")
-    .contextMenu {
-      Button("New Worktree…", systemImage: "slider.horizontal.3") {
-        store.send(.newWorktreeOptionsTapped(repository))
-      }
-    }
   }
 }

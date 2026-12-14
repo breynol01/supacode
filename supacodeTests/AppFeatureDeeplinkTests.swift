@@ -2077,7 +2077,17 @@ struct AppFeatureDeeplinkTests {
   // `promptForWorktreeCreation` (default on) would show it.
   @Test(.dependencies) func repoWorktreeNewRandomSkipsThePrompt() async {
     let worktree = makeWorktree()
-    let store = makeStore(worktree: worktree)
+    let store = TestStore(
+      initialState: AppFeature.State(
+        repositories: makeRepositoriesState(worktree: worktree),
+        settings: SettingsFeature.State()
+      )
+    ) {
+      AppFeature()
+    } withDependencies: {
+      $0.uuid = .incrementing
+    }
+    store.exhaustivity = .off
 
     await store.send(
       .deeplink(
@@ -2102,6 +2112,7 @@ struct AppFeatureDeeplinkTests {
         && fetchOrigin
     }
     #expect(store.state.repositories.worktreeCreationPrompt == nil)
+    await store.finish()
   }
 
   // MARK: - Trailing slash normalization.
