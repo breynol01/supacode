@@ -1,5 +1,7 @@
 import ComposableArchitecture
+import SupacodeRemoteKit
 import SupacodeSettingsShared
+import SupacodeUI
 import SwiftUI
 
 /// Layout constants shared by the leaf row (`SidebarItemView`) and the group
@@ -44,48 +46,34 @@ struct SidebarItemView: View {
   var highlightSubtitle: SidebarHighlightRepoTag?
 
   var body: some View {
-    let resolved = ResolvedRowDisplay(
-      kind: store.kind,
-      branchName: displayNameOverride ?? store.branchName,
-      worktreeName: store.sidebarDisplayName,
-      isMainWorktree: store.isMainWorktree,
-      isPinned: store.isPinned,
-      hideSubtitle: hideSubtitle,
-      hideSubtitleOnMatch: hideSubtitleOnMatch,
-      highlightSubtitle: highlightSubtitle,
-      customTitle: store.customTitle,
-      customTint: store.customTint
+    // Fork (shared sidebar): one presentation drives this row and Supacode
+    // Remote's; the parts are the shared `SupacodeUI` components.
+    let row = store.state.rowPresentation(
+      SidebarRowPlacement(
+        hideSubtitle: hideSubtitle,
+        hideSubtitleOnMatch: hideSubtitleOnMatch,
+        highlight: highlightSubtitle,
+        displayNameOverride: displayNameOverride,
+        showsPullRequestInfo: showsPullRequestInfo
+      )
     )
 
     Label {
       HStack(spacing: 8) {
-        TitleView(
-          name: resolved.name,
-          subtitle: resolved.subtitle,
-          accent: resolved.accent,
-          customTint: store.customTint,
-          isLifecycleBusy: store.lifecycle.isBusy,
-          isTaskRunning: store.isTaskRunning
-        )
-        .equatable()
+        SidebarRowTitle(row: row)
+          .equatable()
         Spacer(minLength: 0)
-        TrailingView(
-          store: store,
-          shortcutHint: shortcutHint,
-          showsPullRequestInfo: showsPullRequestInfo
+        MacSidebarRowTrailing(
+          row: row,
+          notifications: row.hasUnread ? Array(store.notifications) : [],
+          shortcutHint: shortcutHint
         )
       }
     } icon: {
-      IconView(
-        isFolder: store.kind == .folder,
-        isRemote: store.isRemote,
-        isMissing: store.isMissing,
-        branchName: store.branchName,
-        pullRequest: store.pullRequest,
-        showsPullRequestInfo: showsPullRequestInfo,
-        lifecycle: store.lifecycle
-      )
+      SidebarRowLeading(row: row, size: SidebarNestLayout.leadingSlotWidth)
+        .equatable()
     }
+    .macSidebarRowEnvironment()
     .labelStyle(.verticallyCentered)
     .listRowInsets(.leading, CGFloat(nestDepth) * SidebarNestLayout.indentStep + groupIndent)
     .listRowInsets(.trailing, 4)
