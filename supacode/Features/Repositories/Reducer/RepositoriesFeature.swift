@@ -98,6 +98,8 @@ enum WorktreeInspectorPane: Hashable, Sendable {
   case notifications
   /// Fork (shared Claude panel): the Claude Code session's plan, tasks and "Your move".
   case claude
+  /// Fork (LangGraph runs): live LangGraph runs from LangSmith.
+  case langgraph
 }
 
 @Reducer
