@@ -15,6 +15,8 @@ struct ClaudeChatContent: View {
   @State private var viewHeight: CGFloat = 800
   /// Fork (remote upload): a drag is over the chat.
   @State private var isDropTargeted = false
+  /// Fork (quick worktree): the one-time keyboard for a just-started Claude.
+  @State private var didAutoFocus = false
 
   var body: some View {
     Group {
@@ -99,6 +101,11 @@ struct ClaudeChatContent: View {
         }
       }
       .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { viewHeight = $0 }
+      .onAppear {
+        guard store.focusComposerOnAppear, !didAutoFocus else { return }
+        didAutoFocus = true
+        composerFocused = true
+      }
       .onChange(of: store.screen.choices.isEmpty) { _, noQuestion in
         // A question needs taps, not typing; the keyboard would squeeze the card.
         if !noQuestion, store.freeTextChoice == nil { composerFocused = false }

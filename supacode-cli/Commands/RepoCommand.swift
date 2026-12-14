@@ -78,11 +78,18 @@ extension RepoCommand {
     @Flag(help: "Pin the worktree as soon as creation starts (local repositories).")
     var pin = false
 
+    // Fork (quick worktree): a phone's one-tap "+" must never park on the Mac's prompt.
+    @Flag(help: "Use a random branch name without the Mac's branch-name prompt.")
+    var random = false
+
     @OptionGroup var backgroundOption: BackgroundOption
 
     @OptionGroup var timeoutOption: TimeoutOption
 
     func validate() throws {
+      if random, branch != nil {
+        throw ValidationError("--random and --branch are mutually exclusive.")
+      }
       if upstream != nil, noUpstream {
         throw ValidationError("--upstream and --no-upstream are mutually exclusive.")
       }
@@ -102,7 +109,7 @@ extension RepoCommand {
             repoID: rID,
             options: .init(
               branch: branch, base: base, upstream: resolvedUpstream, fetch: fetch, name: name,
-              location: location, pin: pin)
+              location: location, pin: pin, random: random)
           )),
         timeoutSeconds: timeoutOption.timeout
       )
