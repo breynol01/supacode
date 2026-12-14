@@ -14,6 +14,9 @@ public struct ClaudeSessionResponse: Codable, Equatable, Sendable {
   public var lines: [ClaudeTranscriptLine]?
   public var screen: [String]?
   public var plan: String?
+  /// Fork (remote send): everything `supacode remote send` put in this tab's
+  /// outbox, oldest first. Absent from older Macs.
+  public var attachments: [RemoteAttachment]?
 
   public init(
     sessionID: String? = nil,
@@ -21,7 +24,8 @@ public struct ClaudeSessionResponse: Codable, Equatable, Sendable {
     offset: Int? = nil,
     lines: [ClaudeTranscriptLine]? = nil,
     screen: [String]? = nil,
-    plan: String? = nil
+    plan: String? = nil,
+    attachments: [RemoteAttachment]? = nil
   ) {
     self.sessionID = sessionID
     self.status = status
@@ -29,6 +33,7 @@ public struct ClaudeSessionResponse: Codable, Equatable, Sendable {
     self.lines = lines
     self.screen = screen
     self.plan = plan
+    self.attachments = attachments
   }
 }
 
@@ -40,6 +45,8 @@ public struct ClaudeTranscriptLine: Codable, Equatable, Sendable {
   public var permissionMode: String?
   public var aiTitle: String?
   public var message: Message?
+  /// ISO 8601, on user and assistant lines; places sent attachments in order.
+  public var timestamp: String?
 
   public init(
     type: String,
@@ -47,7 +54,8 @@ public struct ClaudeTranscriptLine: Codable, Equatable, Sendable {
     subtype: String? = nil,
     permissionMode: String? = nil,
     aiTitle: String? = nil,
-    message: Message? = nil
+    message: Message? = nil,
+    timestamp: String? = nil
   ) {
     self.type = type
     self.uuid = uuid
@@ -55,6 +63,7 @@ public struct ClaudeTranscriptLine: Codable, Equatable, Sendable {
     self.permissionMode = permissionMode
     self.aiTitle = aiTitle
     self.message = message
+    self.timestamp = timestamp
   }
 
   public struct Message: Codable, Equatable, Sendable {
@@ -190,11 +199,14 @@ public enum ClaudeChatItem: Equatable, Identifiable, Sendable {
   case tool(ClaudeToolCall)
   case note(id: String, text: String)
   case compacted(id: String)
+  /// Fork (remote send): a file sent from the Mac with `supacode remote send`.
+  case attachment(RemoteAttachment)
 
   public var id: String {
     switch self {
     case .user(let id, _), .assistant(let id, _), .note(let id, _), .compacted(let id): id
     case .tool(let call): call.id
+    case .attachment(let attachment): "attachment-\(attachment.id)"
     }
   }
 }
@@ -276,11 +288,48 @@ public struct ClaudeTranscript: Equatable, Sendable {
   public private(set) var title: String?
   private var toolIndex: [String: Int] = [:]
   private var assistantIndex: [String: Int] = [:]
+  /// When each item's transcript line was written, by item index; nil when
+  /// the line had no timestamp. Kept parallel to `items`.
+  private var itemDates: [Date?] = []
+  private var attachmentIDs: Set<String> = []
 
   public init() {}
 
   public mutating func append(_ lines: [ClaudeTranscriptLine]) {
-    for line in lines { append(line) }
+    for line in lines {
+      let date = line.timestamp.flatMap(RemoteAttachment.parseDate)
+      let before = items.count
+      append(line)
+      if items.count > before { itemDates += Array(repeating: date, count: items.count - before) }
+    }
+  }
+
+  /// Fork (remote send): adds attachments not shown yet. Each lands after the
+  /// last transcript item written at or before it was sent, so a fresh load
+  /// shows it where it happened; one sent while the phone watches lands at the
+  /// end. Items without a time (or attachments without one) go to the end.
+  public mutating func merge(_ attachments: [RemoteAttachment]) {
+    for attachment in attachments where !attachmentIDs.contains(attachment.id) {
+      attachmentIDs.insert(attachment.id)
+      var index = items.count
+      if let sent = attachment.date, let last = itemDates.lastIndex(where: { $0 != nil }) {
+        // Walk back over items written after the attachment was sent.
+        var cursor = last
+        while cursor >= 0, let date = itemDates[cursor], date > sent { cursor -= 1 }
+        if cursor < last { index = cursor + 1 }
+      }
+      insert(.attachment(attachment), date: attachment.date, at: index)
+    }
+  }
+
+  /// Inserts one item, keeping the tool and reply indexes pointing at theirs.
+  private mutating func insert(_ item: ClaudeChatItem, date: Date?, at index: Int) {
+    items.insert(item, at: index)
+    itemDates.insert(date, at: index)
+    if index < items.count - 1 {
+      toolIndex = toolIndex.mapValues { $0 >= index ? $0 + 1 : $0 }
+      assistantIndex = assistantIndex.mapValues { $0 >= index ? $0 + 1 : $0 }
+    }
   }
 
   /// Questions of an `AskUserQuestion` call still waiting on an answer.
@@ -540,8 +589,13 @@ public struct ClaudeScreen: Equatable, Sendable {
     choices = []
     isPlanApproval = false
     let hints = tail.suffix(8).map { $0.lowercased() }
-    // The multi-select review page ("Submit answers / Cancel") has no footer hint.
-    let isReview = tail.suffix(12).contains { $0.lowercased() == Self.reviewHeading }
+    // The review page ("Submit answers / Cancel") has no footer hint. Its
+    // heading sits above one summary per question, so with several questions
+    // it's far from the bottom: look for it anywhere, but only when the page
+    // ends in its own Submit answers choice.
+    let isReview =
+      tail.suffix(8).contains { $0.lowercased().contains(Self.reviewSubmit) }
+      && tail.contains { $0.lowercased() == Self.reviewHeading }
     guard isReview || hints.contains(where: { line in Self.choosingHints.contains { line.contains($0) } }) else {
       return
     }
@@ -610,6 +664,7 @@ public struct ClaudeScreen: Equatable, Sendable {
   }
 
   static let reviewHeading = "review your answers"
+  static let reviewSubmit = "submit answers"
 
   /// The question above the first choice. A long one wraps over several
   /// lines; skip blank lines just above the list, then take lines up to the
