@@ -145,3 +145,11 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - Tests: `SupacodeFeaturesTests/SidePanelJiraTests.swift`; the FakeMac UI tests' panel fixture carries a Jira issue.
 - QA passed on Mac, pin/unpin and iPhone (https://github.com/breynol01/supacode/issues/77).
 - The sync's first `make test` crashed in `WorktreeTerminalManager.deinit` (`assumeIsolated` off main), and a re-run passed. Tracked in https://github.com/breynol01/supacode/issues/78.
+
+## 2026-12-14: one-tap + on Supacode Remote
+- `fork/remote-quick-worktree` (new top of the stack): with Settings › New Worktree › "Quick create on +" on (the default), a tap on a repository's "+" runs `repo worktree-new --random --fetch`. It then types the start command (default `claude --permission-mode plan`) into the new worktree's first tab and opens the chat with the keyboard up. Press and hold "+" for the sheet.
+- `--random` exists because a blank branch from the phone went to `createRandomWorktreeInRepository`. With `promptForWorktreeCreation` on (the default), that showed the branch-name sheet on the Mac and stranded the phone's command.
+- The command goes into the first tab with `tab send`, not a new tab. The first tab already exists when worktree-new returns, so it runs after the setup script and leaves no empty shell beside Claude. That avoided threading an initial command through `ensureInitialTab`.
+- The "+" is a `Menu` with a `primaryAction`. A `.contextMenu` on the List section-header button never opened under XCUITest.
+- Lesson: `sync.sh --rebuild` without `--target` syncs to the newest upstream tag. On 2026-12-14 that started a v0.11.11 sync, which conflicted in `fork/link-routing`. For a feature-only rebuild, pass `--target <current base tag>`.
+- QA passed on the iPhone (https://github.com/breynol01/supacode/issues/56#issuecomment-7709656245).
