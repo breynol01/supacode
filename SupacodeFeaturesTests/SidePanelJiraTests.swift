@@ -37,6 +37,9 @@ struct SidePanelJiraTests {
     #expect(SidePanel.JiraIssue(key: "A-1", due: "garbage").dueDate == nil)
   }
 
+  // `jiraTone` is main-actor isolated (a SwiftUI view's static), and the iOS test
+  // target's strict concurrency refuses its non-Sendable result off the main actor.
+  @MainActor
   @Test func statusCategoriesMapToTones() {
     #expect(SidePanelContent.jiraTone("done") == .done)
     #expect(SidePanelContent.jiraTone("indeterminate") == .inProgress)
