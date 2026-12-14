@@ -141,15 +141,48 @@ backup="backup/personal-$(date +%Y%m%d)"
 git rev-parse -q --verify "refs/tags/$backup" >/dev/null || git tag "$backup" personal
 log "backup tag: $backup"
 
+prev=""
 for b in "${branches[@]}"; do
-  # Already on the target (a --rebuild, or a re-run after a conflict): skip the
+  # A stacked branch (its parent in the list was an ancestor before this sync)
+  # is rebased onto the parent's new commits, replaying only its own. Rebasing
+  # each branch onto the target alone gives the parent's commits new SHAs in
+  # every branch, so the stack stops being linear and personal's merges
+  # conflict wherever a child edits its parent's lines (v0.11.11, 2026-12-14).
+  # origin still holds the pre-sync parent until the push at the end, so this
+  # also works on a re-run after a conflict.
+  base="$target"; old_parent=""
+  if [ -n "$prev" ] && old_parent="$(git rev-parse -q --verify "refs/remotes/origin/$prev")" \
+    && git merge-base --is-ancestor "$old_parent" "refs/remotes/origin/$b" 2>/dev/null; then
+    base="$prev"
+  else
+    old_parent=""
+  fi
+  prev="$b"
+  # Already on its base (a --rebuild, or a re-run after a conflict): skip the
   # checkout. `git rebase` would check out the branch, which fails when another
   # session's worktree holds it and churns this checkout's files for nothing.
-  if git merge-base --is-ancestor "$target" "$b"; then
+  if git merge-base --is-ancestor "$target" "$b" && git merge-base --is-ancestor "$base" "$b"; then
     log "$b already contains $target"; continue
   fi
-  log "rebasing $b onto $target"
-  if ! git rebase -q "$target" "$b"; then
+  # git refuses to rebase a branch another worktree has checked out, and the
+  # failure used to fall through to the next branch (2026-12-14).
+  holder="$(git worktree list --porcelain | awk -v ref="branch refs/heads/$b" '/^worktree /{wt=substr($0,10)} $0==ref{print wt}')"
+  if [ -n "$holder" ] && [ "$holder" != "$(git rev-parse --show-toplevel)" ]; then
+    log "$b is checked out in $holder; detach it there (git -C <path> checkout --detach), then re-run"; exit 1
+  fi
+  if [ -n "$old_parent" ] && git merge-base --is-ancestor "$old_parent" "$b"; then
+    log "rebasing $b onto $base (stacked)"
+    rebase_args=(--onto "$base" "$old_parent" "$b")
+  elif [ -n "$old_parent" ]; then
+    # Already rebased onto the target by itself (an older sync.sh): its copies
+    # of the parent's commits match the parent's patches, so rebase drops them.
+    log "restacking $b onto $base"
+    rebase_args=("$base" "$b")
+  else
+    log "rebasing $b onto $target"
+    rebase_args=("$target" "$b")
+  fi
+  if ! git rebase -q "${rebase_args[@]}"; then
     if git diff --name-only --diff-filter=U | grep -q . ; then
       log "CONFLICT in $b. Resolve, 'git add', 'git rebase --continue', then re-run this script."
       git diff --name-only --diff-filter=U | sed 's/^/  conflicted: /'

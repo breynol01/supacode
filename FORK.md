@@ -126,6 +126,7 @@ Since 2026-12-05 these branches form one chain, each containing the one before i
 - `CLAUDE.md` is upstream's **symlink** to `AGENTS.md`. Never write a "See AGENTS.md" pointer into it: that writes through the link and replaces `AGENTS.md` (which is how upstream's body was lost before 2026-12-05). The symlink already satisfies "CLAUDE.md only points at AGENTS.md".
 - If upstream now does what a fork change did, shrink or drop that branch, and remove it from `.fork/branches.txt` when it's empty.
 - After `git rebase --continue`, re-run `bash .fork/sync.sh`. Finished branches rebase as no-ops.
+- Stacks: `sync.sh` rebases a branch whose parent in `.fork/branches.txt` was its ancestor with `--onto <new parent>`, so the stack stays linear. Never merge a parent into a child to carry a fix forward: `git rebase` flattens the merge and replays the whole stack (2026-12-14). Fix the owning branch, then cherry-pick the child's own commits onto it.
 - Build gotcha: clear `.build/.tuist-generated-stamps/development` before `make test` (and after switching branches). `make build-app` followed by `make test` otherwise hangs with "test runner hung before establishing connection". The sync script clears it before every step.
 
 ## Starting new fork work
