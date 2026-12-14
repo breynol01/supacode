@@ -659,6 +659,24 @@ struct DeeplinkClientTests {
     )
   }
 
+  // Fork (quick worktree).
+  @Test func repoWorktreeNewWithRandom() {
+    let repoEncoded = "%2Ftmp%2Frepo"
+    let url = URL(string: "supacode://repo/\(repoEncoded)/worktree/new?random=true&fetch=true")!
+    #expect(
+      parse(url)
+        == .repoWorktreeNew(
+          repositoryID: "/tmp/repo",
+          branch: nil,
+          baseRef: nil,
+          fetchOrigin: true,
+          worktreeName: nil,
+          worktreePath: nil,
+          random: true
+        )
+    )
+  }
+
   @Test func repoUnknownPathReturnsNil() {
     let repoEncoded = "%2Ftmp%2Frepo"
     let url = URL(string: "supacode://repo/\(repoEncoded)/unknown")!

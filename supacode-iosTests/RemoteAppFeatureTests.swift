@@ -125,7 +125,123 @@ struct RemoteAppFeatureTests {
         worktreeID: "%2Frepo%2Ffeature", worktreeName: "feature", pages: [Self.tab], selection: Self.tab.surfaceID,
         forceChat: true)
     }
-    #expect(store.state.pager?.live == .chat(ClaudeChatFeature.State(surfaceID: Self.tab.surfaceID, tabTitle: "claude")))
+    // A Claude just started from the phone opens with the keyboard up.
+    #expect(
+      store.state.pager?.live
+        == .chat(ClaudeChatFeature.State(surfaceID: Self.tab.surfaceID, tabTitle: "claude", focusComposerOnAppear: true)))
+  }
+
+  // MARK: Fork (quick worktree).
+
+  @Test func quickWorktreeCreatesRandomlyStartsClaudeAndOpensTheChat() async {
+    let commands = LockIsolated<[String]>([])
+    let snapshots = LockIsolated([Self.snapshot()])
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        return command.contains("worktree-new") ? "Creating…\n/repo/feature" : ""
+      }
+      $0.remoteClient.snapshot = { _ in snapshots.withValue { $0.removeFirst() } }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+    let repository = Self.snapshot().repositories[0]
+
+    await store.send(.newWorktreeTapped(repository)) {
+      $0.quickCreatingRepositoryID = "%2Frepo"
+    }
+    // A second tap while it's being made does nothing.
+    await store.send(.newWorktreeTapped(repository))
+    await store.receive(\.quickWorktreeCreated.success, "%2Frepo%2Ffeature") {
+      $0.quickCreatingRepositoryID = nil
+      $0.selectedWorktreeID = "%2Frepo%2Ffeature"
+      $0.pendingOpen = .firstTab(worktreeID: "%2Frepo%2Ffeature")
+      $0.pendingOpenAsChat = true
+    }
+    #expect(
+      commands.value == [
+        "'supacode' 'repo' 'worktree-new' '-r' '%2Frepo' '--random' '--fetch' '--background'",
+        "'supacode' 'tab' 'send' '-w' '%2Frepo%2Ffeature' '-i' 'claude --permission-mode plan' '--background'",
+      ])
+    await store.receive(\.snapshotResponse.success) {
+      $0.pendingOpen = nil
+      $0.pendingOpenAsChat = false
+      $0.pager = WorktreePagerFeature.State(
+        worktreeID: "%2Frepo%2Ffeature", worktreeName: "feature", pages: [Self.tab], selection: Self.tab.surfaceID,
+        forceChat: true)
+    }
+    #expect(store.state.destination == nil)
+    #expect(
+      store.state.pager?.live
+        == .chat(ClaudeChatFeature.State(surfaceID: Self.tab.surfaceID, tabTitle: "claude", focusComposerOnAppear: true)))
+  }
+
+  @Test func quickWorktreeWithABlankStartCommandOnlyOpensTheShell() async {
+    let commands = LockIsolated<[String]>([])
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        return "/repo/feature"
+      }
+      $0.remoteClient.snapshot = { _ in Self.snapshot() }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.state.$quickWorktreeStartCommand.withLock { $0 = "  " }
+    store.exhaustivity = .off
+
+    await store.send(.newWorktreeTapped(Self.snapshot().repositories[0]))
+    await store.receive(\.quickWorktreeCreated.success) {
+      $0.pendingOpenAsChat = false
+    }
+    #expect(commands.value.count == 1)
+    await store.receive(\.snapshotResponse.success)
+    #expect(store.state.pager?.live == nil)
+  }
+
+  @Test func quickWorktreeFailureShowsTheMessage() async {
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { _, _ in throw RemoteConnectionError.authenticationRejected }
+      $0.remoteClient.snapshot = { _ in Self.snapshot() }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    await store.send(.newWorktreeTapped(Self.snapshot().repositories[0]))
+    await store.receive(\.quickWorktreeCreated.failure) {
+      $0.quickCreatingRepositoryID = nil
+      $0.banner = RemoteConnectionError.authenticationRejected.localizedDescription
+    }
+    #expect(store.state.pendingOpen == nil)
+  }
+
+  @Test func quickWorktreeOffOpensTheSheet() async {
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    }
+    store.state.$quickWorktreeEnabled.withLock { $0 = false }
+    store.exhaustivity = .off
+
+    await store.send(.newWorktreeTapped(Self.snapshot().repositories[0]))
+    await store.receive(\.newWorktreeOptionsTapped)
+    #expect(store.state.destination == .newWorktree(NewWorktreeFeature.State(repositoryID: "%2Frepo", repositoryName: "repo")))
+    #expect(store.state.quickCreatingRepositoryID == nil)
+  }
+
+  @Test func longPressOptionsOpenTheSheetWithQuickCreateOn() async {
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    }
+    store.exhaustivity = .off
+
+    await store.send(.newWorktreeOptionsTapped(Self.snapshot().repositories[0])) {
+      $0.destination = .newWorktree(NewWorktreeFeature.State(repositoryID: "%2Frepo", repositoryName: "repo"))
+    }
   }
 
   @Test func pushTapOpensTheReportedSurface() async {

@@ -184,6 +184,8 @@ nonisolated enum DeeplinkURLBuilder {
     var name: String?
     var location: String?
     var pin = false
+    /// Fork (quick worktree): random name, skipping the branch-name prompt.
+    var random = false
   }
 
   static func repoWorktreeNew(repoID: String, options: WorktreeNewOptions) -> String {
@@ -196,6 +198,7 @@ nonisolated enum DeeplinkURLBuilder {
     if let name = options.name { params.append("name=\(percentEncodeQueryValue(name))") }
     if let location = options.location { params.append("location=\(percentEncodeQueryValue(location))") }
     if options.pin { params.append("pin=true") }
+    if options.random { params.append("random=true") }
     if !params.isEmpty { url += "?\(params.joined(separator: "&"))" }
     return url
   }
