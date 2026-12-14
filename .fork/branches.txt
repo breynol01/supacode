@@ -18,3 +18,4 @@ fork/remote-pager
 fork/remote-send
 fork/shared-claude-panel
 fork/langgraph-runs
+fork/remote-quick-worktree
