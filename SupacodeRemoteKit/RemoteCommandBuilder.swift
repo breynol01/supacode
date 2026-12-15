@@ -40,6 +40,12 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
     line(["remote", "view", "--surface", surfaceID])
   }
 
+  /// Fork (shared Claude panel): the sidebar mod's snapshot for the Claude Code
+  /// session running in a tab (`SidePanel`), or nothing when it has none.
+  public func panel(surfaceID: String) -> String {
+    line(["remote", "panel", "--surface", surfaceID])
+  }
+
   /// Fork (remote send): `length` bytes of a sent file from `offset`, printed
   /// as base64 (`RemoteAttachment`). The reverse of `diagnosticsUpload`.
   public func outboxRead(

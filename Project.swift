@@ -37,6 +37,7 @@ let appBuildableFolders: [BuildableFolder] = [
 let appDependencies: [TargetDependency] = [
   .target(name: "SupacodeRemoteKit"),
   .target(name: "SupacodeUI"),  // Fork (shared sidebar)
+  .target(name: "SupacodeFeatures"),  // Fork (shared Claude panel)
   .target(name: "SupacodeSettingsShared"),
   .target(name: "SupacodeSettingsFeature"),
   .target(name: "GhosttyKit"),
@@ -57,6 +58,7 @@ let testDependencies: [TargetDependency] = [
   .target(name: "GhosttyKit"),
   .target(name: "SupacodeRemoteKit"),
   .target(name: "SupacodeUI"),  // Fork (shared sidebar)
+  .target(name: "SupacodeFeatures"),  // Fork (shared Claude panel)
   .target(name: "SupacodeSettingsShared"),
   .target(name: "SupacodeSettingsFeature"),
   .target(name: "supacode"),
@@ -277,6 +279,33 @@ let project = Project(
         defaultSettings: .essential
       )
     ),
+    // Fork (shared Claude panel): TCA features both apps run unchanged. A
+    // feature lives here with a client interface (`TestDependencyKey`); each
+    // app registers only the live client (its transport) and a thin shell.
+    // Platform conditionals stay at the edges. See FORK.md, "Shared first".
+    .target(
+      name: "SupacodeFeatures",
+      destinations: [.mac, .iPhone, .iPad],
+      product: .staticFramework,
+      bundleId: "app.supabit.supacode.features",
+      deploymentTargets: .multiplatform(iOS: "26.0", macOS: "26.0"),
+      infoPlist: .default,
+      buildableFolders: [
+        "SupacodeFeatures",
+      ],
+      dependencies: [
+        .target(name: "SupacodeRemoteKit"),
+        .target(name: "SupacodeUI"),
+        .external(name: "ComposableArchitecture"),
+        .external(name: "Dependencies"),
+      ],
+      settings: .settings(
+        base: [
+          "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
+        ],
+        defaultSettings: .essential
+      )
+    ),
     .target(
       name: "SupacodeSettingsShared",
       destinations: .macOS,
@@ -435,6 +464,7 @@ let project = Project(
       dependencies: [
         .target(name: "SupacodeRemoteKit"),
         .target(name: "SupacodeUI"),  // Fork (shared sidebar)
+        .target(name: "SupacodeFeatures"),  // Fork (shared Claude panel)
         .target(name: "supacode-ios-share"),  // Fork (remote upload): embedded in the app
         .external(name: "ComposableArchitecture"),
         .external(name: "Dependencies"),
@@ -520,10 +550,12 @@ let project = Project(
       infoPlist: .default,
       buildableFolders: [
         "supacode-iosTests",
+        "SupacodeFeaturesTests",  // Fork (shared Claude panel): also run on macOS
       ],
       dependencies: [
         .target(name: "supacode-ios"),
         .target(name: "SupacodeRemoteKit"),
+        .target(name: "SupacodeFeatures"),
         .external(name: "ComposableArchitecture"),
         .external(name: "DependenciesTestSupport"),
       ],
@@ -572,6 +604,8 @@ let project = Project(
           "supacodeTests/**",
           excluding: featureTestSources + gitTestSources + terminalTestSources
         ),
+        // Fork (shared Claude panel): shared feature tests, also run on iOS.
+        SourceFileGlob.glob("SupacodeFeaturesTests/**"),
       ]
     ),
     testBundle(
