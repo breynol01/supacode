@@ -8,6 +8,8 @@ struct RemoteSettingsView: View {
   // Fork (quick worktree): phone preferences, saved as they change.
   @Shared(.quickWorktreeEnabled) private var quickWorktreeEnabled
   @Shared(.quickWorktreeStartCommand) private var quickWorktreeStartCommand
+  // Fork (email drafts): where the Claude panel opens a draft.
+  @Shared(.emailDraftOpenIn) private var emailDraftOpenIn
 
   var body: some View {
     NavigationStack {
@@ -61,6 +63,21 @@ struct RemoteSettingsView: View {
         } footer: {
           Text(
             "With quick create on, + makes a randomly named worktree, runs the start command in it after the repository's setup script, and opens it. Press and hold + for the full New Worktree sheet."
+          )
+        }
+
+        Section {
+          Picker("Open drafts in", selection: Binding($emailDraftOpenIn)) {
+            ForEach(EmailDraftOpenTarget.allCases) { target in
+              Label(target.title, systemImage: target.systemImage).tag(target.rawValue)
+            }
+          }
+          .accessibilityIdentifier("email-draft-open-in")
+        } header: {
+          Text("Email Drafts")
+        } footer: {
+          Text(
+            "Where a draft in the Claude panel opens. Without the Gmail app, Gmail opens in the in-app browser. Press and hold a draft to pick another place; the pick is kept."
           )
         }
 

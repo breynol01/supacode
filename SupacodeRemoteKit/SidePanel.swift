@@ -216,6 +216,71 @@ public struct SidePanel: Codable, Equatable, Sendable {
     }
   }
 
+  /// A Gmail draft the session created (gog or the Gmail connector), unsent
+  /// or sent. Deleted and replaced drafts never reach the panel.
+  public struct EmailDraft: Codable, Equatable, Sendable, Identifiable {
+    /// Gmail's draft id (r…).
+    public var id: String
+    public var threadId: String?
+    /// The Gmail account that holds it.
+    public var account: String?
+    public var to: String?
+    public var subject: String?
+    public var snippet: String?
+    /// Gmail's own link to the draft in compose.
+    public var url: String?
+    /// draft or sent.
+    public var status: String?
+    /// Milliseconds since 1970.
+    public var createdAt: Double?
+    public var sentAt: Double?
+    /// Why the last check failed; the link still opens it.
+    public var error: String?
+
+    public init(
+      id: String,
+      threadId: String? = nil,
+      account: String? = nil,
+      to: String? = nil,
+      subject: String? = nil,
+      snippet: String? = nil,
+      url: String? = nil,
+      status: String? = nil,
+      createdAt: Double? = nil,
+      sentAt: Double? = nil,
+      error: String? = nil
+    ) {
+      self.id = id
+      self.threadId = threadId
+      self.account = account
+      self.to = to
+      self.subject = subject
+      self.snippet = snippet
+      self.url = url
+      self.status = status
+      self.createdAt = createdAt
+      self.sentAt = sentAt
+      self.error = error
+    }
+
+    public var isSent: Bool { status == "sent" }
+
+    /// The subject as shown; Gmail's own placeholder when there is none.
+    public var title: String {
+      guard let subject, !subject.isEmpty else { return "(no subject)" }
+      return subject
+    }
+
+    /// The draft in Gmail: the mod's link, else the account's Drafts folder.
+    public var link: URL? {
+      if let url, let link = URL(string: url) { return link }
+      let account = (account ?? "").addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? ""
+      return URL(string: "https://mail.google.com/mail/?authuser=\(account)#drafts")
+    }
+
+    public var sentDate: Date? { sentAt.map { Date(timeIntervalSince1970: $0 / 1000) } }
+  }
+
   public struct Context: Codable, Equatable, Sendable {
     public var tokens: Int?
     public var window: Int?
@@ -238,6 +303,7 @@ public struct SidePanel: Codable, Equatable, Sendable {
   public var humans: [HumanTask]?
   public var context: Context?
   public var jira: [JiraIssue]?
+  public var drafts: [EmailDraft]?
   /// Milliseconds since 1970.
   public var updatedAt: Double?
 
@@ -252,6 +318,7 @@ public struct SidePanel: Codable, Equatable, Sendable {
     humans: [HumanTask]? = nil,
     context: Context? = nil,
     jira: [JiraIssue]? = nil,
+    drafts: [EmailDraft]? = nil,
     updatedAt: Double? = nil
   ) {
     self.sessionId = sessionId
@@ -264,11 +331,22 @@ public struct SidePanel: Codable, Equatable, Sendable {
     self.humans = humans
     self.context = context
     self.jira = jira
+    self.drafts = drafts
     self.updatedAt = updatedAt
   }
 
   /// Your move items still open, as the Mac panel lists them.
   public var openHumans: [HumanTask] { (humans ?? []).filter { $0.status == "pending" } }
+
+  /// Drafts as the panel lists them: unsent first, then sent; newest first in each.
+  public var listedDrafts: [EmailDraft] {
+    (drafts ?? []).enumerated()
+      .sorted { lhs, rhs in
+        if lhs.element.isSent != rhs.element.isSent { return !lhs.element.isSent }
+        return lhs.offset > rhs.offset
+      }
+      .map(\.element)
+  }
 
   /// Jobs still running.
   public var runningJobs: [Job] { (jobs ?? []).filter { $0.status == "running" } }
