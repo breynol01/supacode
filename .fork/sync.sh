@@ -1,7 +1,7 @@
 #!/bin/bash
 # Sync the fork to an upstream release: rebase each fork/* branch onto the
 # target, regenerate `personal`, build + lint + test, install, push.
-# Exit codes: 0 ok/up to date, 1 preflight, 2 rebase conflict, 3 build/lint/test failure,
+# Exit codes: 0 ok/up to date, 1 preflight, 2 rebase or personal-merge conflict, 3 build/lint/test failure,
 # 4 push rejected (a branch changed on origin during the sync).
 set -uo pipefail
 
@@ -210,7 +210,21 @@ fi
 log "regenerating personal"
 git checkout -q -B personal "$target"
 for b in "${branches[@]}"; do
-  git merge -q --no-ff --no-edit "$b" || { log "merge of $b into personal conflicted (branches overlap)"; exit 2; }
+  git merge -q --no-ff --no-edit "$b" && continue
+  # rerere (autoupdate) stages what it resolved; anything still unmerged, or a
+  # staged file that kept conflict markers, needs a person.
+  unresolved="$(git diff --name-only --diff-filter=U)"
+  # Files both sides changed are the ones a replayed resolution can have written.
+  [ -n "$unresolved" ] || unresolved="$(LC_ALL=C comm -12 <(git diff --cached --name-only HEAD) <(git diff --cached --name-only MERGE_HEAD 2>/dev/null) \
+    | while IFS= read -r f; do grep -lE '^(<<<<<<<|>>>>>>>)( |$)' -- "$f" 2>/dev/null; done)"
+  if [ -n "$unresolved" ] || ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+    log "merge of $b into personal conflicted (branches overlap)"
+    [ -z "$unresolved" ] || printf '%s\n' "$unresolved" | sed 's/^/  conflicted: /'
+    git merge --abort 2>/dev/null
+    exit 2
+  fi
+  git commit -q --no-edit || { log "merge of $b into personal could not be committed"; git merge --abort 2>/dev/null; exit 2; }
+  log "merge of $b into personal: rerere resolved the conflicts"
 done
 
 # Build, test and install from a private checkout of `personal` (#27). Other

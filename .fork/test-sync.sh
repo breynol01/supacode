@@ -146,6 +146,40 @@ run_sync --rebuild; code=$?
 check "exit 0" [ "$code" -eq 0 ]
 check "origin fork/a holds the resolved commit" origin_has "$(git -C "$root/a" rev-parse fork/a)" fork/a
 
+overlap_setup() { # fork/b and fork/c each add a line at the same spot of one file
+  setup
+  local a="$root/a"
+  git -C "$a" checkout -q -b fork/b v1.0.0 && commit "$a" shared.txt "from b"
+  git -C "$a" checkout -q -b fork/c v1.0.0 && commit "$a" shared.txt "from c"
+  git -C "$a" checkout -q fork/tooling
+  printf 'fork/b\nfork/c\n' >>"$a/.fork/branches.txt" && git -C "$a" commit -qam "list fork/b, fork/c"
+  git -C "$a" push -q origin fork/tooling fork/b fork/c 2>/dev/null
+  git -C "$a" checkout -q personal
+}
+
+echo "10. a personal merge that conflicts with no recorded resolution stops (exit 2), aborted"
+overlap_setup
+run_sync --rebuild; code=$?
+check "exit 2" [ "$code" -eq 2 ]
+check "conflicted file listed" grep -q "conflicted: shared.txt" "$root/sync.log"
+check "no merge left in progress" sh -c "! git -C '$root/a' rev-parse -q --verify MERGE_HEAD >/dev/null"
+check "working tree clean" sh -c "[ -z \"\$(git -C '$root/a' status --porcelain --untracked-files=no)\" ]"
+
+echo "11. a personal merge that rerere fully resolves is committed and the sync continues (#50)"
+overlap_setup
+git -C "$root/a" config rerere.enabled true
+git -C "$root/a" checkout -q -b scratch fork/b
+git -C "$root/a" merge -q --no-edit fork/c >/dev/null 2>&1
+printf 'from b\nfrom c\n' >"$root/a/shared.txt"
+git -C "$root/a" commit -qam "resolve once" 2>/dev/null
+git -C "$root/a" checkout -q personal && git -C "$root/a" branch -qD scratch
+SYNC_TEST_HOOK="touch '$root/built'" run_sync --rebuild; code=$?
+check "exit 0" [ "$code" -eq 0 ]
+check "sync reached the build" [ -f "$root/built" ]
+check "personal includes fork/b and fork/c" sh -c "git -C '$root/a' merge-base --is-ancestor fork/b personal && git -C '$root/a' merge-base --is-ancestor fork/c personal"
+check "recorded resolution applied, no conflict markers" sh -c "[ \"\$(git -C '$root/a' show personal:shared.txt)\" = \"\$(printf 'from b\nfrom c')\" ]"
+check "origin personal matches local personal" sh -c "[ \"\$(git -C '$root/origin.git' rev-parse personal)\" = \"\$(git -C '$root/a' rev-parse personal)\" ]"
+
 echo
 [ $failures -eq 0 ] && echo "all passed" || echo "$failures failed"
 exit $((failures > 0))
