@@ -4,8 +4,9 @@ import XCTest
 /// `supacode-ios/App/UITestSupport.swift`). Deterministic: no SSH, no Mac.
 ///
 /// Fake fixture: repository `demo-repo` with worktrees `main` (tab `zsh`),
-/// `pinned-p` (pinned, PR #42, context 72%, 2 unread), `working-y` (tabs `shell`, then `Busy Agent` with a working agent) and
-/// `feature-x` (tab `Claude Code`, agent waiting for input).
+/// `pinned-p` (pinned, PR #42, context 72%, 2 unread), `working-y` (tabs `shell`, then `Busy Agent` with a working agent),
+/// `feature-x` (tab `Claude Code`, agent waiting for input, then the `/side` panel `side`) and `two-agents` (two
+/// idle Claude tabs). A worktree with exactly one Claude tab opens straight into it.
 @MainActor
 final class FakeMacUITests: XCTestCase {
   private var app: XCUIApplication!
@@ -55,7 +56,7 @@ final class FakeMacUITests: XCTestCase {
   }
 
   func testAgentTabIsListedFirst() {
-    openWorktree("working-y")
+    openWorktreeList("working-y")
     // Prefix match: an agent tab's label also carries its "Claude Code · Working" line.
     let agentTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "Busy Agent")).firstMatch
     let shell = app.buttons["shell"]
@@ -103,7 +104,7 @@ final class FakeMacUITests: XCTestCase {
   }
 
   func testArchiveWorktree() {
-    openWorktree("feature-x")
+    openWorktreeList("feature-x")
     app.buttons["Archive Worktree"].tap()
     app.alerts.buttons["Archive"].tap()
     // Archived worktrees are hidden unless "Show Archived" is on.
@@ -112,7 +113,7 @@ final class FakeMacUITests: XCTestCase {
   }
 
   func testUnarchiveWorktree() {
-    openWorktree("feature-x")
+    openWorktreeList("feature-x")
     app.buttons["Archive Worktree"].tap()
     app.alerts.buttons["Archive"].tap()
     XCTAssertTrue(waitForNonExistence(app.staticTexts["feature-x"], timeout: 5))
@@ -128,10 +129,10 @@ final class FakeMacUITests: XCTestCase {
 
   // MARK: Claude chat.
 
-  /// A tab running Claude opens as chat; a question on its screen becomes buttons.
+  /// One tap on a worktree with a single Claude tab opens it as chat; a
+  /// question on its screen becomes buttons.
   func testClaudeTabOpensAsChatAndAnswersAQuestion() {
-    openWorktree("feature-x")
-    tab("Claude Code").tap()
+    app.staticTexts["feature-x"].tap()
     XCTAssertTrue(app.staticTexts["Pick a color for the theme"].waitForExistence(timeout: 10), "chat never loaded")
     let blue = app.buttons["choice-2"]
     XCTAssertTrue(blue.waitForExistence(timeout: 5), "question card missing")
@@ -149,8 +150,7 @@ final class FakeMacUITests: XCTestCase {
   }
 
   func testSendStopAndSwitchModeFromChat() {
-    openWorktree("working-y")
-    tab("Busy Agent").tap()
+    app.staticTexts["working-y"].tap()
     let stop = app.buttons["pill-stop"]
     XCTAssertTrue(stop.waitForExistence(timeout: 10), "no Stop while busy")
     stop.tap()
@@ -172,6 +172,36 @@ final class FakeMacUITests: XCTestCase {
       XCTWaiter.wait(for: [XCTNSPredicateExpectation(predicate: plan, object: mode)], timeout: 15), .completed)
   }
 
+  // MARK: Pager.
+
+  func testTwoClaudeTabsOpenTheTabList() {
+    app.staticTexts["two-agents"].tap()
+    XCTAssertTrue(app.navigationBars["two-agents"].waitForExistence(timeout: 5), "tab list didn't open")
+    XCTAssertFalse(app.buttons["Done"].exists, "a tap shouldn't guess between two Claude tabs")
+  }
+
+  /// Swiping from the chat reaches the /side panel, drawn natively.
+  func testSwipeReachesTheSidePanel() {
+    app.staticTexts["feature-x"].tap()
+    XCTAssertTrue(app.staticTexts["Pick a color for the theme"].waitForExistence(timeout: 10), "chat never loaded")
+    app.staticTexts["Pick a color for the theme"].swipeLeft()
+    XCTAssertTrue(app.staticTexts["Check the phone"].waitForExistence(timeout: 10), "side panel never loaded")
+    XCTAssertTrue(app.staticTexts["Picking a color"].exists, "in-progress task missing")
+    XCTAssertTrue(app.descendants(matching: .any)["Context 45 percent used"].exists, "context missing")
+    // The page strip jumps back without a swipe.
+    app.buttons["pager-page-Claude Code"].tap()
+    XCTAssertTrue(app.staticTexts["Pick a color for the theme"].waitForExistence(timeout: 10))
+    app.buttons["Done"].tap()
+    XCTAssertTrue(app.navigationBars["feature-x"].waitForExistence(timeout: 5), "Done should land on the tab list")
+  }
+
+  func testDetailTabOpensThePagerOnThatTab() {
+    openWorktreeList("working-y")
+    tab("shell").tap()
+    XCTAssertTrue(app.buttons["pager-page-shell"].waitForExistence(timeout: 5), "pager never opened")
+    XCTAssertTrue(app.buttons["pager-page-shell"].isSelected, "opened on the wrong page")
+  }
+
   private func tab(_ title: String) -> XCUIElement {
     let element = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", title)).firstMatch
     XCTAssertTrue(element.waitForExistence(timeout: 5), "tab \(title) missing")
@@ -180,6 +210,15 @@ final class FakeMacUITests: XCTestCase {
 
   private func openWorktree(_ name: String) {
     app.staticTexts[name].tap()
+    XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5))
+  }
+
+  /// A worktree with one Claude tab opens straight into it; Done reveals its tab list.
+  private func openWorktreeList(_ name: String) {
+    app.staticTexts[name].tap()
+    let done = app.buttons["Done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 5), "\(name) didn't open its Claude tab")
+    done.tap()
     XCTAssertTrue(app.navigationBars[name].waitForExistence(timeout: 5))
   }
 
