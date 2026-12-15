@@ -49,6 +49,9 @@ struct ClaudeChatFeature {
     /// old state; holding the tap stops the box flickering back. Each entry
     /// gives up after a few reads in case the key never landed.
     var pendingToggles: [Int: PendingToggle] = [:]
+    /// Fork (quick worktree): Claude was just started from the phone, so the
+    /// chat opens with the keyboard up.
+    var focusComposerOnAppear = false
     /// Submit was tapped; the card stays (disabled) until the review page arrives.
     var isSubmittingMultiSelect = false
     /// Fork (remote upload): files attached to the draft, as chips above the composer.
@@ -86,9 +89,10 @@ struct ClaudeChatFeature {
       var readsLeft = 3
     }
 
-    init(surfaceID: String, tabTitle: String) {
+    init(surfaceID: String, tabTitle: String, focusComposerOnAppear: Bool = false) {
       self.surfaceID = surfaceID
       self.tabTitle = tabTitle
+      self.focusComposerOnAppear = focusComposerOnAppear
       self.sidePanel = SidePanelFeature.State(source: .claude(surfaceID: surfaceID), title: tabTitle)
     }
   }
