@@ -19,3 +19,4 @@ fork/remote-send
 fork/shared-claude-panel
 fork/langgraph-runs
 fork/remote-quick-worktree
+fork/email-drafts
