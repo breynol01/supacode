@@ -25,7 +25,8 @@ enum RemoteQueryHandler {
     case RemoteProtocol.Query.snapshot,
       RemoteProtocol.Query.attachInfo,
       RemoteProtocol.Query.registerDevice,
-      RemoteProtocol.Query.pushTest:
+      RemoteProtocol.Query.pushTest,
+      RemoteProtocol.Query.attachmentSent:
       true
     default:
       false
@@ -105,9 +106,38 @@ enum RemoteQueryHandler {
         }
       }
 
+    case RemoteProtocol.Query.attachmentSent:
+      guard let raw = params[RemoteProtocol.Param.surfaceID], let surfaceID = UUID(uuidString: raw) else {
+        fail(clientFD, "Missing or invalid surfaceID.")
+        return
+      }
+      let sent = attachmentSent(surfaceID: surfaceID, params: params, store: store)
+      AgentHookSocketServer.sendCommandResponse(clientFD: clientFD, ok: true)
+      Task { await RemotePushClient.liveValue.attachmentSent(sent) }
+
     default:
       fail(clientFD, "Unknown resource: \(resource)")
     }
+  }
+
+  /// Fork (remote send): the push for a sent file, named after the tab's agent
+  /// and worktree.
+  static func attachmentSent(
+    surfaceID: UUID,
+    params: [String: String],
+    store: StoreOf<AppFeature>
+  ) -> RemotePushClient.AttachmentSent {
+    let worktreeID = store.repositories.surfaceToItemID[surfaceID]
+    let agent = store.agentPresence.agents(across: [surfaceID], badgesEnabled: true).first?.agent
+    return RemotePushClient.AttachmentSent(
+      surfaceID: surfaceID,
+      name: params[RemoteProtocol.Param.attachmentName] ?? "file",
+      mime: params[RemoteProtocol.Param.attachmentMime] ?? "",
+      caption: params[RemoteProtocol.Param.caption].flatMap { $0.isEmpty ? nil : $0 },
+      agentName: agent?.displayName,
+      worktreeID: worktreeID.map { WorktreeStatusQueryResponse.encoded(id: $0.rawValue) },
+      worktreeName: store.repositories.worktree(for: worktreeID)?.name
+    )
   }
 
   private static func isLiveSurface(
