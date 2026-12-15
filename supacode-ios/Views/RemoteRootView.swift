@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import SupacodeRemoteKit
+import SupacodeUI
 import SwiftUI
 
 /// Split view on iPad (repositories | worktree), a stack on iPhone: the same
@@ -46,7 +47,8 @@ struct RemoteRootView: View {
   }
 }
 
-/// Sidebar: repositories and their worktrees with agent status.
+/// Sidebar: the Mac's sidebar, section for section, each row drawn by the
+/// shared `SidebarRowContent` from the Mac's own row presentation.
 struct RepositoryListView: View {
   @Bindable var store: StoreOf<RemoteAppFeature>
 
@@ -57,37 +59,15 @@ struct RepositoryListView: View {
           .foregroundStyle(.red)
           .font(.footnote)
       }
-      if !store.activeWorktrees.isEmpty {
-        Section {
-          ForEach(store.activeWorktrees) { active in
-            row(active.worktree, repositoryName: active.repositoryName)
-          }
-        } header: {
-          Text("Active").accessibilityIdentifier("active-section")
-        }
-      }
-      ForEach(store.visibleRepositories) { repository in
-        Section {
-          ForEach(repository.worktrees) { worktree in
-            row(worktree, repositoryName: nil)
-          }
-        } header: {
-          HStack {
-            Text(repository.name)
-            Spacer()
-            if repository.isGitRepository {
-              Button("New Worktree", systemImage: "plus") { store.send(.newWorktreeTapped(repository)) }
-                .labelStyle(.iconOnly)
-                .help("Create a worktree in \(repository.name)")
-                .accessibilityIdentifier("new-worktree-\(repository.name)")
-            }
-          }
-        }
+      ForEach(store.sidebarSections) { section in
+        sectionView(section)
       }
     }
     .overlay { connectionOverlay }
     .refreshable { store.send(.refresh) }
     .navigationTitle(store.snapshot?.hostName ?? "Supacode")
+    // Under the title rather than a floating bottom bar, which covered rows.
+    .navigationSubtitle(updatedSubtitle)
     .toolbar {
       ToolbarItem(placement: .topBarTrailing) {
         Button("Settings", systemImage: "gearshape") { store.send(.settingsTapped) }
@@ -100,31 +80,105 @@ struct RepositoryListView: View {
         .toggleStyle(.button)
         .help("Show archived worktrees")
       }
-      ToolbarItem(placement: .status) {
-        ConnectionStatusLabel(state: store.connection, lastUpdated: store.lastUpdated)
+      if case .failed = store.connection {
+        ToolbarItem(placement: .status) {
+          ConnectionStatusLabel(state: store.connection, lastUpdated: store.lastUpdated)
+        }
       }
     }
   }
 
-  private func row(_ worktree: RemoteWorktree, repositoryName: String?) -> some View {
-    WorktreeRow(worktree: worktree, repositoryName: repositoryName)
-      .tag(worktree.id)
-      .swipeActions { archiveButton(for: worktree) }
-      // Long-press and pointer right-click; trackpad swipes on iPad are easy to miss.
-      .contextMenu { archiveButton(for: worktree) }
+  private var updatedSubtitle: Text {
+    guard case .connected = store.connection, let lastUpdated = store.lastUpdated else { return Text("") }
+    return Text("Updated \(lastUpdated, style: .relative) ago")
   }
 
   @ViewBuilder
-  private func archiveButton(for worktree: RemoteWorktree) -> some View {
-    switch worktree.status {
-    case .archived:
-      Button("Unarchive", systemImage: "arrow.uturn.backward") { store.send(.unarchiveTapped(worktree)) }
-        .tint(.green)
-    case .pinned, .unpinned:
-      Button("Archive", systemImage: "archivebox") { store.send(.archiveTapped(worktree)) }
-        .tint(.orange)
-    case .main:
-      EmptyView()
+  private func sectionView(_ section: RemoteSidebarSection) -> some View {
+    switch section.kind {
+    case .pinned:
+      Section {
+        rows(section.rows)
+      } header: {
+        Text("Pinned").accessibilityIdentifier("pinned-section")
+      }
+    case .active:
+      Section {
+        rows(section.rows)
+      } header: {
+        Text("Active").accessibilityIdentifier("active-section")
+      }
+    case .group(let name, let isCollapsed, let repositoryCount):
+      Section {
+        EmptyView()
+      } header: {
+        Button {
+          store.send(.toggleGroup(name: name))
+        } label: {
+          HStack(spacing: 6) {
+            Image(systemName: "chevron.right")
+              .rotationEffect(.degrees(isCollapsed ? 0 : 90))
+              .imageScale(.small)
+            Text(name)
+            if isCollapsed {
+              Text("\(repositoryCount)").foregroundStyle(.secondary)
+            }
+          }
+        }
+        .buttonStyle(.plain)
+        .help(isCollapsed ? "Show the repositories in \(name)" : "Hide the repositories in \(name)")
+        .accessibilityIdentifier("group-\(name)")
+      }
+    case .repository(let repository):
+      Section {
+        rows(section.rows)
+      } header: {
+        HStack {
+          Text(repository.title)
+            .foregroundStyle(repository.tint.map { AnyShapeStyle($0.color) } ?? AnyShapeStyle(.secondary))
+            .accessibilityIdentifier("repository-\(repository.title)")
+          if let hostLabel = repository.hostLabel {
+            Image(systemName: "wifi").imageScale(.small).accessibilityLabel("Remote host \(hostLabel)")
+          }
+          Spacer()
+          if repository.isGitRepository, let remote = store.state.repository(id: repository.id) {
+            Button("New Worktree", systemImage: "plus") { store.send(.newWorktreeTapped(remote)) }
+              .labelStyle(.iconOnly)
+              .help("Create a worktree in \(repository.title)")
+              .accessibilityIdentifier("new-worktree-\(remote.name)")
+          }
+        }
+      } footer: {
+        if let summary = repository.hoistSummary {
+          Text(summary).font(.caption).foregroundStyle(.tertiary)
+        }
+      }
+    }
+  }
+
+  private func rows(_ rows: [SidebarRowPresentation]) -> some View {
+    ForEach(rows) { row in
+      SidebarRowContent(row: row)
+        .tag(row.id)
+        .swipeActions { archiveButton(for: row) }
+        // Long-press and pointer right-click; trackpad swipes on iPad are easy to miss.
+        .contextMenu { archiveButton(for: row) }
+    }
+  }
+
+  @ViewBuilder
+  private func archiveButton(for row: SidebarRowPresentation) -> some View {
+    if let worktree = store.state.worktree(id: row.id) {
+      switch worktree.status {
+      case .archived:
+        Button("Unarchive", systemImage: "arrow.uturn.backward") { store.send(.unarchiveTapped(worktree)) }
+          .tint(.green)
+      case .pinned, .unpinned:
+        Button("Archive", systemImage: "archivebox") { store.send(.archiveTapped(worktree)) }
+          .tint(.orange)
+      case .main:
+        EmptyView()
+      }
     }
   }
 
@@ -171,95 +225,6 @@ struct ConnectionStatusLabel: View {
         .foregroundStyle(.red)
     case .idle, .connecting:
       EmptyView()
-    }
-  }
-}
-
-struct WorktreeRow: View {
-  let worktree: RemoteWorktree
-  /// Set in the Active section, where rows from different repositories mix.
-  var repositoryName: String?
-
-  var body: some View {
-    HStack(spacing: 10) {
-      AgentBadge(activity: worktree.headlineActivity, isWorking: worktree.isWorking)
-      VStack(alignment: .leading, spacing: 2) {
-        HStack(spacing: 4) {
-          Text(worktree.name)
-            .font(.body.monospaced())
-            .lineLimit(1)
-          if worktree.status == .pinned {
-            Image(systemName: "pin.fill").font(.caption2).foregroundStyle(.secondary)
-          }
-          if worktree.isFocused {
-            Image(systemName: "macwindow").font(.caption2).foregroundStyle(.secondary)
-              .accessibilityLabel("Focused on the Mac")
-          }
-        }
-        if let caption {
-          Text(caption).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-        }
-      }
-      Spacer(minLength: 0)
-      if !worktree.backgroundCommands.isEmpty {
-        Image(systemName: "hourglass")
-          .foregroundStyle(.secondary)
-          .accessibilityLabel("Background commands running")
-      }
-    }
-  }
-
-  private var caption: String? {
-    guard let repositoryName else { return summary }
-    return [repositoryName, summary].compactMap { $0 }.joined(separator: " · ")
-  }
-
-  private var summary: String? {
-    if let agent = worktree.agents.first(where: { $0.activity == .awaitingInput }) {
-      return "\(agent.displayName) is waiting for you"
-    }
-    if let agent = worktree.agents.first(where: { $0.activity == .error }) {
-      return "\(agent.displayName) hit an error"
-    }
-    if let agent = worktree.agents.first(where: { $0.activity == .busy || $0.activity == .compacting }) {
-      return "\(agent.displayName) is working"
-    }
-    if worktree.status == .archived { return "Archived" }
-    return worktree.tabs.isEmpty ? nil : "\(worktree.tabs.count) tab\(worktree.tabs.count == 1 ? "" : "s")"
-  }
-}
-
-struct AgentBadge: View {
-  let activity: RemoteAgent.Activity?
-  let isWorking: Bool
-
-  var body: some View {
-    Group {
-      switch activity {
-      case .awaitingInput:
-        Image(systemName: "hand.raised.circle.fill").foregroundStyle(.orange)
-      case .error:
-        Image(systemName: "exclamationmark.octagon.fill").foregroundStyle(.red)
-      case .busy, .compacting:
-        Image(systemName: "circle.dotted.circle").foregroundStyle(.blue)
-          .symbolEffect(.rotate, isActive: isWorking)
-      case .idle:
-        Image(systemName: "checkmark.circle").foregroundStyle(.secondary)
-      case nil:
-        Image(systemName: "circle").foregroundStyle(.quaternary)
-      }
-    }
-    .font(.title3)
-    .accessibilityLabel(accessibilityText)
-  }
-
-  private var accessibilityText: String {
-    switch activity {
-    case .awaitingInput: "Waiting for input"
-    case .error: "Error"
-    case .busy, .compacting: "Working"
-    case .idle: "Idle"
-    case nil: "No agent"
     }
   }
 }
