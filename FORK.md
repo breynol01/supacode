@@ -107,7 +107,7 @@ Since 2026-12-05 these branches form one chain, each containing the one before i
 - Manual: `bash .fork/sync.sh` (`--target <ref>`, `--rebuild`, `--no-install`, `--no-push`). From a branch without `.fork/`: `git show fork/tooling:.fork/sync.sh > /tmp/fork-sync.sh && FORK_REPO=$PWD bash /tmp/fork-sync.sh`.
 - Exit codes:
   - 0: synced and installed, or already up to date.
-  - 2: rebase conflict. The rebase is left paused.
+  - 2: rebase conflict (the rebase is left paused), or a `fork/*` merge into `personal` with unresolved conflicts (the files are listed and the merge is aborted). A conflict that rerere resolves completely is committed and the sync continues, in both the rebase and the `personal` merge.
   - 3: build, lint or test failure.
   - 1: preflight problem, including a fork branch whose origin copy has commits the local one lacks (reconcile it first).
   - 4: push rejected because a branch changed on origin during the sync. Nothing was overwritten, and the build is installed; re-run to pick up the change.
@@ -119,6 +119,7 @@ Since 2026-12-05 these branches form one chain, each containing the one before i
 - The installed app is a **Release** build (`.fork/install-release.sh`, #13); `make build-app` (Debug) is only for lint/test. The script fails the sync if the built app has a `*.debug.dylib`, a non-blank `PostHogAPIKey`/`SentryDSN`, or `SUEnableAutomaticChecks` not `false`, or if `SupacodeReleaseDay` isn't stamped. The script stamps it with the UTC day of the upstream `v*` tag the tree is based on, as upstream's release CI does. Without it the license reads "Updates expired" and each new worktree spends a free creation. Run it alone with `bash .fork/install-release.sh [--no-install]` from the repo root.
 - Release enforces the license: after the first Release install, activate it once in Settings › License. A license's `updatesThrough` date gates upstream releases published after it until renewal.
 - `git rerere` is on, so a conflict resolved once is re-applied automatically next time.
+- To record a `personal` merge resolution: on a scratch branch at the earlier `fork/*` branch, merge the later one, resolve, commit, delete the scratch branch. The next sync replays it.
 
 ## Resolving conflicts
 - Keep upstream's behavior and re-apply the fork's intent on top of it (see "Fork changes").
