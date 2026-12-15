@@ -37,5 +37,11 @@ let package = Package(
     .package(url: "https://github.com/pointfreeco/swift-perception", exact: "2.0.9"),
     .package(url: "https://github.com/pointfreeco/swift-sharing", exact: "2.8.1"),
     .package(url: "https://github.com/pointfreeco/xctest-dynamic-overlay", exact: "1.8.1"),
+    // Fork (remote companion): SSH for the iOS app. Citadel pins its own
+    // swift-nio-ssh fork; it is listed so the app can import NIOSSH directly,
+    // with the same range Citadel 0.12.1 declares.
+    .package(url: "https://github.com/orlandos-nl/Citadel", exact: "0.12.1"),
+    .package(url: "https://github.com/Wellz26/swift-nio-ssh.git", "0.3.4"..<"0.4.0"),
+    .package(url: "https://github.com/apple/swift-nio.git", from: "2.81.0"),
   ]
 )

@@ -164,6 +164,9 @@ private struct SettingsSidebarView: View {
       Label("Global Scripts", systemImage: "terminal")
         .appFont(.body)
         .tag(SettingsSection.scripts)
+      Label("Remote Access", systemImage: "iphone.gen3.radiowaves.left.and.right")
+        .appFont(.body)
+        .tag(SettingsSection.remote)
       Label("License", systemImage: "key")
         .appFont(.body)
         .tag(SettingsSection.license)
@@ -239,6 +242,8 @@ private struct SettingsDetailView: View {
     case .scripts:
       GlobalScriptsSettingsView(store: settingsStore)
         .navigationTitle("Global Scripts")
+    case .remote:
+      RemoteSettingsView()
     case .repository:
       if let repository = selectedRepositorySummary {
         if let repositorySettingsStore = settingsStore.scope(
