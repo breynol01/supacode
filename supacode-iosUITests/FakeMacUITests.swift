@@ -263,6 +263,37 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(app.navigationBars["feature-x"].waitForExistence(timeout: 5), "Done should land on the tab list")
   }
 
+  /// Drafts the session made: unsent first with the recipient and opening
+  /// line, sent ones checked off. With Safari chosen, a tap opens Safari.
+  func testDraftsShowAndOpenInTheChosenPlace() {
+    app.terminate()
+    app.launchArguments = ["-supacode-uitest-fake", "-emailDraftOpenIn", "safari"]
+    app.launch()
+    app.staticTexts["feature-x"].tap()
+    XCTAssertTrue(app.staticTexts["Pick a color for the theme"].waitForExistence(timeout: 10), "chat never loaded")
+    app.staticTexts["Pick a color for the theme"].swipeLeft()
+    let draft = app.buttons["Re: Theme colors"]
+    XCTAssertTrue(draft.waitForExistence(timeout: 10), "draft row missing")
+    XCTAssertTrue(app.staticTexts["Unsent"].exists, "unsent pill missing")
+    XCTAssertTrue(app.staticTexts["To: paula@example.com"].exists, "recipient missing")
+    XCTAssertTrue(app.staticTexts["Hi Paula, the new colors are in."].exists, "snippet missing")
+    XCTAssertTrue(app.buttons["Release notes"].exists, "sent draft missing")
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sent'")).firstMatch.exists, "sent state missing")
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "side-panel-drafts"
+    shot.lifetime = .keepAlways
+    add(shot)
+    draft.tap()
+    let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+    XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 15), "Safari never opened the draft")
+    let opened = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    opened.name = "draft-in-safari"
+    opened.lifetime = .keepAlways
+    add(opened)
+    safari.terminate()
+  }
+
   /// The chat's Panel button opens the shared Claude panel. A tick waits
   /// while Claude is asking something, then lands once it's answered.
   func testPanelButtonOpensTheClaudePanelAndTicks() {
@@ -348,9 +379,13 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertEqual(running.value as? String, "Running")
     attachScreenshot("langgraph-graph")
     scanner.tap()
-    let timeInNode = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Time in node")).firstMatch
+    let timeInNode = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Time in node")
+    ).firstMatch
     XCTAssertTrue(timeInNode.waitForExistence(timeout: 5), "node summary never opened")
-    let openInLangSmith = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Open in LangSmith")).firstMatch
+    let openInLangSmith = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label == %@", "Open in LangSmith")
+    ).firstMatch
     XCTAssertTrue(openInLangSmith.exists)
     attachScreenshot("langgraph-node-summary")
   }
