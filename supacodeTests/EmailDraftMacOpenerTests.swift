@@ -1,4 +1,5 @@
 import Foundation
+import SupacodeUI
 import Testing
 
 @testable import supacode

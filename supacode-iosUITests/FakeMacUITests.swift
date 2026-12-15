@@ -302,13 +302,15 @@ final class FakeMacUITests: XCTestCase {
     app.buttons["side-panel-toggle"].tap()
     let item = app.descendants(matching: .any)["side-human-h1"]
     XCTAssertTrue(item.waitForExistence(timeout: 10), "panel never opened")
-    XCTAssertTrue(app.staticTexts["Picking a color"].exists, "in-progress task missing")
-    // At half height the drawer sits under the Jira section and the pinned footer: open the sheet fully.
+    // At half height Tasks and the drawer sit under the Jira and Drafts sections: open the sheet fully.
     let grabber = app.buttons["Sheet Grabber"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     grabber.press(forDuration: 0.1, thenDragTo: grabber.withOffset(CGVector(dx: 0, dy: -350)))
+    XCTAssertTrue(app.staticTexts["Picking a color"].waitForExistence(timeout: 5), "in-progress task missing")
     // Files changed is a drawer, closed until tapped; context is pinned below the list.
     XCTAssertTrue(app.staticTexts["1 file changed"].waitForExistence(timeout: 5), "files drawer missing")
     XCTAssertFalse(app.staticTexts["Theme.swift"].exists, "files drawer should start closed")
+    // The drawer sits low in the list, under the pinned footer: scroll it clear before tapping.
+    app.staticTexts["Picking a color"].swipeUp(velocity: .slow)
     app.buttons["side-files"].tap()
     XCTAssertTrue(app.staticTexts["Theme.swift"].waitForExistence(timeout: 5), "files drawer didn't open")
     XCTAssertTrue(app.staticTexts["90k / 200k"].exists, "context footer missing")
@@ -327,7 +329,11 @@ final class FakeMacUITests: XCTestCase {
     blue.tap()
     XCTAssertTrue(app.staticTexts["You picked Blue"].waitForExistence(timeout: 10))
     app.buttons["side-panel-toggle"].tap()
-    XCTAssertTrue(item.waitForExistence(timeout: 10), "panel never reopened")
+    XCTAssertTrue(app.buttons["Sheet Grabber"].waitForExistence(timeout: 10), "panel never reopened")
+    // It reopens at half height, with Your move below Jira and Drafts: open it fully again.
+    let regrab = app.buttons["Sheet Grabber"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    regrab.press(forDuration: 0.1, thenDragTo: regrab.withOffset(CGVector(dx: 0, dy: -350)))
+    XCTAssertTrue(item.waitForExistence(timeout: 10), "Your move item missing after reopening")
     item.tap()
     XCTAssertTrue(waitForNonExistence(item, timeout: 15), "item stayed open after the tick")
   }
