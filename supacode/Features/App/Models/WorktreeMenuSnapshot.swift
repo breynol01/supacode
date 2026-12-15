@@ -127,7 +127,8 @@ extension AppFeature.Action {
     // change that DOES affect a snapshot input flows back through a separate
     // `.terminalEvent.notificationIndicatorChanged` (counted above) or a
     // `.repositories` cache invalidation (the cacheInvalidations gate above).
-    case .agentPresence, .terminals, .commandPalette, .updates, .license, .claudePanel, .claudePanelSurfaceChanged:
+    case .agentPresence, .terminals, .commandPalette, .updates, .license, .claudePanel, .claudePanelSurfaceChanged,
+      .langGraphRuns, .langGraphScopeRequested:
       return false
     // Lifecycle / UI / effect-dispatch actions never write snapshot inputs
     // directly; any downstream mutation flows back through a classified arm.
