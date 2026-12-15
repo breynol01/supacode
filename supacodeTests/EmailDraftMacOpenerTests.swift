@@ -42,7 +42,7 @@ struct EmailDraftMacOpenerTests {
     let targets = EmailDraftMacOpener.targets(profiles: EmailDraftMacOpener.profiles(localState: localState))
     #expect(
       targets.map(\.title) == [
-        "Chrome (work.example)", "Chrome (Personal)", "Chrome (Profile 3)", "Default Browser",
+        "Chrome (Personal)", "Chrome (Profile 3)", "Chrome (work.example)", "Default Browser",
       ])
   }
 
