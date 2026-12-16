@@ -32,7 +32,8 @@ if grep -q '^- Nothing needs a look.' "$DIGEST"; then
 fi
 
 log "reviewing $DIGEST"
-claude -p "$(cat <<PROMPT
+# A heredoc inside $(...) breaks on apostrophes, so read it into a variable.
+read -r -d '' PROMPT <<PROMPT_END
 You are reviewing yesterday's Supacode activity digest at $DIGEST (the Mac app and the Supacode Remote iOS/iPad app). The repository is $REPO, Benjamin's private-use fork; FORK.md there maps code to fork/* branches.
 
 1. Read the digest. Decide which entries are real defects or friction worth fixing: NEW problems, crashes and unclean exits, slow actions, and actions repeated quickly. Known (not NEW) problems and one-off network blips usually are not.
@@ -41,8 +42,8 @@ You are reviewing yesterday's Supacode activity digest at $DIGEST (the Mac app a
 4. The repository is PUBLIC. Issues must never contain home directory paths, usernames, hostnames, repository or worktree or branch names from the digest, client or company names, email addresses, or prompt text. Describe them generically ("a worktree", "a repository path").
 5. Do not change any code, branches or files except writing the summary below. File at most 5 issues.
 6. Write a bullet-only summary to $SUMMARY: one bullet per issue filed or commented (with its full URL), then one bullet per item you chose to skip and why. No narrative.
-PROMPT
-)" --permission-mode bypassPermissions 2>&1
+PROMPT_END
+claude -p "$PROMPT" --permission-mode bypassPermissions 2>&1
 log "claude exited $?"
 
 if [ -s "$SUMMARY" ]; then
