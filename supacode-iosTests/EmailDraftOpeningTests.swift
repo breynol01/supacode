@@ -19,6 +19,14 @@ struct EmailDraftOpeningTests {
     for target in EmailDraftOpenTarget.allCases {
       #expect(EmailDraftOpenTarget(rawValue: target.target.id) == target)
     }
-    #expect(EmailDraftOpenTarget.allCases.first == .gmail)
+    #expect(EmailDraftOpenTarget.allCases.first == .safari)
+  }
+
+  @Test func browsersOpenMobileGmailDraftsForTheAccount() {
+    #expect(
+      EmailDraftOpenTarget.draftsURL(account: "a@b.c").absoluteString
+        == "https://mail.google.com/mail/mu/mp/?authuser=a@b.c#tl/Drafts")
+    #expect(
+      EmailDraftOpenTarget.draftsURL(account: nil).absoluteString == "https://mail.google.com/mail/mu/mp/#tl/Drafts")
   }
 }

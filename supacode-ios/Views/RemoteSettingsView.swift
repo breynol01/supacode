@@ -77,7 +77,7 @@ struct RemoteSettingsView: View {
           Text("Email Drafts")
         } footer: {
           Text(
-            "Where a draft in the Claude panel opens. Without the Gmail app, Gmail opens in the in-app browser. Press and hold a draft to pick another place; the pick is kept."
+            "Where a draft in the Claude panel opens. On iPhone, Gmail can't open one draft: Safari and the in-app browser open your Drafts folder, newest on top; the Gmail app opens its inbox. Press and hold a draft to pick another place; the pick is kept."
           )
         }
 
