@@ -179,6 +179,9 @@ struct ActivityDigestTests {
     let events = [Self.event("worktree_pinned", Self.at(50)), Self.event("app_quit", Self.at(1))]
     let digest = ActivityDigest(events: events, reports: reports, window: Self.window)
     #expect(digest.reports.map(\.kind) == ["unclean-exit"])
+    let unclean = ActivityEvent(
+      timestamp: Self.at(4), source: "iPhone-1", event: "unclean_exit", level: .warning, outcome: .failed)
+    #expect(ActivityDigest(events: [unclean], reports: [], window: Self.window).problems.isEmpty)
     #expect(digest.quiet == ["worktree_pinned"])
     #expect(!digest.isQuiet)
   }

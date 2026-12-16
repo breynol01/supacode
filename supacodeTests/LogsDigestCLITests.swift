@@ -41,7 +41,7 @@ struct LogsDigestCLITests {
     #expect(output.contains("- 6 events from iPhone-TEST01, mac"))
     #expect(output.contains("NEW error ×1 [sig:"))
     #expect(output.contains("[Git] fetch failed for <path> (mac;"))
-    #expect(output.contains("- unclean-exit on iPhone-TEST01"))
+    #expect(output.contains("- unclean-exit ×1 on iPhone-TEST01, latest"))
     #expect(output.contains("- chat_send ×4 within 30 s on iPhone-TEST01"))
 
     let bad = try await Self.cli(["logs", "digest", "--since", "yesterday"], [:])

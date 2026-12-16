@@ -133,8 +133,11 @@ public struct ActivityDigest: Equatable, Sendable {
     problems.isEmpty && reports.isEmpty && slow.isEmpty && storms.isEmpty
   }
 
+  /// Events the reports section already covers.
+  static let reportedElsewhere: Set<String> = ["unclean_exit"]
+
   private static func isProblem(_ event: ActivityEvent) -> Bool {
-    event.level >= .warning || event.outcome == .failed
+    !reportedElsewhere.contains(event.event) && (event.level >= .warning || event.outcome == .failed)
   }
 
   /// What a problem is, with the parts that vary masked.
@@ -299,8 +302,13 @@ public struct ActivityDigest: Equatable, Sendable {
     if !reports.isEmpty {
       lines.append("")
       lines.append("## Crashes and unclean exits")
-      for report in reports {
-        lines.append("- \(report.kind) on \(report.source) at \(report.modified.formatted(time)): \(report.name)")
+      // One line per device and kind; a day of reinstalls can leave dozens.
+      var groups: [String: [Report]] = [:]
+      for report in reports { groups["\(report.source)|\(report.kind)", default: []].append(report) }
+      for group in groups.values.sorted(by: { ($0.last?.modified ?? .distantPast) > ($1.last?.modified ?? .distantPast) }) {
+        guard let latest = group.last else { continue }
+        lines.append(
+          "- \(latest.kind) ×\(group.count) on \(latest.source), latest \(latest.modified.formatted(time)): \(latest.name)")
       }
     }
 
