@@ -67,7 +67,12 @@ extension DiagnosticsShipper: DependencyKey {
         (try? Data(contentsOf: url)).map { Item(name: url.lastPathComponent, data: $0, localURL: url) }
       }
       // One rolling copy on the Mac, replaced on every upload.
+      // Fork (activity log): today's and yesterday's events, also replaced each time.
+      let activity = DiagnosticsStore.recentActivityFiles().compactMap { url in
+        (try? Data(contentsOf: url)).map { Item(name: url.lastPathComponent, data: $0, localURL: nil) }
+      }
       return pending + [Item(name: "breadcrumbs.log", data: DiagnosticsStore.breadcrumbs(), localURL: nil)]
+        + activity
     },
     delivered: { item in
       if let url = item.localURL { DiagnosticsStore.removePending(url) }

@@ -910,6 +910,10 @@ struct RepositoriesFeature {
         // `runningScripts` reconciles from the terminal's row projection
         // (sole populator), so completion here only surfaces failures.
         guard let exitCode, exitCode != 0 else { return .none }
+        analyticsClient.capture(  // Fork (activity log)
+          "script_failed",
+          ["outcome": "failed", "kind": Self.activityKind(kind), "exit_code": exitCode]
+        )
         state.alert = blockingScriptFailureAlert(
           kind: kind,
           exitCode: exitCode,
@@ -1080,8 +1084,13 @@ struct RepositoriesFeature {
         }
         return .merge(effects)
 
-      case .archiveWorktreeApplied, .archiveWorktreeApplyFailed:
+      case .archiveWorktreeApplied:
         // Outbound completion signals; `AppFeature` resolves the CLI ack. No local state change.
+        analyticsClient.capture("worktree_archived", ["outcome": "ok"])  // Fork (activity log)
+        return .none
+
+      case .archiveWorktreeApplyFailed:
+        analyticsClient.capture("worktree_archived", ["outcome": "failed"])  // Fork (activity log)
         return .none
 
       case .unarchiveWorktree(let worktreeID):
@@ -1637,6 +1646,7 @@ struct RepositoriesFeature {
         return .none
 
       case .deleteWorktreeFailed(let message, let worktreeID):
+        analyticsClient.capture("worktree_deleted", ["outcome": "failed", "message": message])  // Fork (activity log)
         state.alert = messageAlert(title: "Unable to delete worktree", message: message)
         guard state.sidebarItems[id: worktreeID]?.lifecycle == .deleting else { return .none }
         return state.setRowLifecycleEffect(worktreeID, .idle)
@@ -2876,6 +2886,9 @@ struct RepositoriesFeature {
               branchAtQueryTime: branchSnapshot[worktreeID],
             )
           )
+          if !previousMerged, nextMerged {  // Fork (activity log)
+            analyticsClient.capture("pull_request_merged", ["merged_action": "\(resolvedMergedAction)"])
+          }
           let mergedLifecycle = state.sidebarItems[id: worktreeID]?.lifecycle ?? .idle
           // Don't let a stale merge on a reused branch name auto-close a freshly recreated worktree (#794).
           if resolvedMergedAction != .ignore,
@@ -4750,6 +4763,10 @@ struct RepositoriesFeature {
         if !wasCancelled {
           state.alert = messageAlert(title: title, message: message)
         }
+        analyticsClient.capture(  // Fork (activity log)
+          "worktree_created",
+          ["outcome": wasCancelled ? "cancelled" : "failed", "message": "\(title): \(message)"]
+        )
         let selectedWorktree = state.worktree(for: state.selectedWorktreeID)
         let selectionChanged = state.hasSelectionChanged(
           previousSelectionID: previousSelection,
@@ -7426,5 +7443,17 @@ extension String {
   /// Returns the remote name if this ref starts with `<remote>/`, matched against known remotes.
   fileprivate nonisolated func matchingRemote(from remotes: [String]) -> String? {
     GitReferenceQueries.remotePrefixMatch(ref: self, remoteNames: remotes)?.remote
+  }
+}
+
+// Fork (activity log)
+extension RepositoriesFeature {
+  /// `archive`, `delete`, or the script definition's kind, for activity events.
+  static func activityKind(_ kind: BlockingScriptKind) -> String {
+    switch kind {
+    case .script(let definition): definition.kind.rawValue
+    case .archive: "archive"
+    case .delete: "delete"
+    }
   }
 }

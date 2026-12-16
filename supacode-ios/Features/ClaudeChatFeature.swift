@@ -153,6 +153,7 @@ struct ClaudeChatFeature {
   @Dependency(\.remoteClient) var remoteClient
   @Dependency(\.attachmentClient) var attachmentClient
   @Dependency(\.continuousClock) var clock
+  @Dependency(\.activityRecorder) var activityRecorder  // Fork (activity log)
 
   static let pollInterval: Duration = .milliseconds(1500)
 
@@ -250,6 +251,7 @@ struct ClaudeChatFeature {
           // Only a picked free-text choice takes typed input; it answers the
           // prompt rather than starting a turn, so no optimistic bubble.
           guard state.freeTextChoice != nil, !text.isEmpty else { return .none }
+          activityRecorder("choice_answered", attributes: ["kind": "free_text"])
           state.draft = ""
           state.freeTextChoice = nil
           state.isShowingPlan = false
@@ -262,6 +264,7 @@ struct ClaudeChatFeature {
           return upload(state)
         }
         guard !text.isEmpty else { return .none }
+        activityRecorder("chat_send", attributes: ["attachments": "0"])
         state.draft = ""
         state.pendingPrompt = text
         return input(state, state.host.commands.claudeInput(surfaceID: state.surfaceID, text: text), prompt: text)
@@ -312,6 +315,7 @@ struct ClaudeChatFeature {
         return .none
 
       case .uploadFailed(let id, let message):
+        activityRecorder("upload", outcome: .failed, message: message)
         // The draft and its chips stay, ready for another try.
         state.isUploading = false
         state.outgoing[id: id]?.progress = nil
@@ -323,6 +327,8 @@ struct ClaudeChatFeature {
         state.isUploading = false
         let paths = state.outgoing.compactMap(\.remotePath)
         guard paths.count == state.outgoing.count else { return .none }
+        activityRecorder("upload", outcome: .ok, attributes: ["files": "\(paths.count)"])
+        activityRecorder("chat_send", attributes: ["attachments": "\(paths.count)"])
         let prompt = RemoteUpload.prompt(text: state.draft, paths: paths)
         state.draft = ""
         state.outgoing = []
@@ -333,6 +339,7 @@ struct ClaudeChatFeature {
         return .send(.poll)
 
       case .inputFinished(let prompt, .failure(let error)):
+        activityRecorder("chat_input", outcome: .failed, message: error.localizedDescription)
         state.error = error.localizedDescription
         if let prompt, state.pendingPrompt == prompt {
           state.pendingPrompt = nil
@@ -360,6 +367,7 @@ struct ClaudeChatFeature {
           state.pendingToggles[number] = State.PendingToggle(isChecked: !checked)
           return .send(.keyTapped(key))
         }
+        activityRecorder("choice_answered", attributes: ["kind": "choice"])
         // Optimistically clear the card; the next poll shows what's really there.
         state.screen.choices = []
         state.screen.prompt = nil
@@ -368,6 +376,7 @@ struct ClaudeChatFeature {
 
       case .multiSelectSubmitTapped:
         guard state.screen.isMultiSelect, !state.isSubmittingMultiSelect else { return .none }
+        activityRecorder("choice_answered", attributes: ["kind": "multi_select"])
         // → opens Claude's "Review your answers" page, which replaces this
         // card (Submit answers / Cancel) on a later poll. Until then the card
         // stays, disabled, rather than vanishing and popping back.
@@ -408,6 +417,7 @@ struct ClaudeChatFeature {
 
       case .modeSwitchFinished(let target, let reached):
         state.isSwitchingMode = false
+        activityRecorder("mode_switch", outcome: reached ? .ok : .failed, attributes: ["mode": "\(target)"])
         if !reached { state.error = "Couldn't switch to \(target.label). Try again, or use the terminal." }
         return .send(.poll)
 
@@ -447,6 +457,7 @@ struct ClaudeChatFeature {
         case .success(let url):
           if let attachment = state.attachments[id: id] { state.viewer = AttachmentViewer(attachment: attachment, url: url) }
         case .failure(let error):
+          activityRecorder("attachment_open", outcome: .failed, message: error.localizedDescription)
           state.error = "Couldn't open the file: \(error.localizedDescription)"
         }
         return .none

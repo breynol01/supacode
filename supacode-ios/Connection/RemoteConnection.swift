@@ -65,6 +65,13 @@ actor RemoteConnection {
     return connected.client
   }
 
+  /// Fork (activity log): the leading words of a command line, up to the
+  /// first option, so a log never holds the text typed into a tab.
+  static func commandSummary(_ command: String) -> String {
+    command.split(separator: " ").prefix(6).prefix { !$0.hasPrefix("'-") && !$0.hasPrefix("-") }
+      .joined(separator: " ")
+  }
+
   /// Tries each candidate address in order.
   private static func connect(_ config: HostConfig) async throws -> Connected {
     let identity = try SSHIdentity.loadOrCreate()
@@ -75,17 +82,23 @@ actor RemoteConnection {
         "ssh", "dialing \(host):\(config.port) as \(config.username) (\(identity.kind.rawValue) key)")
       do {
         let newClient = try await dial(host: host, config: config, identity: identity)
-        DiagnosticsStore.log("ssh", "connected to \(host) in \(started.duration(to: .now))")
+        let elapsed = started.duration(to: .now)
+        DiagnosticsStore.log("ssh", "connected to \(host) in \(elapsed)")
+        DiagnosticsStore.event("connect", outcome: .ok, duration: elapsed, attributes: ["host": host])
         return Connected(client: newClient, host: host)
       } catch SSHClientError.allAuthenticationOptionsFailed {
-        DiagnosticsStore.log("ssh", "\(host) rejected this device's key")
+        DiagnosticsStore.log("ssh", "\(host) rejected this device's key", level: .error)
+        DiagnosticsStore.event("connect", outcome: .failed, message: "key rejected", attributes: ["host": host])
         // Also what sshd's StrictModes produces when the home folder or ~/.ssh is
         // writable by others: the key is listed but sshd won't read the file.
         throw RemoteConnectionError.authenticationRejected
       } catch {
         // The Mac answered and refused (pin mismatch, cancelled): say so, don't
         // quietly try another address.
-        DiagnosticsStore.log("ssh", "\(host) failed after \(started.duration(to: .now)): \(String(describing: error))")
+        let elapsed = started.duration(to: .now)
+        DiagnosticsStore.log("ssh", "\(host) failed after \(elapsed): \(String(describing: error))", level: .warning)
+        DiagnosticsStore.event(
+          "connect", outcome: .failed, duration: elapsed, message: String(describing: error), attributes: ["host": host])
         guard shouldTryNextHost(after: error) else { throw error }
         primaryError = primaryError ?? error
       }
@@ -143,7 +156,8 @@ actor RemoteConnection {
       failure = failure ?? error.exitCode
     }
     if let failure {
-      DiagnosticsStore.log("ssh", "command exited \(failure): \(command.prefix(120))")
+      // The command words only: arguments can carry a typed prompt.
+      DiagnosticsStore.log("ssh", "command exited \(failure): \(Self.commandSummary(command))", level: .warning)
       let message = String(decoding: stderr, as: UTF8.self)
         .trimmingCharacters(in: .whitespacesAndNewlines)
         .replacingOccurrences(of: "Error: ", with: "")

@@ -17,6 +17,7 @@ struct SupacodeCLI: ParsableCommand {
       SettingsCommand.self,
       SocketCommand.self,
       RemoteCommand.self,
+      LogsCommand.self,  // Fork (activity log)
     ],
     defaultSubcommand: OpenCommand.self
   )
