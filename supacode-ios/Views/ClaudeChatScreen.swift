@@ -262,7 +262,6 @@ struct ClaudeChatContent: View {
       } label: {
         Pill(title: "Stop", systemImage: "stop.fill", tint: .red)
       }
-      .buttonStyle(.plain)
       .accessibilityIdentifier("pill-stop")
     }
   }
