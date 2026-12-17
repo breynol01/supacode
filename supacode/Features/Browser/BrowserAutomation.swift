@@ -153,6 +153,19 @@ nonisolated enum BrowserAutomation {
     return url
   }
 
+  /// PNG bytes for a page snapshot. A WKWebView snapshot isn't backed by a
+  /// bitmap rep, so `tiffRepresentation` can come back nil; render through its
+  /// CGImage first and fall back to the TIFF path.
+  static func pngData(from image: NSImage) -> Data? {
+    if let cgImage = image.cgImage(forProposedRect: nil, context: nil, hints: nil) {
+      let rep = NSBitmapImageRep(cgImage: cgImage)
+      rep.size = image.size
+      if let png = rep.representation(using: .png, properties: [:]) { return png }
+    }
+    guard let tiff = image.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) else { return nil }
+    return rep.representation(using: .png, properties: [:])
+  }
+
   /// A script result as JSON text; `undefined` and `null` both become `null`.
   static func encodeResult(_ value: Any?) throws -> String {
     guard let value else { return "null" }
@@ -305,9 +318,7 @@ enum BrowserQueryHandler {
 
     case BrowserAutomation.Query.screenshot:
       let image = try await webView.takeSnapshot(configuration: nil)
-      guard let tiff = image.tiffRepresentation,
-        let bitmap = NSBitmapImageRep(data: tiff),
-        let png = bitmap.representation(using: .png, properties: [:])
+      guard let png = BrowserAutomation.pngData(from: image)
       else { throw BrowserAutomation.Failure.screenshotFailed }
       var payload = info(for: target, webView: webView)
       payload["png"] = png.base64EncodedString()

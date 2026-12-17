@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import IdentifiedCollections
 import Testing
@@ -211,5 +212,23 @@ struct BrowserAutomationTests {
     #expect(BrowserAutomation.Failure.paneNotFound("abc").message.contains("this worktree"))
     #expect(BrowserAutomation.Failure.ambiguousPane(count: 3).message.contains("3 browser panes"))
     #expect(BrowserAutomation.Failure.evaluateDisabled.message.contains(BrowserAutomation.allowEvaluateKey))
+  }
+
+  @Test func pngDataRendersACGImageBackedSnapshot() throws {
+    let context = try #require(
+      CGContext(
+        data: nil, width: 4, height: 3, bitsPerComponent: 8, bytesPerRow: 0,
+        space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+    context.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+    context.fill(CGRect(x: 0, y: 0, width: 4, height: 3))
+    let image = NSImage(cgImage: try #require(context.makeImage()), size: NSSize(width: 4, height: 3))
+    let png = try #require(BrowserAutomation.pngData(from: image))
+    #expect(png.prefix(8) == Data([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]))
+    let decoded = try #require(NSBitmapImageRep(data: png))
+    #expect(decoded.pixelsWide == 4 && decoded.pixelsHigh == 3)
+  }
+
+  @Test func pngDataIsNilForAnEmptyImage() {
+    #expect(BrowserAutomation.pngData(from: NSImage()) == nil)
   }
 }
