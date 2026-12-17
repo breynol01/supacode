@@ -1,4 +1,5 @@
 import ComposableArchitecture
+import SupacodeFeatures
 import SupacodeRemoteKit
 import SupacodeUI
 import SwiftUI
@@ -38,6 +39,10 @@ struct RemoteRootView: View {
     .sheet(item: $store.scope(state: \.destination?.settings, action: \.destination.settings)) { settingsStore in
       RemoteSettingsView(store: settingsStore)
     }
+    .sheet(item: $store.scope(state: \.destination?.langGraphRuns, action: \.destination.langGraphRuns)) { runsStore in
+      LangGraphRunsView(store: runsStore, onClose: { store.send(.destination(.dismiss)) })
+        .presentationSizing(.page)
+    }
     .sheet(item: $store.scope(state: \.destination?.newWorktree, action: \.destination.newWorktree)) {
       newWorktreeStore in
       NewWorktreeView(store: newWorktreeStore)
@@ -68,6 +73,11 @@ struct RepositoryListView: View {
     // Under the title rather than a floating bottom bar, which covered rows.
     .navigationSubtitle(updatedSubtitle)
     .toolbar {
+      ToolbarItem(placement: .topBarTrailing) {
+        Button("LangGraph Runs", systemImage: "point.3.connected.trianglepath.dotted") { store.send(.runsTapped) }
+          .help("Live LangGraph runs from LangSmith")
+          .accessibilityIdentifier("langgraph-runs")
+      }
       ToolbarItem(placement: .topBarTrailing) {
         Button("Settings", systemImage: "gearshape") { store.send(.settingsTapped) }
           .help("Host, SSH key and notifications")
