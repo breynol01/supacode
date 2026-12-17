@@ -18,7 +18,9 @@ enum Deeplink: Equatable, Sendable {
     worktreeName: String?,
     worktreePath: String?,
     background: Bool = false,
-    pin: Bool = false
+    pin: Bool = false,
+    /// Fork (quick worktree): random name without the branch-name prompt.
+    random: Bool = false
   )
   case settings(section: DeeplinkSettingsSection?)
   case settingsRepo(repositoryID: Repository.ID)

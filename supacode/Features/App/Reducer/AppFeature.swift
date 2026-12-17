@@ -2554,14 +2554,15 @@ struct AppFeature {
       let worktreeName,
       let worktreePath,
       let background,
-      let pin
+      let pin,
+      let random
     ):
       return handleRepoWorktreeNewDeeplink(
         repositoryID: repositoryID, branch: branch, baseRef: baseRef,
         upstream: WorktreeUpstreamPreference(deeplinkValue: upstream), fetchOrigin: fetchOrigin,
         worktreeName: worktreeName, worktreePath: worktreePath,
         responseFD: responseFD, timeoutSeconds: timeoutSeconds, state: &state,
-        background: background, pin: pin)
+        background: background, pin: pin, random: random)
     case .settings(let section):
       return handleSettingsDeeplink(section: section)
     case .settingsRepo(let repositoryID):
@@ -2599,7 +2600,8 @@ struct AppFeature {
     timeoutSeconds: Int = defaultCommandTimeoutSeconds,
     state: inout State,
     background: Bool = false,
-    pin: Bool = false
+    pin: Bool = false,
+    random: Bool = false
   ) -> Effect<Action> {
     guard let repository = state.repositories.repositories[id: repositoryID] else {
       deeplinkLogger.warning("Repository not found: \(repositoryID)")
@@ -2641,6 +2643,33 @@ struct AppFeature {
     let completionMatch: CompletionMatch? = pendingID.map {
       .worktreeNew(pendingID: $0, worktreeID: nil)
     }
+    let placement = WorktreePlacementOverride(
+      name: worktreeName?.isEmpty == true ? nil : worktreeName,
+      path: worktreePath?.isEmpty == true ? nil : worktreePath
+    )
+    // Fork (quick worktree): `random` names it straight away, so a caller with
+    // no one at the Mac (Supacode Remote's one-tap "+") never parks on the
+    // branch-name prompt that `promptForWorktreeCreation` would show.
+    if random, branch == nil {
+      return awaitingCompletion(
+        .send(
+          .repositories(
+            .createWorktreeInRepository(
+              repositoryID: repositoryID,
+              nameSource: .random,
+              baseRefSource: baseRef.map { .explicit($0) } ?? .repositorySetting,
+              upstream: upstream,
+              fetchOrigin: fetchOrigin,
+              placement: placement,
+              pendingID: pendingID,
+              background: background,
+              pin: pin,
+            )
+          )
+        ),
+        match: completionMatch,
+        responseFD: responseFD, timeoutSeconds: timeoutSeconds, state: &state)
+    }
     guard let branch else {
       return awaitingCompletion(
         .send(
@@ -2653,10 +2682,6 @@ struct AppFeature {
         match: completionMatch,
         responseFD: responseFD, timeoutSeconds: timeoutSeconds, state: &state)
     }
-    let placement = WorktreePlacementOverride(
-      name: worktreeName?.isEmpty == true ? nil : worktreeName,
-      path: worktreePath?.isEmpty == true ? nil : worktreePath
-    )
     return awaitingCompletion(
       .send(
         .repositories(
