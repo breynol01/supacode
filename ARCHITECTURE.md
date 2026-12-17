@@ -30,6 +30,14 @@ How the fork's features plug into upstream Supacode. For upstream's own architec
     - `scripts/browser-bridge/diagnose.sh <host>` shows the trace next to Chrome's and the pane's cookies.
     - `scripts/browser-bridge/run-harness.sh` drives real Chrome against a local fake site; `run-harness.sh popup <url>` traces a real site's popup redirects.
 
+## Agent browser access (`fork/browser-agent-access`, stacked on `fork/obsidian-open`)
+The agent in a worktree's terminal reads and drives that worktree's browser panes. Design and security scope: `docs/design/agent-browser-access.md`.
+- **CLI:** `supacode browser list | info | text | snapshot | navigate | screenshot | eval`. `supacode mcp` serves the same operations as a stdio MCP server; both go through `BrowserClient` (`supacode-cli/Transport/`).
+- **Mac queries** (`Features/Browser/BrowserAutomation.swift`), hooked in from `supacodeApp.handleQuery`:
+  - `BrowserAutomation` (pure): the caller's `SUPACODE_SURFACE_ID` resolves to the worktree whose layout holds it, and panes resolve only inside that layout. `-w` is the explicit override.
+  - `BrowserQueryHandler`: runs the request on the pane's `WKWebView` (`ContentRuntime` → `BrowserContent.automationWebView`). Nothing is added to `LayoutFeature`.
+- **Eval gate:** `browserEvaluate` is refused unless `browserAutomationAllowEvaluate` is set in the app's defaults.
+
 ## Obsidian notes (`fork/obsidian-open`, stacked on `fork/link-routing`)
 - Obsidian is an `OpenWorktreeAction` (opened via `obsidian://open?path=` so the right vault and note activate). `ObsidianVaultClient` finds a file's vault in Obsidian's own registry, so git worktrees of a vault (unknown to Obsidian) keep the normal open chain.
 - The routing is a step inside link-routing's `AppFeature.openFileWithHook`, so it covers file-inspector double-clicks and terminal cmd-clicks alike. Precedence:
@@ -71,6 +79,8 @@ Supacode Remote, an iPhone/iPad app, drives the Mac over SSH. Setup: `docs/remot
 - **Push:** `RemotePushClient` (`supacode/Clients/RemotePush/`), a dependency with a no-op `testValue`.
   - Fed by two call sites in `AppFeature`: the `agentPresence(.delegate(.surfacesChanged))` merge and `terminalEvent(.notificationReceived)`. Helpers in `AppFeature+RemotePush.swift`.
   - `RemotePushTracker` turns per-surface edges into pushes (awaiting input, busy→idle, error), deduped per surface within 20s.
+  - **Actionable pushes** (issue #74): with `RemoteSettings.actionablePush`, an awaiting-input push for a Claude tab carries a `RemotePushPrompt` (`RemotePushPayload.prompt`). `RemotePushPromptReader` gets it by running the bundled CLI (`supacode remote claude`) and parsing the screen with `ClaudeScreen`, the same path the phone uses. `APNsRequestBuilder` sets `aps.category` from `RemotePushCategory.identifier(for:)`. The send slot is claimed before the read, so the 20s dedupe holds.
+  - **Answering** is `PromptActionFeature` (`SupacodeFeatures`, behind `PromptActionClient`): read the live screen, compare `promptID`, then press (`RemotePromptAction.steps(on:kind:)`), with a 20s timeout on the injected clock. The phone registers the fixed categories (`RemotePushCategory.all`) at launch and routes `userNotificationCenter(_:didReceive:)` into the reducer; its live client runs the command lines over SSH and owns Notification Center. A watch only mirrors the phone's notification, so there is no watch target.
   - ES256 token straight to `api(.sandbox).push.apple.com`; `.p8` in the Keychain (`RemotePushKeychain`). Dead tokens dropped.
 - **Settings:** `~/.config/supacode/remote.json` via `@Shared(.remoteSettings)`, not `GlobalSettings`, so upstream's schema is untouched. UI: Settings → Remote Access.
 - **iOS app** (`supacode-ios/`): TCA `RemoteAppFeature` (3s polling, `pendingOpen` for new tabs and push taps), `NewWorktreeFeature`, `RemoteSettingsFeature`; `RemoteConnection` actor (one SSH session, exec channel per command); `SSHIdentity` (Secure Enclave P-256); `HostKeyStore` (TOFU).
@@ -90,7 +100,7 @@ The Mac sidebar and Supacode Remote draw rows from one model, so a row feature b
 ## Remote pager (`fork/remote-pager`, top of the linear stack)
 Supacode Remote opens a worktree's tabs as one swipeable pager instead of a cover per tab.
 
-- **One cover:** `RemoteAppFeature.State.pager` (`WorktreePagerFeature`) replaced the separate terminal and chat covers. Pages are the worktree's `RemoteTab`s in the Mac's pane order. Only the selected page is live (one chat poller, one side-panel poller, or one attached SSH terminal); neighbours draw a placeholder, so Mac panes aren't all resized to the phone. A page's mode: a supported `RemoteTab.view` → side panel; a Claude agent → chat (toolbar toggle to terminal); otherwise terminal. Terminals don't take focus until tapped.
+- **One cover:** `RemoteAppFeature.State.pager` (`WorktreePagerFeature`) replaced the separate terminal and chat covers. Pages are the worktree's `RemoteTab`s in the Mac's pane order. Only the selected page is live (one chat stream, polling as its fallback, one side-panel poller, or one attached SSH terminal); neighbours draw a placeholder, so Mac panes aren't all resized to the phone. A page's mode: a supported `RemoteTab.view` → side panel; a Claude agent → chat (toolbar toggle to terminal); otherwise terminal. Terminals don't take focus until tapped.
 - **One tap:** `selectWorktree` opens the pager directly when the worktree has exactly one Claude tab; Done returns to its tab list.
 - **Published views:** a tab's process may write `~/.supacode/remote-views/<SUPACODE_SURFACE_ID>.json` = `{"kind","source"}` (`RemoteViewDescriptor`). `RemoteViewRegistry` reads the directory once per snapshot (stale sources and non-UUID names skipped) and sets `RemoteTab.view` (protocol revision 3, additive; unknown kinds decode and fall back to the terminal). `supacode remote view --surface <id>` prints the source file. The claude-mods sidebar (≥ 0.10.0) publishes `claude-sidebar` for `/side`; iOS draws it natively (`SidePanelView`, polled every 2s).
 - **Push routing:** a push tap retargets an open pager or replaces it. A pending open that never resolves expires after 15s or two snapshot misses with the banner "That tab is no longer open on your Mac."

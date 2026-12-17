@@ -47,7 +47,8 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **No Mac app code:** the bundled CLI does it all. `remote claude` finds the session through `SUPACODE_SURFACE_ID` in the Claude process environment (sysctl `KERN_PROCARGS2`), never by rebuilding Claude's project folder name. `remote input` writes through `zmx send`, which doesn't take size leadership.
 - **The screen, not the transcript, is the live source** for mode, busy and choice prompts. The transcript's `permission-mode` only updates on the next message. Mode switching presses Shift-Tab until the footer matches; it never assumes the cycle order, which depends on the session's settings.
 - **Prompts** go in as a bracketed paste, then a separate `\r` about 150 ms later. A single write drops the Return.
-- Follow-ups: streaming ([#19](https://github.com/breynol01/supacode/issues/19)); background tabs closing on their own ([#20](https://github.com/breynol01/supacode/issues/20)).
+- **Streaming** ([#19](https://github.com/breynol01/supacode/issues/19)): the chat reads one long-lived `remote claude --follow` exec channel (a JSON frame per change, blank-line heartbeat every 10 s) instead of an exec every 1.5 s. The follower still samples the screen with `zmx history --screen` (4/s while it changes, 1/s idle); zmx has no push. It exits after 5 minutes and the phone starts another, in case a channel the phone dropped never closes on the Mac. Polling stays as the fallback: a failed or silent (30 s) stream polls, and retries streaming every 20 polls.
+- Follow-ups: background tabs closing on their own ([#20](https://github.com/breynol01/supacode/issues/20)).
 
 ## 2026-12-04: Supacode Remote on TestFlight, diagnostics suite
 - **Headless TestFlight:** an App Store Connect API key (App Manager) plus manual App Store signing; no Xcode GUI. `make testflight` checks a build and uploads it. Keys come from the environment, team and bundle from the gitignored `Configurations/RemoteLocal.xcconfig`. Build 2 shipped.
@@ -106,7 +107,53 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - The Share Extension's App Group can only be provisioned with an Apple ID signed into Xcode; the App Store Connect API key (App Manager) fails with "Authentication failed".
 - `sync.sh` now builds outside `~/Documents` (`~/Library/Caches/supacode-fork-sync/`), copies `RemoteLocal.xcconfig` into its checkout, and `install-release.sh` unregisters stray `supacode.app` copies from LaunchServices.
 
+## 2026-12-05: role labels on pinned worktrees
+- https://github.com/breynol01/supacode/issues/1 asked for faster returns to "home base" worktrees. Chosen: a short role label on a pinned worktree (badge on the row, `repo · role` subtitle in the ⌘P switcher). Set in the Customize Appearance sheet.
+- A role belongs to the pin: it is stored as `role` on the `.pinned` item in `sidebar.json` and dropped on unpin or archive.
+- Deferred: a Recents section (⌘P is already MRU-ordered, and `worktreeMRU` is not persisted) and a ⌘⌥1–9 pinned jump (⌃1–9 already selects by sidebar slot).
+- Written in the harness container, which has no Swift toolchain: the change was not compiled or tested there. Run `make build-app` and `make test` on a Mac before it goes into `personal`.
+
+## 2026-12-05: agent browser access
+- Built for https://github.com/breynol01/supacode/issues/3 by the harness on `harness/issue-3`. Design: `docs/design/agent-browser-access.md`.
+- **CLI plus MCP, one path.** `supacode mcp` wraps the same socket queries as `supacode browser …`, following "the CLI is the API".
+- **Scope comes from the caller's surface id**, resolved to a worktree by the app, not from `SUPACODE_WORKTREE_ID` (upstream has deprecated it).
+- **Eval is off by default** because every pane shares one signed-in profile. Enable with `defaults write app.supabit.supacode browserAutomationAllowEvaluate -bool true`.
+- Written in the Linux harness with no Swift toolchain: `make build-app` and `make test` have not been run on it yet.
+- To ship, the work still has to move to a `fork/*` branch listed in `.fork/branches.txt`; a merge into `personal` alone is lost at the next sync.
+
+## 2026-12-06: Claude chat color and formatting
+- **What the Mac shows that the chat dropped** ([#22](https://github.com/breynol01/supacode/issues/22)): Edit/Write diffs, TodoWrite lists, tables, block quotes, nested and numbered lists, rules, colored tool status, and syntax highlighting in code blocks. All but highlighting now render natively.
+- **Diffs:** `remote claude` passes a compact `toolUseResult` (only `structuredPatch`, capped at 400 lines) on the user line that carries the `tool_result`. Until the result lands, and against an older Mac CLI, the phone builds the diff from the call's own `old_string` / `new_string` / `content`, without line numbers.
+- **Markdown:** `ChatMarkdown` (`SupacodeRemoteKit`) splits a reply into blocks; inline syntax still goes through `AttributedString(markdown:)`. The plan sheet uses the same renderer.
+- **Not done:** syntax highlighting. It needs a tokenizer per language; build over buy says no highlighter dependency for it yet.
+
+## 2026-12-11: actionable pushes (answer from the iPhone or the watch), issue #74 phase 1
+- **No watch target yet.** An iPhone notification with actions mirrors to the paired watch, which runs the actions on the phone. Phase 2 (a watchOS app with real option labels, a "Waiting on you" list, multi-select) is still open in [#74](https://github.com/breynol01/supacode/issues/74).
+- **Categories are fixed, so buttons are numbered.** iOS wants categories registered before the push arrives, so a button can't carry an option's label: questions get "1" to "4" plus "Other…", and the body lists "1) Foo · 2) Bar". A plan gets one Approve button per "Yes…" choice on screen (`PLAN_APPROVAL`, `PLAN_APPROVAL_2`…) plus "Reject with feedback".
+- **The push is a hint, the screen is the truth.** `promptID` is an FNV-1a hash of surface, question and every choice on screen. The phone re-reads the screen over SSH and presses only on a match; otherwise "Prompt changed". Buttons require an unlocked device (`.authenticationRequired`).
+- **Kind comes from the screen, not OSC 7501.** The presence record doesn't keep the `blocked` kind. Plan = `isPlanApproval`; permission = first choice starts with "Yes" and a "No" exists; anything else numbered is a question. An `auth` block draws no numbered prompt, so it gets a plain push.
+- **Deny presses Esc; Allow presses the first choice.** "Reject with feedback" and "Other…" press the free-text choice (or the plan's "No, keep planning"), then send the text.
+- **The agent's own notification can win the 20s slot**, so terminal-notification pushes carry the prompt too when one is on screen.
+- **Unverified:** written in the Linux harness without a compiler, Tuist or a device. Run `make build-app`, `make test`, `make build-ios` and `make test-ios` before trusting it. The background-window timing on a real phone is logged (`[prompt-action] round trip took …`) but not yet measured. Hands-on QA: [#75](https://github.com/breynol01/supacode/issues/75).
+
+## 2026-12-16: eleven parked harness PRs landed
+- Eleven `harness/issue-N` PRs had parked against `personal` (PRs 42 to 80). Landed per FORK.md, Overnight harness work:
+  - `fork/tooling`: #50 (sync.sh), #5 (Actions audit doc), and the canon notes below.
+  - `fork/remote-quick-worktree`: #22, #29, #41. Merged forward into `fork/email-drafts` and `fork/activity-log`, which other sessions' worktrees hold.
+  - `fork/activity-log`: #19, #71.
+  - New branches: `fork/browser-agent-access` (#3), `fork/sidebar-roles` (#1), `fork/remote-prompt-actions` (#74).
+  - Not landed: #11. `fork/shared-sidebar` already draws the Mac's own rows on the phone, so it would have been a second layout.
+- None of it had been compiled. Fixes needed before it built and passed:
+  - #1 targeted the Mac-only `TitleView`, which `fork/shared-sidebar` replaced. The role now rides `SidebarRowPresentation.role`.
+  - Lint: a 3-member tuple (#1) and a 129-column line (#3).
+  - #1's tests sent a sheet delegate with no sheet presented.
+  - #19 and #22's CLI tests used `/bin/sleep` as the fake agent.
+  - #71's lone Stop pill ignored taps on iPad.
+- Result on the regenerated `personal`: build-app, lint, test (4,584 cases), build-ios, test-ios (137) and test-ios-ui (23 on iPhone) all pass. On the iPad Air 11-inch simulator #29's focus failure and the image-paste test now pass. `testPanelButtonOpensTheClaudePanelAndTicks` and `testSwipeReachesTheSidePanel` already failed on iPad before this landing.
+
 ## Lessons (non-obvious)
+- macOS hides an Apple platform binary's environment from `KERN_PROCARGS2` and `ps -E`. A test that fakes a `claude` process with `/bin/sleep` is never found by `SUPACODE_SURFACE_ID`; use an ad-hoc signed copy (`codesign --force --sign -`). (2026-12-16)
+- On iPad, `.buttonStyle(.plain)` around an interactive-glass label swallowed XCUITest taps that work on iPhone. Run `make test-ios-ui IOS_SIMULATOR_ID=<ipad>` for layout changes. (2026-12-16)
 - **Claude Code presence:** Claude reports status itself via OSC 7501 (it probes the terminal at startup) and sends `state=clear` when a turn ends. An idle Claude therefore has *no* presence record. Supacode's Claude hooks were retired upstream (#939), so "Install" in Settings writes no hooks. That's by design.
 - **Daemon-hosted sessions:** resuming can leave a session running under Claude's background daemon. It isn't a child of the tab, its `SUPACODE_SURFACE_ID` is stale, and drag-and-drop images into it fail (they work in a fresh tab).
 - **Process probes in tests:** the test host is the live app, so a real system scan leaks actions into unrelated tests ("@Dependency(\.date) … test context"). Probes must be dependencies with an empty `testValue`.

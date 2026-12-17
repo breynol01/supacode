@@ -4,6 +4,7 @@ fork/no-auto-update
 fork/browser-pane
 fork/link-routing
 fork/obsidian-open
+fork/browser-agent-access
 fork/ghostty-renderer-fixes
 fork/hyperlinks-env
 fork/defer-merged-archive
@@ -21,3 +22,5 @@ fork/langgraph-runs
 fork/remote-quick-worktree
 fork/email-drafts
 fork/activity-log
+fork/sidebar-roles
+fork/remote-prompt-actions

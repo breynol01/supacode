@@ -9,6 +9,14 @@ cd "$REPO" || exit 1
 notify() { osascript -e "display notification \"$2\" with title \"Supacode fork\" subtitle \"$1\"" >/dev/null 2>&1; }
 log() { echo "$(date '+%F %T') $*"; }
 
+# Harness PRs (harness/issue-N -> personal) never merge on their own: an agent
+# session lands them on fork/* branches (FORK.md, Overnight harness work).
+parked="$(gh pr list --repo breynol01/supacode --state open --search 'head:harness/' --json number --jq length 2>/dev/null || echo 0)"
+if [ "${parked:-0}" -gt 0 ]; then
+  log "$parked harness PR(s) waiting to land"
+  notify "$parked harness PR(s) to land" "Ask Claude to land the parked supacode harness PRs (FORK.md)."
+fi
+
 git fetch -q upstream --tags || { log "fetch failed"; exit 1; }
 latest="$(git tag -l 'v*' --sort=-v:refname | head -1)"
 if git merge-base --is-ancestor "$latest" personal; then
