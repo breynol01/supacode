@@ -139,7 +139,7 @@ struct RemoteClaudeFollowCLITests {
         AgentHookSocketServer.sendJSONResponse(clientFD: clientFD, payload: attachInfo)
       }
 
-      claude.executableURL = URL(fileURLWithPath: "/bin/sleep")
+      claude.executableURL = FakeClaudeAgent.sleep
       claude.arguments = ["600"]
       claude.environment = ["SUPACODE_SURFACE_ID": surface]
       claude.standardOutput = FileHandle.nullDevice
@@ -258,4 +258,22 @@ struct RemoteClaudeFollowCLITests {
     let message = #"{"id":"m-\#(uuid)","role":"assistant","content":[{"type":"text","text":"Looking."}]}"#
     return #"{"type":"assistant","uuid":"\#(uuid)","message":\#(message)}"#
   }
+}
+
+/// A stand-in `claude` process. The CLI reads a session's surface from the
+/// process environment (`KERN_PROCARGS2`), which macOS hides for Apple platform
+/// binaries such as `/bin/sleep`; an ad-hoc signed copy exposes it.
+private nonisolated enum FakeClaudeAgent {
+  static let sleep: URL = {
+    let url = FileManager.default.temporaryDirectory.appending(path: "supacode-fake-claude-\(UUID().uuidString)")
+    try? FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: url)
+    let sign = Process()
+    sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+    sign.arguments = ["--force", "--sign", "-", url.path(percentEncoded: false)]
+    sign.standardOutput = FileHandle.nullDevice
+    sign.standardError = FileHandle.nullDevice
+    try? sign.run()
+    sign.waitUntilExit()
+    return url
+  }()
 }
