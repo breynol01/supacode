@@ -47,6 +47,7 @@ extension SidebarItemFeature.State {
       subtitle: resolved.subtitle.presentation,
       accent: resolved.accent.presentation,
       tint: customTint?.presentation,
+      role: role,
       isPinned: isPinned,
       isMain: isMainWorktree,
       hostLabel: kind == .folder ? host?.displayAuthority : nil,

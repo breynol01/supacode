@@ -38,6 +38,7 @@ public struct SidebarRowTitle: View, Equatable {
   let subtitle: SidebarRowPresentation.Subtitle
   let accent: SidebarRowPresentation.Accent
   let tint: SidebarRowPresentation.Tint?
+  let role: String?
   let isBusy: Bool
   // `==` ignores @Environment; SwiftUI tracks env changes separately.
   @Environment(\.backgroundProminence) private var backgroundProminence
@@ -48,12 +49,13 @@ public struct SidebarRowTitle: View, Equatable {
     self.subtitle = row.subtitle
     self.accent = row.accent
     self.tint = row.tint
+    self.role = row.role
     self.isBusy = row.isBusy
   }
 
   public static func == (lhs: Self, rhs: Self) -> Bool {
     lhs.title == rhs.title && lhs.subtitle == rhs.subtitle && lhs.accent == rhs.accent
-      && lhs.tint == rhs.tint && lhs.isBusy == rhs.isBusy
+      && lhs.tint == rhs.tint && lhs.role == rhs.role && lhs.isBusy == rhs.isBusy
   }
 
   public var body: some View {
@@ -61,10 +63,22 @@ public struct SidebarRowTitle: View, Equatable {
     let accentStyle = accent.style(emphasized: isEmphasized)
     VStack(alignment: .leading, spacing: 0) {
       let titleText = Text(title).sidebarFont(.body).lineLimit(1)
-      if let tint, !isEmphasized {
-        shimmer.apply(AnyView(titleText.foregroundStyle(tint.color)), isBusy)
-      } else {
-        shimmer.apply(AnyView(titleText), isBusy)
+      HStack(spacing: 4) {
+        if let tint, !isEmphasized {
+          shimmer.apply(AnyView(titleText.foregroundStyle(tint.color)), isBusy)
+        } else {
+          shimmer.apply(AnyView(titleText), isBusy)
+        }
+        if let role {
+          Text(role)
+            .sidebarFont(.footnote)
+            .lineLimit(1)
+            .foregroundStyle(.secondary)
+            .padding(.horizontal, 5)
+            .background(.quaternary, in: .capsule)
+            .help("Role: \(role)")
+            .accessibilityLabel("Role \(role)")
+        }
       }
       switch subtitle {
       case .none:

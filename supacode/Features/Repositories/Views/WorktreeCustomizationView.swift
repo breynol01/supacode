@@ -45,6 +45,17 @@ struct WorktreeCustomizationView: View {
           Text("Worktrees with the same folder are grouped together in this repository's section.")
         }
       }
+      if store.supportsRole {
+        Section {
+          TextField("Role", text: $store.role, prompt: Text("None"))
+            .onSubmit {
+              store.send(.saveButtonTapped)
+            }
+            .help("Label what this pinned worktree is for. Leave empty to remove it.")
+        } footer: {
+          Text("Shown as a badge on the pinned row and searchable in the worktree switcher.")
+        }
+      }
     }
     .formStyle(.grouped)
     .scrollBounceBehavior(.basedOnSize)

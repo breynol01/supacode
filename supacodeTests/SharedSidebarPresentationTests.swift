@@ -80,6 +80,7 @@ struct SharedSidebarPresentationTests {
       "host": (true, { $0.host = RemoteHost(alias: "box", username: "dev") }),
       "customTitle": (false, { $0.customTitle = "Renamed" }),
       "customTint": (false, { $0.customTint = .purple }),
+      "role": (false, { $0.role = "backlog" }),
       "lifecycle": (false, { $0.lifecycle = .archiving }),
       "addedLines": (false, { $0.addedLines = 3 }),
       "removedLines": (false, { $0.removedLines = 2 }),

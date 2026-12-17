@@ -70,6 +70,9 @@ struct SidebarItemFeature {
     /// Mirror of `SidebarState.Item.color`; reconcile fans this in from
     /// `@Shared(.sidebar)`. `nil` means default styling.
     var customTint: RepositoryColor?
+    /// Mirror of `SidebarState.Item.role`; reconcile fans this in from
+    /// `@Shared(.sidebar)`. Non-`nil` only for a pinned row.
+    var role: String?
 
     var lifecycle: Lifecycle = .idle
 

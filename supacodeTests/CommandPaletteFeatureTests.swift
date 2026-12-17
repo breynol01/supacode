@@ -1530,6 +1530,26 @@ struct CommandPaletteFeatureTests {
     #expect(items.first?.subtitle == "Repo")
   }
 
+  @Test func worktreeSwitcherItems_pinnedRoleIsSearchableThroughSubtitle() {
+    let wtFeat = makeWorktree(id: "/tmp/repo/feat", name: "feature/x", repoRoot: "/tmp/repo")
+    let wtOther = makeWorktree(id: "/tmp/repo/other", name: "feature/y", repoRoot: "/tmp/repo")
+    let repo = makeRepository(rootPath: "/tmp/repo", name: "Repo", worktrees: [wtFeat, wtOther])
+    var state = RepositoriesFeature.State(reconciledRepositories: [repo])
+    state.$sidebar.withLock { sidebar in
+      sidebar.pin(worktree: wtFeat.id, in: repo.id)
+      sidebar.setRole("backlog", worktree: wtFeat.id, in: repo.id)
+    }
+    state.reconcileSidebarForTesting()
+
+    let items = CommandPaletteFeature.worktreeSwitcherItems(from: state)
+    let pinned = items.first { $0.id == "worktree.\(wtFeat.id).select" }
+    #expect(pinned?.subtitle == "Repo · backlog")
+    #expect(items.first { $0.id == "worktree.\(wtOther.id).select" }?.subtitle == "Repo")
+
+    let matches = CommandPaletteFeature.filterItems(items: items, query: "backlog", mode: .worktreeSwitcher)
+    #expect(matches.map(\.id) == ["worktree.\(wtFeat.id).select"])
+  }
+
   @Test func items_dispatchByMode() {
     let wtMain = makeWorktree(id: "/tmp/repo/main", name: "main", repoRoot: "/tmp/repo")
     let wtOther = makeWorktree(id: "/tmp/other/wt", name: "wt", repoRoot: "/tmp/other")
