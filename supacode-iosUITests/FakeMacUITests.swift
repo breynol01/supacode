@@ -294,6 +294,26 @@ final class FakeMacUITests: XCTestCase {
     safari.terminate()
   }
 
+  /// In-App Browser opens a Safari sheet over the Claude panel sheet.
+  func testDraftOpensInTheInAppBrowserOverThePanel() {
+    app.terminate()
+    app.launchArguments = ["-supacode-uitest-fake", "-emailDraftOpenIn", "inApp"]
+    app.launch()
+    app.staticTexts["feature-x"].tap()
+    XCTAssertTrue(app.staticTexts["Pick a color for the theme"].waitForExistence(timeout: 10), "chat never loaded")
+    app.staticTexts["Pick a color for the theme"].swipeLeft()
+    let draft = app.buttons["Re: Theme colors"]
+    XCTAssertTrue(draft.waitForExistence(timeout: 10), "draft row missing")
+    draft.tap()
+    let address = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS 'google.com' OR value CONTAINS 'google.com'")).firstMatch
+    XCTAssertTrue(address.waitForExistence(timeout: 15), "in-app browser never opened Gmail")
+    let opened = XCTAttachment(screenshot: app.screenshot())
+    opened.name = "draft-in-app"
+    opened.lifetime = .keepAlways
+    add(opened)
+  }
+
   /// The chat's Panel button opens the shared Claude panel. A tick waits
   /// while Claude is asking something, then lands once it's answered.
   func testPanelButtonOpensTheClaudePanelAndTicks() {
