@@ -163,6 +163,91 @@ struct WorktreeCustomizationParentTests {
     #expect(store.state.sidebar.folder(of: worktreeID, in: repoID) == "Widgets")
   }
 
+  @Test func requestCustomizePinnedWorktreeOffersStoredRole() async {
+    var initial = makeInitialState()
+    initial.$sidebar.withLock { sidebar in
+      sidebar.pin(worktree: self.worktreeID, in: self.repoID)
+      sidebar.setRole("remote", worktree: self.worktreeID, in: self.repoID)
+    }
+    initial.reconcileSidebarForTesting()
+    let store = TestStore(initialState: initial) {
+      RepositoriesFeature()
+    }
+
+    await store.send(.requestCustomizeWorktree(worktreeID, repoID)) {
+      $0.worktreeCustomization = WorktreeCustomizationFeature.State(
+        worktreeID: self.worktreeID,
+        repositoryID: self.repoID,
+        defaultName: "feature/x",
+        title: "",
+        color: nil,
+        supportsFolder: true,
+        supportsRole: true,
+        role: "remote",
+      )
+    }
+  }
+
+  @Test func saveDelegatePersistsRoleOnPinnedRowAndMirrorsItToTheRow() async {
+    var initial = makeInitialState()
+    initial.$sidebar.withLock { sidebar in
+      sidebar.pin(worktree: self.worktreeID, in: self.repoID)
+    }
+    initial.reconcileSidebarForTesting()
+    initial.worktreeCustomization = WorktreeCustomizationFeature.State(
+      worktreeID: worktreeID,
+      repositoryID: repoID,
+      defaultName: "feature/x",
+      title: "",
+      color: nil,
+      supportsFolder: true,
+      supportsRole: true,
+    )
+    let store = TestStore(initialState: initial) {
+      RepositoriesFeature()
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .worktreeCustomization(
+        .presented(
+          .delegate(.save(worktreeID: worktreeID, repositoryID: repoID, title: nil, color: nil, role: "backlog"))
+        ))
+    )
+    #expect(store.state.sidebar.sections[repoID]?.buckets[.pinned]?.items[worktreeID]?.role == "backlog")
+    #expect(store.state.sidebarItems[id: worktreeID]?.role == "backlog")
+
+    await store.send(.unpinWorktree(worktreeID))
+    #expect(store.state.sidebar.sections[repoID]?.buckets[.unpinned]?.items[worktreeID]?.role == nil)
+    #expect(store.state.sidebarItems[id: worktreeID]?.role == nil)
+  }
+
+  @Test func saveDelegateIgnoresRoleOnUnpinnedRow() async {
+    var initial = makeInitialState()
+    initial.worktreeCustomization = WorktreeCustomizationFeature.State(
+      worktreeID: worktreeID,
+      repositoryID: repoID,
+      defaultName: "feature/x",
+      title: "",
+      color: nil,
+      supportsFolder: true,
+      supportsRole: false,
+    )
+    let store = TestStore(initialState: initial) {
+      RepositoriesFeature()
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .worktreeCustomization(
+        .presented(
+          .delegate(.save(worktreeID: worktreeID, repositoryID: repoID, title: nil, color: nil, role: "backlog"))
+        ))
+    )
+    #expect(store.state.sidebar.sections[repoID]?.buckets[.unpinned]?.items[worktreeID]?.role == nil)
+    #expect(store.state.sidebarItems[id: worktreeID]?.role == nil)
+  }
+
   @Test func setWorktreesFolderAssignsAndClears() async {
     let store = TestStore(initialState: makeInitialState()) {
       RepositoriesFeature()

@@ -98,6 +98,8 @@ public struct SidebarRowPresentation: Codable, Equatable, Sendable, Identifiable
   public var accent: Accent
   /// User-picked title tint.
   public var tint: Tint?
+  /// Role label of a pinned row (e.g. "backlog"), drawn as a badge after the title.
+  public var role: String?
   public var isPinned: Bool
   public var isMain: Bool
   /// SSH host of a remote folder row, shown as a `wifi` glyph.
@@ -130,6 +132,7 @@ public struct SidebarRowPresentation: Codable, Equatable, Sendable, Identifiable
     subtitle: Subtitle = .none,
     accent: Accent = .default,
     tint: Tint? = nil,
+    role: String? = nil,
     isPinned: Bool = false,
     isMain: Bool = false,
     hostLabel: String? = nil,
@@ -154,6 +157,7 @@ public struct SidebarRowPresentation: Codable, Equatable, Sendable, Identifiable
     self.subtitle = subtitle
     self.accent = accent
     self.tint = tint
+    self.role = role
     self.isPinned = isPinned
     self.isMain = isMain
     self.hostLabel = hostLabel
