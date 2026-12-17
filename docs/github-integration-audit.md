@@ -1,10 +1,10 @@
 # GitHub integration audit (fork)
 
-Audit for #5, taken 2026-12-05 against `personal`. It covers the eight upstream workflows, what the app needs from GitHub, and what to turn back on.
+Audit for #5, taken 2026-12-05 against `personal`. It covers the eight upstream workflows named in the issue, what the app needs from GitHub, and what to turn back on. Rechecked 2026-12-17: a ninth workflow, `website`, arrived with a later upstream sync and is covered below.
 
 ## Summary
 
-- Keep Actions **off** for now. None of the eight upstream workflows does useful work on this fork: each one either never triggers, cannot find its runner, fails on missing secrets, or enforces upstream's contribution policy against the fork's own rules.
+- Keep Actions **off** for now. None of the nine upstream workflows does useful work on this fork: each one either never triggers, cannot find its runner, fails on missing secrets, or enforces upstream's contribution policy against the fork's own rules.
 - The in-app GitHub integration does not depend on Actions. It shells out to the local `gh` CLI.
 - The one thing worth paying for is a pull-request check on `personal` and `fork/*`. Without it the harness parks every PR as `reason:ci-never-triggered`. That is #44; re-enable Actions when it lands.
 - Do not delete or edit upstream's workflow files. Disable them per workflow in repo settings instead (see [Decision](#decision)), so syncs never conflict on them.
@@ -15,7 +15,7 @@ Live signals on 2026-12-05:
 
 - `GET /repos/breynol01/supacode/actions/permissions` returns 403 for the harness token, so the setting itself was not read. `MEMORY.md` records Actions as disabled.
 - Behavior is consistent with disabled. Opening #44 to #47 created no `issues`-triggered runs. The only two runs in the repo's history are `workflow_dispatch` stubs of `Pull request policy` on `harness/issue-1` and `harness/issue-3`; both sit `queued` with zero jobs.
-- All eight workflows report `state: active`, so nothing is disabled per workflow. Flipping the repo switch today would arm all of them at once.
+- All nine workflows report `state: active` (`gh workflow list --all`, 2026-12-17), so nothing is disabled per workflow. Flipping the repo switch today would arm all of them at once.
 - The repo is public. GitHub's billing docs say standard GitHub-hosted runners (which includes `macos-26` and `ubuntu-latest`) are not charged for public repositories. The 10x macOS multiplier only applies to private repos. Billing data was not readable from here; confirm the real figure under Settings > Billing > Usage.
 
 ## Workflow audit
@@ -34,6 +34,7 @@ No run on this fork has ever executed a job, so durations come from upstream (`s
 | `issue-normalize` | Issue opened or edited | `depot-ubuntu-24.04` | 0. Never starts. | Disable. | Strips `[Bug]`-style title tags from upstream's issue forms. Not used here. |
 | `labels` | Push to `main` touching the file, manual | `depot-ubuntu-24.04` | 0. | Disable. | Upserts upstream's five policy labels. Four already exist; `ready` and the policy meaning of `invalid` are unwanted. |
 | `pullfrog` | Manual only | `ubuntu-latest` | 0 unless dispatched. | Disable. | Third-party agent action that needs provider API keys as repo secrets. The harness already fills this role. |
+| `website` | PR into `main` or push to `main` touching `apps/supacode.sh/**` or the workflow file, manual | `ubuntu-latest` x2 | 0. No fork PR targets `main` and `.fork/sync.sh` does not push it. About 1 Linux min per run if triggered. | Disable. | Builds and deploys upstream's marketing site to Cloudflare Pages. Upstream's seven runs to 2026-11-26 took 0.5 to 1.4 min. The `deploy` job is gated on repo variables the fork does not set, so it would skip; the check job would pass and prove nothing about the fork. Not in the issue's list of eight: it reached the fork after the issue was filed, which is the standing caveat below in practice. |
 
 Moving upstream's Linux jobs to `ubuntu-latest` or a self-hosted runner was considered and rejected: the runner is not what is wrong with them, the behavior is.
 
@@ -57,7 +58,7 @@ What is degraded while Actions is off:
 
 ## Decision
 
-**Keep Actions disabled until #44 ships a fork-owned PR check.** Enabling it today buys nothing and arms eight workflows that are wrong for the fork.
+**Keep Actions disabled until #44 ships a fork-owned PR check.** Enabling it today buys nothing and arms nine workflows that are wrong for the fork.
 
 When #44 is ready, re-enable in this order. These are repo settings, so they are left to the owner; the harness token cannot read or write them.
 
@@ -71,10 +72,10 @@ When #44 is ready, re-enable in this order. These are repo settings, so they are
      -f 'patterns_allowed[]=jdx/mise-action@*'
    ```
 
-2. Disable the eight upstream workflows. The state lives in repo settings, not the tree, so it survives every sync and touches no upstream file.
+2. Disable the nine upstream workflows. The state lives in repo settings, not the tree, so it survives every sync and touches no upstream file.
 
    ```sh
-   for wf in ci main pullfrog issue-normalize issue-ready issue-received labels pr-policy; do
+   for wf in ci main pullfrog issue-normalize issue-ready issue-received labels pr-policy website; do
      gh workflow disable "$wf.yml" --repo breynol01/supacode
    done
    gh workflow list --all --repo breynol01/supacode
