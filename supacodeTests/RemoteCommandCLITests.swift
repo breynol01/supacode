@@ -121,7 +121,7 @@ struct RemoteCommandCLITests {
     try FileManager.default.createDirectory(at: project, withIntermediateDirectories: true)
     // The CLI finds the session through a live process carrying the surface ID.
     let agent = Process()
-    agent.executableURL = URL(fileURLWithPath: "/bin/sleep")
+    agent.executableURL = FakeClaudeAgent.sleep
     agent.arguments = ["300"]
     agent.environment = ["SUPACODE_SURFACE_ID": surfaceID]
     try agent.run()
@@ -270,4 +270,22 @@ struct RemoteCommandCLITests {
       exitCode: process.terminationStatus
     )
   }
+}
+
+/// A stand-in `claude` process. The CLI reads a session's surface from the
+/// process environment (`KERN_PROCARGS2`), which macOS hides for Apple platform
+/// binaries such as `/bin/sleep`; an ad-hoc signed copy exposes it.
+private nonisolated enum FakeClaudeAgent {
+  static let sleep: URL = {
+    let url = FileManager.default.temporaryDirectory.appending(path: "supacode-fake-claude-\(UUID().uuidString)")
+    try? FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: url)
+    let sign = Process()
+    sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+    sign.arguments = ["--force", "--sign", "-", url.path(percentEncoded: false)]
+    sign.standardOutput = FileHandle.nullDevice
+    sign.standardError = FileHandle.nullDevice
+    try? sign.run()
+    sign.waitUntilExit()
+    return url
+  }()
 }
