@@ -5,9 +5,11 @@ import SupacodeRemoteKit
 
 /// Native view of a Claude Code session running in a Mac tab.
 ///
-/// Reads the session's transcript and screen through `supacode remote claude`
-/// and types through `supacode remote input`, which never takes over the
-/// session's size: the Mac pane keeps its layout while the phone drives it.
+/// Reads the session's transcript and screen through `supacode remote claude`:
+/// one long-lived `--follow` stream that pushes changes as they happen, with
+/// polling as the fallback (an older Mac, a stream that drops). Types through
+/// `supacode remote input`, which never takes over the session's size: the
+/// Mac pane keeps its layout while the phone drives it.
 @Reducer
 struct ClaudeChatFeature {
   @ObservableState
@@ -21,6 +23,8 @@ struct ClaudeChatFeature {
     var offset: Int?
     var screen = ClaudeScreen()
     var hasLoaded = false
+    /// The `--follow` stream feeds this chat, so nothing polls.
+    var isStreaming = false
     var draft = ""
     /// Shown faded until the transcript echoes it.
     var pendingPrompt: String?
@@ -119,6 +123,9 @@ struct ClaudeChatFeature {
     case binding(BindingAction<State>)
     case task
     case poll
+    /// The stream stopped. `resume`: it ended cleanly after delivering (the
+    /// Mac recycles followers), so start another instead of polling.
+    case streamEnded(resume: Bool)
     case response(Result<ClaudeSessionResponse, any Error>)
     case sendTapped
     case inputFinished(prompt: String?, Result<String, any Error>)
@@ -153,8 +160,14 @@ struct ClaudeChatFeature {
   @Dependency(\.remoteClient) var remoteClient
   @Dependency(\.attachmentClient) var attachmentClient
   @Dependency(\.continuousClock) var clock
+  @Dependency(\.activityRecorder) var activityRecorder  // Fork (activity log)
 
   static let pollInterval: Duration = .milliseconds(1500)
+  /// Polls between attempts to stream again after the stream failed.
+  static let pollsBeforeStreamRetry = 20
+  /// The Mac sends a heartbeat every 10 s; this long without a line means the
+  /// stream is dead.
+  static let streamTimeout: Duration = .seconds(30)
 
   private enum CancelID: Hashable {
     case polling
@@ -172,15 +185,27 @@ struct ClaudeChatFeature {
         return .none
 
       case .task:
+        return follow(&state)
+
+      case .streamEnded(let resume):
+        state.isStreaming = false
+        if resume { return follow(&state) }
         return .run { [clock] send in
           await send(.poll)
+          var polls = 1
           for await _ in clock.timer(interval: Self.pollInterval) {
+            guard polls < Self.pollsBeforeStreamRetry else { break }
             await send(.poll)
+            polls += 1
           }
+          await send(.task)
         }
         .cancellable(id: CancelID.polling, cancelInFlight: true)
 
       case .poll:
+        // The stream already carries every change, and a poll's lines would
+        // land twice.
+        guard !state.isStreaming else { return .none }
         let command = state.host.commands.claudeSession(surfaceID: state.surfaceID, since: state.offset)
         let host = state.host
         return .run { send in
@@ -195,7 +220,7 @@ struct ClaudeChatFeature {
           state.transcript = ClaudeTranscript()
           state.sessionID = sessionID
           state.offset = nil
-          return .send(.poll)
+          return state.isStreaming ? follow(&state) : .send(.poll)
         }
         state.hasLoaded = true
         guard response.sessionID != nil else {
@@ -250,6 +275,7 @@ struct ClaudeChatFeature {
           // Only a picked free-text choice takes typed input; it answers the
           // prompt rather than starting a turn, so no optimistic bubble.
           guard state.freeTextChoice != nil, !text.isEmpty else { return .none }
+          activityRecorder("choice_answered", attributes: ["kind": "free_text"])
           state.draft = ""
           state.freeTextChoice = nil
           state.isShowingPlan = false
@@ -262,6 +288,7 @@ struct ClaudeChatFeature {
           return upload(state)
         }
         guard !text.isEmpty else { return .none }
+        activityRecorder("chat_send", attributes: ["attachments": "0"])
         state.draft = ""
         state.pendingPrompt = text
         return input(state, state.host.commands.claudeInput(surfaceID: state.surfaceID, text: text), prompt: text)
@@ -312,6 +339,7 @@ struct ClaudeChatFeature {
         return .none
 
       case .uploadFailed(let id, let message):
+        activityRecorder("upload", outcome: .failed, message: message)
         // The draft and its chips stay, ready for another try.
         state.isUploading = false
         state.outgoing[id: id]?.progress = nil
@@ -323,6 +351,8 @@ struct ClaudeChatFeature {
         state.isUploading = false
         let paths = state.outgoing.compactMap(\.remotePath)
         guard paths.count == state.outgoing.count else { return .none }
+        activityRecorder("upload", outcome: .ok, attributes: ["files": "\(paths.count)"])
+        activityRecorder("chat_send", attributes: ["attachments": "\(paths.count)"])
         let prompt = RemoteUpload.prompt(text: state.draft, paths: paths)
         state.draft = ""
         state.outgoing = []
@@ -333,6 +363,7 @@ struct ClaudeChatFeature {
         return .send(.poll)
 
       case .inputFinished(let prompt, .failure(let error)):
+        activityRecorder("chat_input", outcome: .failed, message: error.localizedDescription)
         state.error = error.localizedDescription
         if let prompt, state.pendingPrompt == prompt {
           state.pendingPrompt = nil
@@ -360,6 +391,7 @@ struct ClaudeChatFeature {
           state.pendingToggles[number] = State.PendingToggle(isChecked: !checked)
           return .send(.keyTapped(key))
         }
+        activityRecorder("choice_answered", attributes: ["kind": "choice"])
         // Optimistically clear the card; the next poll shows what's really there.
         state.screen.choices = []
         state.screen.prompt = nil
@@ -368,6 +400,7 @@ struct ClaudeChatFeature {
 
       case .multiSelectSubmitTapped:
         guard state.screen.isMultiSelect, !state.isSubmittingMultiSelect else { return .none }
+        activityRecorder("choice_answered", attributes: ["kind": "multi_select"])
         // → opens Claude's "Review your answers" page, which replaces this
         // card (Submit answers / Cancel) on a later poll. Until then the card
         // stays, disabled, rather than vanishing and popping back.
@@ -408,6 +441,7 @@ struct ClaudeChatFeature {
 
       case .modeSwitchFinished(let target, let reached):
         state.isSwitchingMode = false
+        activityRecorder("mode_switch", outcome: reached ? .ok : .failed, attributes: ["mode": "\(target)"])
         if !reached { state.error = "Couldn't switch to \(target.label). Try again, or use the terminal." }
         return .send(.poll)
 
@@ -447,11 +481,57 @@ struct ClaudeChatFeature {
         case .success(let url):
           if let attachment = state.attachments[id: id] { state.viewer = AttachmentViewer(attachment: attachment, url: url) }
         case .failure(let error):
+          activityRecorder("attachment_open", outcome: .failed, message: error.localizedDescription)
           state.error = "Couldn't open the file: \(error.localizedDescription)"
         }
         return .none
       }
     }
+  }
+
+  /// Starts (or restarts) the stream from the current offset.
+  private func follow(_ state: inout State) -> Effect<Action> {
+    state.isStreaming = true
+    let command = state.host.commands.claudeFollow(surfaceID: state.surfaceID, since: state.offset)
+    let host = state.host
+    return .merge(
+      .cancel(id: CancelID.poll),
+      .run { [clock, remoteClient] send in
+        let lineCount = LockIsolated(0)
+        let delivered = LockIsolated(false)
+        let endedCleanly = await withTaskGroup(of: Bool.self) { group in
+          group.addTask {
+            do {
+              for try await line in remoteClient.stream(command, host) {
+                lineCount.withValue { $0 += 1 }
+                // Blank lines are heartbeats.
+                guard let response = try? JSONDecoder().decode(ClaudeSessionResponse.self, from: Data(line.utf8))
+                else { continue }
+                delivered.setValue(true)
+                await send(.response(.success(response)))
+              }
+              return true
+            } catch {
+              return false
+            }
+          }
+          group.addTask {
+            var seen = lineCount.value
+            while (try? await clock.sleep(for: Self.streamTimeout)) != nil {
+              let count = lineCount.value
+              if count == seen { break }
+              seen = count
+            }
+            return false
+          }
+          let first = await group.next() ?? false
+          group.cancelAll()
+          return first
+        }
+        await send(.streamEnded(resume: endedCleanly && delivered.value))
+      }
+      .cancellable(id: CancelID.polling, cancelInFlight: true)
+    )
   }
 
   private func load(

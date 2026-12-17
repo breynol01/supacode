@@ -1,4 +1,5 @@
 import OSLog
+import SupacodeRemoteKit  // Fork (activity log)
 
 public nonisolated struct SupaLogger: Sendable {
   private let category: String
@@ -30,6 +31,7 @@ public nonisolated struct SupaLogger: Sendable {
   }
 
   public func warning(_ message: String) {
+    ActivityLog.log(.warning, category: category, message: message)  // Fork (activity log)
     #if DEBUG
       print("[\(category)] \(message)")
     #else
@@ -38,6 +40,7 @@ public nonisolated struct SupaLogger: Sendable {
   }
 
   public func error(_ message: String) {
+    ActivityLog.log(.error, category: category, message: message)  // Fork (activity log)
     #if DEBUG
       print("[\(category)] \(message)")
     #else

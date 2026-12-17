@@ -18,6 +18,9 @@ public nonisolated struct AnalyticsClient: Sendable {
 nonisolated extension AnalyticsClient: DependencyKey {
   public static let liveValue = AnalyticsClient(
     capture: { event, properties in
+      // Fork (activity log): every event also lands in the local activity log,
+      // whatever the analytics setting, since it never leaves the Mac.
+      ActivityLog.capture(event, properties)
       #if !DEBUG
         @Shared(.settingsFile) var settingsFile
         guard settingsFile.global.analyticsEnabled else { return }
