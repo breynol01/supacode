@@ -819,6 +819,9 @@ final class WorktreeTerminalManager {
     host.onProgramStatus = { [weak self] surfaceID, report in
       self?.emit(.programStatusReceived(surfaceID: surfaceID, report: report))
     }
+    host.onAgentContextUsage = { [weak self] usage in
+      self?.emit(.agentContextUsageReceived(usage))
+    }
     host.onProgramStatusPromptReturned = { [weak self] surfaceID in
       self?.emit(.programStatusPromptReturned(surfaceID: surfaceID))
     }
