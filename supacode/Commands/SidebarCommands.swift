@@ -13,6 +13,7 @@ struct SidebarCommands: Commands {
   @Shared(.sidebarNestWorktreesByBranch) private var nestWorktreesByBranch: Bool
   @Shared(.sidebarGroupPinnedRows) private var groupPinnedRows: Bool
   @Shared(.sidebarGroupActiveRows) private var groupActiveRows: Bool
+  @Shared(.sidebarGroupRecentRows) private var groupRecentRows: Bool
   @Shared(.sidebarSectionSort) private var sectionSort: SidebarSectionSort
 
   var body: some Commands {
@@ -89,6 +90,7 @@ struct SidebarCommands: Commands {
       Menu("Group Relevant Sidebar Rows") {
         Toggle("Group Pinned Rows", isOn: Binding($groupPinnedRows))
         Toggle("Group Active Rows", isOn: Binding($groupActiveRows))
+        Toggle("Show Recent Rows", isOn: Binding($groupRecentRows))
       }
       Picker("Sort Sidebar Sections", selection: Binding($sectionSort)) {
         ForEach(SidebarSectionSort.allCases) { mode in

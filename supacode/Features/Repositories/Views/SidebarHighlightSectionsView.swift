@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import SupacodeSettingsShared
+import SupacodeUI
 import SwiftUI
 
 /// Pinned / Active highlight section renderer. Receives an already-ordered
@@ -19,13 +20,17 @@ struct SidebarHighlightSection: View {
   var body: some View {
     Section {
       ForEach(rowIDs, id: \.self) { rowID in
-        SidebarHighlightRow(
-          rowID: rowID,
-          store: store,
-          terminalManager: terminalManager,
-          repositoryHighlightByID: repositoryHighlightByID,
-          shortcutHint: shortcutHintByID[rowID]
-        )
+        if kind == .recent {
+          SidebarRecentRow(rowID: rowID, store: store, repositoryHighlightByID: repositoryHighlightByID)
+        } else {
+          SidebarHighlightRow(
+            rowID: rowID,
+            store: store,
+            terminalManager: terminalManager,
+            repositoryHighlightByID: repositoryHighlightByID,
+            shortcutHint: shortcutHintByID[rowID]
+          )
+        }
       }
     } header: {
       HStack(spacing: 4) {
@@ -42,6 +47,7 @@ extension SidebarStructure.HighlightKind {
     switch self {
     case .pinned: .orange
     case .active: .blue
+    case .recent: .purple
     }
   }
 }
@@ -86,5 +92,32 @@ private struct SidebarHighlightRow: View {
       shortcutHint: shortcutHint,
       highlightSubtitle: highlight
     )
+  }
+}
+
+/// Fork (sidebar recents): shortcut to a recently selected worktree. The row
+/// itself still lives in its repository section, so this one carries no
+/// `.tag` or `.id`: it stays out of selection, arrow-key navigation, and
+/// reveal-scrolling, and a click just selects the real row.
+private struct SidebarRecentRow: View {
+  let rowID: SidebarItemID
+  let store: StoreOf<RepositoriesFeature>
+  let repositoryHighlightByID: [Repository.ID: SidebarHighlightRepoTag]
+
+  var body: some View {
+    if let itemStore = store.scope(state: \.sidebarItems[id: rowID], action: \.sidebarItems[id: rowID]) {
+      let row = itemStore.state.rowPresentation(
+        SidebarRowPlacement(highlight: repositoryHighlightByID[itemStore.state.repositoryID])
+      )
+      Button {
+        store.send(.selectWorktree(rowID, focusTerminal: true))
+      } label: {
+        SidebarRowContent(row: row)
+          .contentShape(.interaction, .rect)
+      }
+      .buttonStyle(.plain)
+      .moveDisabled(true)
+      .help("Switch to \(row.title)")
+    }
   }
 }

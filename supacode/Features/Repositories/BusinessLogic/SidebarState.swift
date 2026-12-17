@@ -28,6 +28,11 @@ nonisolated struct SidebarState: Equatable, Sendable, Codable {
   /// Names of user-defined repository groups whose member sections are
   /// currently collapsed in the sidebar. Pruned when no section uses the name.
   var collapsedGroups: Set<String>
+  /// Fork (sidebar recents): most-recently-selected worktrees, newest first,
+  /// capped at `recentWorktreeLimit`. Seeds the session worktree MRU at launch.
+  var recentWorktreeIDs: [Worktree.ID]
+
+  static let recentWorktreeLimit = 20
 
   /// Memberwise initializer. `schemaVersion` defaults to `0`, meaning
   /// "not migrated yet, or migrator failed". The boot-time migrator
@@ -38,12 +43,14 @@ nonisolated struct SidebarState: Equatable, Sendable, Codable {
     schemaVersion: Int = 0,
     sections: OrderedDictionary<Repository.ID, Section> = [:],
     focusedWorktreeID: Worktree.ID? = nil,
-    collapsedGroups: Set<String> = []
+    collapsedGroups: Set<String> = [],
+    recentWorktreeIDs: [Worktree.ID] = []
   ) {
     self.schemaVersion = schemaVersion
     self.sections = sections
     self.focusedWorktreeID = focusedWorktreeID
     self.collapsedGroups = collapsedGroups
+    self.recentWorktreeIDs = Array(recentWorktreeIDs.prefix(Self.recentWorktreeLimit))
   }
 
   private enum CodingKeys: String, CodingKey {
@@ -51,6 +58,7 @@ nonisolated struct SidebarState: Equatable, Sendable, Codable {
     case sections
     case focusedWorktreeID
     case collapsedGroups
+    case recentWorktreeIDs
   }
 
   init(from decoder: any Decoder) throws {
@@ -68,6 +76,10 @@ nonisolated struct SidebarState: Equatable, Sendable, Codable {
     // `try?` so a malformed value drops just this field, not the whole layout.
     self.collapsedGroups =
       (try? container.decodeIfPresent(Set<String>.self, forKey: .collapsedGroups)) ?? []
+    self.recentWorktreeIDs = Array(
+      ((try? container.decodeIfPresent([Worktree.ID].self, forKey: .recentWorktreeIDs)) ?? [])
+        .prefix(Self.recentWorktreeLimit)
+    )
   }
 
   func encode(to encoder: any Encoder) throws {
@@ -81,6 +93,9 @@ nonisolated struct SidebarState: Equatable, Sendable, Codable {
     // Omit when empty so `sidebar.json` stays clean for users without groups.
     if !collapsedGroups.isEmpty {
       try container.encode(collapsedGroups, forKey: .collapsedGroups)
+    }
+    if !recentWorktreeIDs.isEmpty {
+      try container.encode(recentWorktreeIDs, forKey: .recentWorktreeIDs)
     }
   }
 

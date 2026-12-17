@@ -113,6 +113,15 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - Deferred: a Recents section (⌘P is already MRU-ordered, and `worktreeMRU` is not persisted) and a ⌘⌥1–9 pinned jump (⌃1–9 already selects by sidebar slot).
 - Written in the harness container, which has no Swift toolchain: the change was not compiled or tested there. Run `make build-app` and `make test` on a Mac before it goes into `personal`.
 
+## 2026-12-17: Recents section in the sidebar
+- Second half of https://github.com/breynol01/supacode/issues/1. View > Group Relevant Sidebar Rows > Show Recent Rows (`sidebarGroupRecentRows`, default off) adds a Recents section under Pinned and Active: the five most recently selected worktrees, minus the selected one and anything the Pinned section already shows.
+- Recents rows are shortcuts, not hoists. The real row stays in its repository section, and the shortcut carries no `.tag` or `.id`, so selection, arrow keys, ⌃1–9 slots and reveal-scrolling are untouched. Hoisting was rejected: arrowing through a repository would pull every row it passed up into Recents.
+- Fed by the existing `worktreeMRU`. While the section is shown, its head (20 ids) is mirrored to `recentWorktreeIDs` in `sidebar.json`; `.task` seeds `worktreeMRU` from it, so ⌘P order survives relaunch too. With the toggle off, a selection still writes nothing.
+- Selection actions carry `CacheInvalidations.sidebarRecents`, which rebuilds the structure only while the toggle is on.
+- Default off because the harness container cannot compile or run the suite, and default on would change `sidebarStructure` in every existing selection test. Flip the default once it has run on a Mac.
+- Mac only: the phone's `SidebarPresentation.Section` is a Codable enum, so a new case needs a wire-compatible rollout. Still deferred: the ⌘⌥1–9 pinned jump.
+- Not compiled or tested in the container. Run `make build-app` and `make test` on a Mac before it goes into `personal`.
+
 ## 2026-12-05: agent browser access
 - Built for https://github.com/breynol01/supacode/issues/3 by the harness on `harness/issue-3`. Design: `docs/design/agent-browser-access.md`.
 - **CLI plus MCP, one path.** `supacode mcp` wraps the same socket queries as `supacode browser …`, following "the CLI is the API".

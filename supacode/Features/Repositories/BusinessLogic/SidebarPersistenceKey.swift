@@ -94,6 +94,14 @@ nonisolated extension SharedReaderKey where Self == AppStorageKey<Bool>.Default 
   static var sidebarGroupActiveRows: Self {
     Self[.appStorage("sidebarGroupActiveRows"), default: true]
   }
+
+  /// Fork (sidebar recents): "Show Recent Rows" view-menu toggle. When on, the
+  /// most recently selected worktrees are listed in a Recents section below
+  /// Pinned and Active. The rows are shortcuts: nothing is hoisted out of its
+  /// repository section. Defaults to off.
+  static var sidebarGroupRecentRows: Self {
+    Self[.appStorage("sidebarGroupRecentRows"), default: false]
+  }
 }
 
 nonisolated extension SharedReaderKey

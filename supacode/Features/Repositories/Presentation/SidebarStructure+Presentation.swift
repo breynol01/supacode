@@ -97,7 +97,8 @@ extension RepositoriesFeature.State {
           sections.append(.repository(entry))
         }
 
-      case .failedRepository, .environmentBlockedRepository, .placeholder:
+      // Recents is Mac-only for now; this pass never asks for it.
+      case .highlight(.recent, _), .failedRepository, .environmentBlockedRepository, .placeholder:
         continue
       }
     }

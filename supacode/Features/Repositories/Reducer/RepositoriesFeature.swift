@@ -3781,11 +3781,13 @@ struct RepositoriesFeature {
         // so `.task` has no persistence fan-out left, it just flags
         // the focus restore and kicks off the repository load.
         state.shouldRestoreLastFocusedWorktree = state.sidebar.focusedWorktreeID != nil
+        state.restoreWorktreeMRUFromSidebar()
         return .send(.loadPersistedRepositories)
 
       case .sidebarGroupingTogglesChanged:
-        // No-op handler: the post-reduce hook reads the grouping toggles and
-        // rebuilds `sidebarStructure`.
+        // The post-reduce hook reads the grouping toggles and rebuilds
+        // `sidebarStructure`. Turning Recents on starts persisting the MRU.
+        state.persistRecentWorktreesIfShown()
         return .none
 
       case .sidebarNestByBranchChanged:
@@ -6815,6 +6817,7 @@ extension RepositoriesFeature.State {
     // drops it. `Worktree.ID` is a reusable path, so a stale entry would re-rank
     // a freshly created worktree at the same path as recently used.
     worktreeMRU.removeAll { $0 == worktreeID }
+    persistRecentWorktreesIfShown()
     return true
   }
 
@@ -7073,6 +7076,26 @@ extension RepositoriesFeature.State {
     if worktreeMRU.count > worktreeHistoryStackLimit {
       worktreeMRU.removeLast(worktreeMRU.count - worktreeHistoryStackLimit)
     }
+    persistRecentWorktreesIfShown()
+  }
+
+  /// Fork (sidebar recents): carries the worktree MRU across relaunch. Ids are
+  /// taken as stored (remote worktrees load later); every reader skips ids
+  /// with no live row.
+  mutating func restoreWorktreeMRUFromSidebar() {
+    guard worktreeMRU.isEmpty, !sidebar.recentWorktreeIDs.isEmpty else { return }
+    worktreeMRU = sidebar.recentWorktreeIDs
+  }
+
+  /// Fork (sidebar recents): mirrors the head of `worktreeMRU` into
+  /// `sidebar.json` so the Recents section survives relaunch. Only while the
+  /// section is shown, so a selection is not a disk write for everyone else.
+  mutating func persistRecentWorktreesIfShown() {
+    @Shared(.sidebarGroupRecentRows) var groupRecent
+    guard groupRecent else { return }
+    let recents = Array(worktreeMRU.prefix(SidebarState.recentWorktreeLimit))
+    guard recents != sidebar.recentWorktreeIDs else { return }
+    $sidebar.withLock { $0.recentWorktreeIDs = recents }
   }
 
   /// Records a fresh worktree navigation: pushes the previous selection onto

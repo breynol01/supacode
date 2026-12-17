@@ -16,6 +16,7 @@ struct SidebarListView: View {
   /// reads the toggles via local `@Shared` inside the reducer.
   @Shared(.sidebarGroupPinnedRows) private var groupPinnedRows: Bool
   @Shared(.sidebarGroupActiveRows) private var groupActiveRows: Bool
+  @Shared(.sidebarGroupRecentRows) private var groupRecentRows: Bool
   @Shared(.sidebarNestWorktreesByBranch) private var nestWorktreesByBranch: Bool
   @Shared(.sidebarSectionSort) private var sectionSort: SidebarSectionSort
 
@@ -66,6 +67,9 @@ struct SidebarListView: View {
         store.send(.sidebarGroupingTogglesChanged)
       }
       .onChange(of: groupActiveRows, initial: false) { _, _ in
+        store.send(.sidebarGroupingTogglesChanged)
+      }
+      .onChange(of: groupRecentRows, initial: false) { _, _ in
         store.send(.sidebarGroupingTogglesChanged)
       }
       .onChange(of: nestWorktreesByBranch, initial: false) { _, _ in

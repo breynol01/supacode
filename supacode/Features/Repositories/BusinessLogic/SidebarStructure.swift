@@ -207,11 +207,15 @@ struct SidebarStructure: Equatable, Sendable {
   enum HighlightKind: String, Equatable, Sendable {
     case pinned
     case active
+    /// Fork (sidebar recents): shortcut rows for the most recently selected
+    /// worktrees. Unlike the other two kinds, its rows are not hoisted.
+    case recent
 
     var title: String {
       switch self {
       case .pinned: "Pinned"
       case .active: "Active"
+      case .recent: "Recents"
       }
     }
 
@@ -220,9 +224,13 @@ struct SidebarStructure: Equatable, Sendable {
       switch self {
       case .pinned: "pinned"
       case .active: "active"
+      case .recent: "recent"
       }
     }
   }
+
+  /// Most rows the Recents section shows.
+  static let recentRowLimit = 5
 
   enum Section: Equatable, Sendable, Identifiable {
     case highlight(kind: HighlightKind, rowIDs: [Worktree.ID])
@@ -394,10 +402,12 @@ extension RepositoriesFeature.State {
   mutating func recomputeSidebarStructureIfChanged() {
     @Shared(.sidebarGroupPinnedRows) var groupPinned
     @Shared(.sidebarGroupActiveRows) var groupActive
+    @Shared(.sidebarGroupRecentRows) var groupRecent
     @Shared(.sidebarSectionSort) var sectionSort
     let new = computeSidebarStructure(
       groupPinned: groupPinned,
       groupActive: groupActive,
+      groupRecent: groupRecent,
       sectionSort: sectionSort
     )
     if new != sidebarStructure {
@@ -473,6 +483,10 @@ struct CacheInvalidations: OptionSet {
   /// Set it on any arm whose inputs (the repository roster, the installed
   /// editors, the open-action settings) can change the map.
   static let openActionResolution = CacheInvalidations(rawValue: 1 << 4)
+  /// Fork (sidebar recents): the selection or the worktree MRU moved. Rebuilds
+  /// the structure only while the Recents section is shown, so a selection
+  /// change stays off the render plan for everyone else.
+  static let sidebarRecents = CacheInvalidations(rawValue: 1 << 5)
   /// The four row-derived sidebar caches. Excludes `.openActionResolution`,
   /// which is keyed by repository: no worktree-level mutation (rename, archive,
   /// delete, customize) can change the open-action map.
@@ -629,7 +643,7 @@ extension RepositoriesFeature.Action {
       .selectNextWorktree, .selectPreviousWorktree, .selectWorktreeAtHotkeySlot,
       .worktreeHistoryBack, .worktreeHistoryForward,
       .setSidebarSelectedWorktreeIDs:
-      return [.selectedWorktreeSlice, .sidebarSelectionSlice]
+      return [.selectedWorktreeSlice, .sidebarSelectionSlice, .sidebarRecents]
 
     // Repo customization save mutates the section title / color, which flow
     // into the sidebar layout's highlight tag and the notification group name.
@@ -736,6 +750,9 @@ extension RepositoriesFeature.State {
   mutating func applyCacheRecomputes(_ invalidations: CacheInvalidations) {
     if invalidations.contains(.sidebarStructure) {
       recomputeSidebarStructureIfChanged()
+    } else if invalidations.contains(.sidebarRecents) {
+      @Shared(.sidebarGroupRecentRows) var groupRecent
+      if groupRecent { recomputeSidebarStructureIfChanged() }
     }
     if invalidations.contains(.selectedWorktreeSlice) {
       recomputeSelectedWorktreeSliceIfChanged()
@@ -807,6 +824,7 @@ extension RepositoriesFeature.State {
   func computeSidebarStructure(
     groupPinned: Bool,
     groupActive: Bool,
+    groupRecent: Bool = false,
     sectionSort: SidebarSectionSort = .default
   ) -> SidebarStructure {
     if !isInitialLoadComplete, repositories.isEmpty {
@@ -831,6 +849,10 @@ extension RepositoriesFeature.State {
     if !hoists.active.isEmpty {
       sections.append(.highlight(kind: .active, rowIDs: hoists.active))
     }
+    let recent = groupRecent ? recentRowIDs(excludingPinned: Set(hoists.pinned)) : []
+    if !recent.isEmpty {
+      sections.append(.highlight(kind: .recent, rowIDs: recent))
+    }
     sections.append(contentsOf: repoSections.sections)
 
     let hotkey = computeHotkeyOrdering(
@@ -842,7 +864,8 @@ extension RepositoriesFeature.State {
 
     let highlightProjections = computeRepositoryHighlightProjections(
       pinnedHoisted: hoists.pinned,
-      activeHoisted: hoists.active
+      activeHoisted: hoists.active,
+      recent: recent
     )
 
     return SidebarStructure(
@@ -855,6 +878,21 @@ extension RepositoriesFeature.State {
       reorderableRepositoryIDs: repoSections.reorderableRepositoryIDs,
       repositoryGroupByID: repoSections.repositoryGroupByID
     )
+  }
+
+  /// Fork (sidebar recents): the head of `worktreeMRU`, skipping the selected
+  /// worktree (it is where the user already is), rows the Pinned section
+  /// already shows, and rows that can't be switched to.
+  private func recentRowIDs(excludingPinned pinned: Set<Worktree.ID>) -> [Worktree.ID] {
+    let archived = archivedWorktreeIDSet
+    let selected = selectedWorktreeID
+    var ids: [Worktree.ID] = []
+    for id in worktreeMRU where id != selected && !pinned.contains(id) && !archived.contains(id) {
+      guard let item = sidebarItems[id: id], !item.lifecycle.isTerminating, !item.isMissing else { continue }
+      ids.append(id)
+      if ids.count == SidebarStructure.recentRowLimit { break }
+    }
+    return ids
   }
 
   /// Pinned and Active hoists computed as if both sidebar grouping toggles were
@@ -1153,13 +1191,15 @@ extension RepositoriesFeature.State {
   /// hoist, else its first active.
   private func computeRepositoryHighlightProjections(
     pinnedHoisted: [Worktree.ID],
-    activeHoisted: [Worktree.ID]
+    activeHoisted: [Worktree.ID],
+    recent: [Worktree.ID]
   ) -> HighlightProjections {
-    guard !pinnedHoisted.isEmpty || !activeHoisted.isEmpty else {
+    guard !pinnedHoisted.isEmpty || !activeHoisted.isEmpty || !recent.isEmpty else {
       return HighlightProjections(tags: [:], summaries: [:])
     }
 
-    var contributingRepoIDs: Set<Repository.ID> = []
+    // Recents rows need the repo tag but are not hoisted, so they stay out of the counts.
+    var contributingRepoIDs: Set<Repository.ID> = Set(recent.compactMap { sidebarItems[id: $0]?.repositoryID })
     var pinnedCounts: [Repository.ID: Int] = [:]
     var activeCounts: [Repository.ID: Int] = [:]
     var firstPinned: [Repository.ID: Worktree.ID] = [:]
