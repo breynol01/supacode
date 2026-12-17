@@ -194,6 +194,10 @@ struct ClaudeChatContent: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
+        // The whole pill takes focus, not only the text's own hit area: on a
+        // wide iPad a tap in the middle of the pill missed the field (#29).
+        .contentShape(.rect(cornerRadius: 22))
+        .simultaneousGesture(TapGesture().onEnded { composerFocused = true })
         Button("Send", systemImage: "arrow.up") { store.send(.sendTapped) }
           .labelStyle(.iconOnly)
           .font(.title3.weight(.semibold))
@@ -377,67 +381,85 @@ private struct UserBubble: View {
   }
 }
 
-/// Markdown prose with fenced code blocks set apart.
+/// A reply's Markdown, block by block (see `ChatMarkdown`).
 private struct MarkdownBlocks: View {
   let text: String
 
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
-      ForEach(Array(Self.segments(text).enumerated()), id: \.offset) { _, segment in
-        if segment.isCode {
+      ForEach(Array(ChatMarkdown.blocks(text).enumerated()), id: \.offset) { _, block in
+        switch block {
+        case .paragraph(let text):
+          Text(Self.inline(text)).textSelection(.enabled)
+        case .heading(let level, let text):
+          Text(Self.inline(text))
+            .font(level == 1 ? .title3.bold() : level == 2 ? .headline : .body.bold())
+            .textSelection(.enabled)
+        case .code(let code):
           ScrollView(.horizontal) {
-            Text(segment.text)
+            Text(code)
               .font(.footnote.monospaced())
               .textSelection(.enabled)
               .padding(10)
           }
           .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10))
-        } else {
-          Text(Self.attributed(segment.text))
+        case .quote(let text):
+          Text(Self.inline(text))
+            .foregroundStyle(.secondary)
             .textSelection(.enabled)
+            .padding(.leading, 12)
+            .overlay(alignment: .leading) {
+              Capsule().fill(.tertiary).frame(width: 3)
+            }
+        case .listItem(let depth, let marker, let text):
+          HStack(alignment: .firstTextBaseline, spacing: 6) {
+            Text(marker).foregroundStyle(.secondary).monospacedDigit()
+            Text(Self.inline(text)).textSelection(.enabled)
+          }
+          .padding(.leading, CGFloat(depth) * 16)
+          // Items of one list sit closer than separate blocks.
+          .padding(.vertical, -3)
+        case .table(let header, let rows):
+          MarkdownTable(header: header, rows: rows)
+        case .rule:
+          Divider()
         }
       }
     }
   }
 
-  static func segments(_ text: String) -> [(text: String, isCode: Bool)] {
-    var result: [(String, Bool)] = []
-    for (index, part) in text.components(separatedBy: "```").enumerated() {
-      var body = part
-      if index % 2 == 1, let newline = body.firstIndex(of: "\n") {
-        // Drop the fence's language tag.
-        body = String(body[body.index(after: newline)...])
-      }
-      let trimmed = body.trimmingCharacters(in: .newlines)
-      if !trimmed.isEmpty { result.append((trimmed, index % 2 == 1)) }
-    }
-    return result
-  }
-
-  /// Inline Markdown per line, plus the block bits chat replies use most:
-  /// bullets become "•" and headings turn bold.
-  static func attributed(_ text: String) -> AttributedString {
+  static func inline(_ text: String) -> AttributedString {
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-    var result = AttributedString()
-    for (index, rawLine) in text.components(separatedBy: "\n").enumerated() {
-      if index > 0 { result.append(AttributedString("\n")) }
-      var line = rawLine
-      var isHeading = false
-      let indent = String(line.prefix { $0 == " " })
-      let body = line.dropFirst(indent.count)
-      if body.hasPrefix("- ") || body.hasPrefix("* ") {
-        line = indent + "• " + body.dropFirst(2)
-      } else if let hashes = body.firstIndex(where: { $0 != "#" }), hashes != body.startIndex,
-        body[hashes] == " ", body.distance(from: body.startIndex, to: hashes) <= 6
-      {
-        line = String(body[body.index(after: hashes)...])
-        isHeading = true
+    return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+  }
+}
+
+private struct MarkdownTable: View {
+  let header: [String]
+  let rows: [[String]]
+
+  var body: some View {
+    ScrollView(.horizontal) {
+      Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
+        GridRow {
+          ForEach(Array(header.enumerated()), id: \.offset) { _, cell in
+            Text(MarkdownBlocks.inline(cell)).fontWeight(.semibold)
+          }
+        }
+        Divider()
+        ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+          GridRow {
+            ForEach(Array(row.enumerated()), id: \.offset) { _, cell in
+              Text(MarkdownBlocks.inline(cell))
+            }
+          }
+        }
       }
-      var piece = (try? AttributedString(markdown: line, options: options)) ?? AttributedString(line)
-      if isHeading { piece.font = .body.bold() }
-      result.append(piece)
+      .font(.footnote)
+      .textSelection(.enabled)
+      .padding(10)
     }
-    return result
+    .background(.quaternary.opacity(0.5), in: .rect(cornerRadius: 10))
   }
 }
 
@@ -454,6 +476,11 @@ private struct ToolRow: View {
           statusIcon.frame(width: 16)
           Text(call.name).font(.footnote.weight(.semibold).monospaced())
           Text(call.summary).font(.footnote).foregroundStyle(.secondary).lineLimit(1)
+          if !call.diff.isEmpty {
+            let stat = call.diffStat
+            Text("+\(stat.added)").font(.caption.monospaced()).foregroundStyle(.green)
+            Text("−\(stat.removed)").font(.caption.monospaced()).foregroundStyle(.red)
+          }
           Spacer(minLength: 0)
           if call.result?.isEmpty == false {
             Image(systemName: "chevron.right")
@@ -465,10 +492,18 @@ private struct ToolRow: View {
         .contentShape(.rect)
       }
       .buttonStyle(.plain)
+      if !call.todos.isEmpty {
+        TodoList(todos: call.todos)
+      }
+      if !call.diff.isEmpty {
+        DiffView(hunks: call.diff, isTruncated: call.isDiffTruncated)
+      }
       if isExpanded, let result = call.result, !result.isEmpty {
         Text(result)
           .font(.caption.monospaced())
-          .foregroundStyle(.secondary)
+          .foregroundStyle(
+            call.status == .failed ? AnyShapeStyle(Color.red) : AnyShapeStyle(HierarchicalShapeStyle.secondary)
+          )
           .textSelection(.enabled)
           .padding(8)
           .frame(maxWidth: .infinity, alignment: .leading)
@@ -485,6 +520,86 @@ private struct ToolRow: View {
     case .running: ProgressView().controlSize(.mini)
     case .succeeded: Image(systemName: "checkmark").font(.caption).foregroundStyle(.green)
     case .failed: Image(systemName: "xmark").font(.caption).foregroundStyle(.red)
+    }
+  }
+}
+
+/// `TodoWrite`'s list, as Claude Code draws it: done items struck through,
+/// the one in progress bold.
+private struct TodoList: View {
+  let todos: [ClaudeTodo]
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 4) {
+      ForEach(Array(todos.enumerated()), id: \.offset) { _, todo in
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+          switch todo.status {
+          case .completed: Image(systemName: "checkmark.square.fill").foregroundStyle(.green)
+          case .inProgress: Image(systemName: "square.dotted").foregroundStyle(.orange)
+          case .pending: Image(systemName: "square").foregroundStyle(.secondary)
+          }
+          Text(todo.content)
+            .fontWeight(todo.status == .inProgress ? .semibold : .regular)
+            .strikethrough(todo.status == .completed)
+            .foregroundStyle(todo.status == .completed ? .secondary : .primary)
+        }
+        .font(.footnote)
+      }
+    }
+    .padding(.leading, 24)
+  }
+}
+
+/// An Edit/Write change: removed lines red, added lines green.
+private struct DiffView: View {
+  let hunks: [ClaudeDiffHunk]
+  let isTruncated: Bool
+
+  var body: some View {
+    ScrollView(.horizontal) {
+      VStack(alignment: .leading, spacing: 0) {
+        ForEach(Array(hunks.enumerated()), id: \.offset) { index, hunk in
+          if index > 0 {
+            Text("⋯").foregroundStyle(.tertiary).padding(.horizontal, 8)
+          }
+          ForEach(Array(hunk.rows.enumerated()), id: \.offset) { _, row in
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+              if let number = row.number {
+                Text("\(number)").foregroundStyle(.tertiary).frame(minWidth: 28, alignment: .trailing)
+              }
+              Text(Self.sign(row.kind)).foregroundStyle(Self.tint(row.kind))
+              Text(row.text)
+            }
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Self.tint(row.kind).opacity(row.kind == .context ? 0 : 0.16))
+          }
+        }
+        if isTruncated {
+          Text("Diff truncated").foregroundStyle(.secondary).padding(.horizontal, 8).padding(.top, 4)
+        }
+      }
+      .font(.caption.monospaced())
+      .textSelection(.enabled)
+      .padding(.vertical, 6)
+    }
+    .background(.quaternary.opacity(0.4), in: .rect(cornerRadius: 8))
+    .clipShape(.rect(cornerRadius: 8))
+  }
+
+  static func sign(_ kind: ClaudeDiffHunk.Row.Kind) -> String {
+    switch kind {
+    case .added: "+"
+    case .removed: "-"
+    case .context: " "
+    }
+  }
+
+  static func tint(_ kind: ClaudeDiffHunk.Row.Kind) -> Color {
+    switch kind {
+    case .added: .green
+    case .removed: .red
+    case .context: .secondary
     }
   }
 }
@@ -672,12 +787,14 @@ private struct ChoiceRow: View {
   }
 }
 
-/// The plan behind a plan-approval prompt, with the prompt's options.
+/// The plan behind a plan-approval prompt. The plan owns the screen; the
+/// prompt's options sit one tap away behind an opaque bar.
 private struct PlanSheet: View {
   let plan: String
   let choices: [ClaudeScreen.Choice]
   let choose: (ClaudeScreen.Choice) -> Void
   @Environment(\.dismiss) private var dismiss
+  @State private var isShowingOptions = false
 
   var body: some View {
     NavigationStack {
@@ -694,29 +811,68 @@ private struct PlanSheet: View {
         }
       }
       .safeAreaInset(edge: .bottom, spacing: 0) {
-        VStack(spacing: 8) {
-          ForEach(choices) { choice in
-            Button {
-              choose(choice)
-            } label: {
-              HStack {
-                Text("\(choice.number)").font(.footnote.monospaced()).foregroundStyle(.secondary)
-                Text(choice.label).multilineTextAlignment(.leading)
-                Spacer(minLength: 0)
-              }
-              .padding(.horizontal, 12)
-              .padding(.vertical, 10)
-              .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
-            .glassEffect(.regular.interactive(), in: .rect(cornerRadius: 12))
-            .accessibilityIdentifier("plan-choice-\(choice.number)")
+        VStack(spacing: 0) {
+          Divider()
+          Button {
+            isShowingOptions = true
+          } label: {
+            Label("Respond…", systemImage: "arrowshape.turn.up.left")
+              .font(.body.weight(.semibold))
+              .frame(maxWidth: .infinity)
           }
+          .buttonStyle(.borderedProminent)
+          .controlSize(.large)
+          .disabled(choices.isEmpty)
+          .accessibilityHint("Shows the options for this plan")
+          .accessibilityIdentifier("plan-respond-button")
+          .padding(.horizontal)
+          .padding(.vertical, 10)
         }
-        .padding()
+        .background(.background)
       }
       .accessibilityIdentifier("plan-sheet")
+      .sheet(isPresented: $isShowingOptions) {
+        PlanOptionsSheet(choices: choices) { choice in
+          isShowingOptions = false
+          choose(choice)
+        }
+      }
     }
+  }
+}
+
+/// The plan prompt's options, as an opaque list over the plan.
+private struct PlanOptionsSheet: View {
+  let choices: [ClaudeScreen.Choice]
+  let choose: (ClaudeScreen.Choice) -> Void
+  @Environment(\.dismiss) private var dismiss
+
+  var body: some View {
+    NavigationStack {
+      List(choices) { choice in
+        Button {
+          choose(choice)
+        } label: {
+          HStack(alignment: .firstTextBaseline) {
+            Text("\(choice.number)").font(.footnote.monospaced()).foregroundStyle(.secondary)
+            Text(choice.label).multilineTextAlignment(.leading)
+            Spacer(minLength: 0)
+          }
+          .contentShape(.rect)
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("plan-choice-\(choice.number)")
+      }
+      .navigationTitle("Respond")
+      .navigationBarTitleDisplayMode(.inline)
+      .toolbar {
+        ToolbarItem(placement: .cancellationAction) {
+          Button("Back to plan") { dismiss() }
+        }
+      }
+      .accessibilityIdentifier("plan-options-sheet")
+    }
+    .presentationDetents([.medium, .large])
   }
 }
 
