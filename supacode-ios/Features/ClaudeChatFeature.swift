@@ -31,6 +31,14 @@ struct ClaudeChatFeature {
     /// A free-text choice ("Tell Claude what to change") was picked: the next
     /// send is its answer.
     var freeTextChoice: Int?
+    /// Fork (remote send): files sent from the Mac, by ID.
+    var attachments: IdentifiedArrayOf<RemoteAttachment> = []
+    /// Downloaded previews, by attachment ID.
+    var previews: [RemoteAttachment.ID: URL] = [:]
+    /// Attachments whose original is downloading for the viewer.
+    var openingAttachments: Set<RemoteAttachment.ID> = []
+    var failedPreviews: Set<RemoteAttachment.ID> = []
+    var viewer: AttachmentViewer?
     /// Multi-select boxes ticked here but not yet seen ticked on the Mac. A
     /// screen read already in flight when the digit went out still shows the
     /// old state; holding the tap stops the box flickering back. Each entry
@@ -38,6 +46,15 @@ struct ClaudeChatFeature {
     var pendingToggles: [Int: PendingToggle] = [:]
     /// Submit was tapped; the card stays (disabled) until the review page arrives.
     var isSubmittingMultiSelect = false
+    /// Fork (remote upload): files attached to the draft, as chips above the composer.
+    var outgoing: IdentifiedArrayOf<OutgoingChip> = []
+    /// Picked items still being copied or scaled down.
+    var preparingCount = 0
+    /// Send was tapped and the chips are on their way to the Mac.
+    var isUploading = false
+    /// Why an attachment couldn't be added or sent. Apart from `error`, which
+    /// the next good poll clears before it can be read.
+    var attachmentError: String?
 
     var id: String { surfaceID }
     var isBusy: Bool { screen.isBusy || status == "busy" }
@@ -52,8 +69,11 @@ struct ClaudeChatFeature {
     /// so only the choice buttons and Stop work until it's answered.
     var isAsking: Bool { !screen.choices.isEmpty }
     var canSend: Bool {
-      (!isAsking || freeTextChoice != nil) && !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        && pendingPrompt == nil
+      guard pendingPrompt == nil, !isUploading, preparingCount == 0 else { return false }
+      let hasText = !draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+      // A question's free-text answer is typed into the prompt; files can't go there.
+      if isAsking { return freeTextChoice != nil && hasText }
+      return hasText || !outgoing.isEmpty
     }
 
     struct PendingToggle: Equatable {
@@ -65,6 +85,24 @@ struct ClaudeChatFeature {
       self.surfaceID = surfaceID
       self.tabTitle = tabTitle
     }
+  }
+
+  /// A file attached to the draft.
+  struct OutgoingChip: Equatable, Identifiable {
+    var attachment: OutgoingAttachment
+    /// Fraction sent, while it uploads.
+    var progress: Double?
+    /// Where it landed on the Mac. Kept across a failed send, so a retry
+    /// uploads only what's missing.
+    var remotePath: String?
+    var id: OutgoingAttachment.ID { attachment.id }
+  }
+
+  /// A sent file open full screen.
+  struct AttachmentViewer: Equatable, Identifiable {
+    var attachment: RemoteAttachment
+    var url: URL
+    var id: RemoteAttachment.ID { attachment.id }
   }
 
   enum Action: BindableAction {
@@ -81,6 +119,19 @@ struct ClaudeChatFeature {
     case modeSwitchFinished(ClaudeMode, reached: Bool)
     case slashCommand(String)
     case openTerminalTapped
+    case attachmentAppeared(RemoteAttachment.ID)
+    case attachmentTapped(RemoteAttachment.ID)
+    case attachmentLoaded(RemoteAttachment.ID, RemoteAttachment.Variant, Result<URL, any Error>)
+    case attachmentsPicked([AttachmentSource])
+    case attachmentPickFailed(String)
+    /// Text and files the Share Extension saved for this tab.
+    case sharedItemsReceived(text: String?, sources: [AttachmentSource])
+    case attachmentPrepared(Result<OutgoingAttachment, any Error>)
+    case chipRemoveTapped(OutgoingAttachment.ID)
+    case uploadProgress(OutgoingAttachment.ID, Double)
+    case uploadFinished(OutgoingAttachment.ID, path: String)
+    case uploadFailed(OutgoingAttachment.ID, String)
+    case uploadsCompleted
     case delegate(Delegate)
 
     enum Delegate: Equatable {
@@ -89,14 +140,16 @@ struct ClaudeChatFeature {
   }
 
   @Dependency(\.remoteClient) var remoteClient
+  @Dependency(\.attachmentClient) var attachmentClient
   @Dependency(\.continuousClock) var clock
 
   static let pollInterval: Duration = .milliseconds(1500)
 
-  private enum CancelID {
+  private enum CancelID: Hashable {
     case polling
     case poll
     case mode
+    case preview(RemoteAttachment.ID)
   }
 
   var body: some ReducerOf<Self> {
@@ -144,6 +197,10 @@ struct ClaudeChatFeature {
         state.sessionID = response.sessionID
         state.status = response.status
         if let lines = response.lines { state.transcript.append(lines) }
+        if let attachments = response.attachments {
+          state.transcript.merge(attachments)
+          for attachment in attachments { state.attachments[id: attachment.id] = attachment }
+        }
         if let offset = response.offset { state.offset = offset }
         if let screen = response.screen {
           let next = ClaudeScreen(lines: screen).withDetails(from: state.transcript.pendingQuestions)
@@ -176,19 +233,89 @@ struct ClaudeChatFeature {
 
       case .sendTapped:
         let text = state.draft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, state.pendingPrompt == nil else { return .none }
+        guard state.pendingPrompt == nil, !state.isUploading, state.preparingCount == 0 else { return .none }
         if state.isAsking {
           // Only a picked free-text choice takes typed input; it answers the
           // prompt rather than starting a turn, so no optimistic bubble.
-          guard state.freeTextChoice != nil else { return .none }
+          guard state.freeTextChoice != nil, !text.isEmpty else { return .none }
           state.draft = ""
           state.freeTextChoice = nil
           state.isShowingPlan = false
           return input(state, state.host.commands.claudeInput(surfaceID: state.surfaceID, text: text), prompt: nil)
         }
+        if !state.outgoing.isEmpty {
+          // Files first; the prompt goes out once every path is known.
+          state.isUploading = true
+          state.attachmentError = nil
+          return upload(state)
+        }
+        guard !text.isEmpty else { return .none }
         state.draft = ""
         state.pendingPrompt = text
         return input(state, state.host.commands.claudeInput(surfaceID: state.surfaceID, text: text), prompt: text)
+
+      case .attachmentsPicked(let sources):
+        guard !sources.isEmpty else { return .none }
+        state.preparingCount += sources.count
+        state.attachmentError = nil
+        return .run { send in
+          for source in sources {
+            await send(.attachmentPrepared(Result { try await attachmentClient.prepare(source) }))
+          }
+        }
+
+      case .sharedItemsReceived(let text, let sources):
+        if let text = text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty {
+          state.draft = state.draft.isEmpty ? text : "\(state.draft)\n\(text)"
+        }
+        return .send(.attachmentsPicked(sources))
+
+      case .attachmentPickFailed(let message):
+        state.attachmentError = message
+        return .none
+
+      case .attachmentPrepared(let result):
+        state.preparingCount = max(0, state.preparingCount - 1)
+        switch result {
+        case .success(let attachment):
+          state.outgoing.append(OutgoingChip(attachment: attachment))
+        case .failure(let error):
+          state.attachmentError = error.localizedDescription
+        }
+        return .none
+
+      case .chipRemoveTapped(let id):
+        guard !state.isUploading else { return .none }
+        state.outgoing.remove(id: id)
+        state.attachmentError = nil
+        return .none
+
+      case .uploadProgress(let id, let fraction):
+        state.outgoing[id: id]?.progress = fraction
+        return .none
+
+      case .uploadFinished(let id, let path):
+        state.outgoing[id: id]?.progress = nil
+        state.outgoing[id: id]?.remotePath = path
+        return .none
+
+      case .uploadFailed(let id, let message):
+        // The draft and its chips stay, ready for another try.
+        state.isUploading = false
+        state.outgoing[id: id]?.progress = nil
+        let name = state.outgoing[id: id]?.attachment.name ?? "the file"
+        state.attachmentError = "Couldn't send \(name): \(message)"
+        return .none
+
+      case .uploadsCompleted:
+        state.isUploading = false
+        let paths = state.outgoing.compactMap(\.remotePath)
+        guard paths.count == state.outgoing.count else { return .none }
+        let prompt = RemoteUpload.prompt(text: state.draft, paths: paths)
+        state.draft = ""
+        state.outgoing = []
+        state.pendingPrompt = prompt
+        return input(state, state.host.commands.claudeInput(surfaceID: state.surfaceID, text: prompt), prompt: prompt)
 
       case .inputFinished(_, .success):
         return .send(.poll)
@@ -278,7 +405,75 @@ struct ClaudeChatFeature {
 
       case .openTerminalTapped:
         return .send(.delegate(.openTerminal(surfaceID: state.surfaceID, title: state.tabTitle)))
+
+      case .attachmentAppeared(let id):
+        guard let attachment = state.attachments[id: id], attachment.hasPreview, state.previews[id] == nil,
+          !state.failedPreviews.contains(id)
+        else { return .none }
+        return load(attachment, .preview, state)
+          .cancellable(id: CancelID.preview(id), cancelInFlight: false)
+
+      case .attachmentTapped(let id):
+        guard let attachment = state.attachments[id: id], !state.openingAttachments.contains(id) else {
+          return .none
+        }
+        state.openingAttachments.insert(id)
+        return load(attachment, .original, state)
+
+      case .attachmentLoaded(let id, .preview, .success(let url)):
+        state.previews[id] = url
+        return .none
+
+      case .attachmentLoaded(let id, .preview, .failure):
+        // The card falls back to an icon; tapping still opens the original.
+        state.failedPreviews.insert(id)
+        return .none
+
+      case .attachmentLoaded(let id, .original, let result):
+        state.openingAttachments.remove(id)
+        switch result {
+        case .success(let url):
+          if let attachment = state.attachments[id: id] { state.viewer = AttachmentViewer(attachment: attachment, url: url) }
+        case .failure(let error):
+          state.error = "Couldn't open the file: \(error.localizedDescription)"
+        }
+        return .none
       }
+    }
+  }
+
+  private func load(
+    _ attachment: RemoteAttachment, _ variant: RemoteAttachment.Variant, _ state: State
+  ) -> Effect<Action> {
+    let host = state.host
+    let surfaceID = state.surfaceID
+    return .run { send in
+      let result = await Result { try await attachmentClient.load(attachment, variant, surfaceID, host) }
+      await send(.attachmentLoaded(attachment.id, variant, result))
+    }
+  }
+
+  /// Uploads the chips that aren't on the Mac yet, one at a time, and stops at
+  /// the first failure.
+  private func upload(_ state: State) -> Effect<Action> {
+    let host = state.host
+    let surfaceID = state.surfaceID
+    let waiting = state.outgoing.filter { $0.remotePath == nil }.map(\.attachment)
+    return .run { send in
+      for attachment in waiting {
+        let id = attachment.id
+        await send(.uploadProgress(id, 0))
+        do {
+          let path = try await attachmentClient.upload(attachment, surfaceID, host) { fraction in
+            await send(.uploadProgress(id, fraction))
+          }
+          await send(.uploadFinished(id, path: path))
+        } catch {
+          await send(.uploadFailed(id, error.localizedDescription))
+          return
+        }
+      }
+      await send(.uploadsCompleted)
     }
   }
 
