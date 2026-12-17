@@ -9,6 +9,7 @@ struct SupacodeCLI: ParsableCommand {
       OpenCommand.self,
       WorktreeCommand.self,
       PaneCommand.self,
+      InspectorCommand.self,  // Fork (shared Claude panel)
       TabCommand.self,
       SurfaceCommand.self,
       BrowserCommand.self,  // Fork (agent browser access)
