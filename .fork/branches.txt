@@ -22,5 +22,4 @@ fork/langgraph-runs
 fork/remote-quick-worktree
 fork/email-drafts
 fork/activity-log
-fork/sidebar-roles
 fork/remote-prompt-actions
