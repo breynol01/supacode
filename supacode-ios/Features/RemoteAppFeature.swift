@@ -13,14 +13,6 @@ struct RemoteAppFeature {
     var id: String { surfaceID }
   }
 
-  /// A row in the Active section; keeps its repository name for the caption.
-  struct ActiveWorktree: Equatable, Identifiable, Sendable {
-    var repositoryName: String
-    var worktree: RemoteWorktree
-    var rank: Int
-    var id: String { worktree.id }
-  }
-
   enum ConnectionState: Equatable, Sendable {
     case idle
     case connecting
@@ -36,6 +28,9 @@ struct RemoteAppFeature {
     var lastUpdated: Date?
     var selectedWorktreeID: String?
     var showArchived = false
+    /// Local expand/collapse choices for the Mac's repository groups (true =
+    /// collapsed). A group without an entry follows the Mac.
+    var groupOverrides: [String: Bool] = [:]
     var terminal: TerminalTarget?
     var actionInFlight = false
     var banner: String?
@@ -58,32 +53,19 @@ struct RemoteAppFeature {
     /// through a `@Bindable` store would go through its deprecated setter.
     var hostConfig: HostConfig { host }
 
-    /// Repository sections, minus worktrees hoisted into `activeWorktrees`.
-    var visibleRepositories: [RemoteRepository] {
+    /// The list as the Mac's sidebar draws it (see `RemoteSidebarLayout`).
+    var sidebarSections: [RemoteSidebarSection] {
       guard let snapshot else { return [] }
-      return snapshot.repositories.map { repository in
-        var repository = repository
-        repository.worktrees = repository.worktrees.filter {
-          !$0.isActive && (showArchived || $0.status != .archived)
-        }
-        return repository
-      }
+      return RemoteSidebarLayout.sections(for: snapshot, showArchived: showArchived, groupOverrides: groupOverrides)
     }
 
-    /// The Active section, as on the Mac sidebar: across repositories, most
-    /// urgent first, then by name.
-    var activeWorktrees: [ActiveWorktree] {
-      guard let snapshot else { return [] }
-      return snapshot.repositories
-        .flatMap { repository in
-          repository.worktrees.compactMap { worktree in
-            worktree.activityRank.map { ActiveWorktree(repositoryName: repository.name, worktree: worktree, rank: $0) }
-          }
-        }
-        .sorted {
-          ($0.rank, $0.worktree.name.lowercased(), $0.worktree.id)
-            < ($1.rank, $1.worktree.name.lowercased(), $1.worktree.id)
-        }
+    /// The full worktree behind a sidebar row, for actions and the detail view.
+    func worktree(id: String) -> RemoteWorktree? {
+      snapshot?.repositories.lazy.flatMap(\.worktrees).first { $0.id == id }
+    }
+
+    func repository(id: String) -> RemoteRepository? {
+      snapshot?.repositories.first { $0.id == id }
     }
 
     var selectedWorktree: RemoteWorktree? {
@@ -108,6 +90,7 @@ struct RemoteAppFeature {
     case refresh
     case snapshotResponse(Result<RemoteSnapshot, any Error>)
     case selectWorktree(String?)
+    case toggleGroup(name: String)
     case openTab(RemoteTab)
     case setTerminal(TerminalTarget?)
     case newTabTapped(worktreeID: String, input: String?)
@@ -153,6 +136,13 @@ struct RemoteAppFeature {
     Reduce { state, action in
       switch action {
       case .binding:
+        return .none
+
+      case .toggleGroup(let name):
+        let isCollapsed = state.sidebarSections.contains {
+          if case .group(name, true, _) = $0.kind { true } else { false }
+        }
+        state.groupOverrides[name] = !isCollapsed
         return .none
 
       case .task:
