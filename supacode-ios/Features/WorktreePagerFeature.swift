@@ -31,6 +31,9 @@ struct WorktreePagerFeature {
     /// Per-surface choices that override the tab's natural mode: "Terminal"
     /// from a chat, or a new `claude` tab before its agent badge shows.
     var modeOverrides: [String: PageMode] = [:]
+    /// Fork (quick worktree): a Claude tab just started from the phone, whose
+    /// chat opens with the keyboard up so the first thing is the prompt.
+    var focusComposerSurface: String?
     @Presents var live: Live.State?
 
     var id: String { worktreeID }
@@ -40,7 +43,10 @@ struct WorktreePagerFeature {
       self.worktreeName = worktreeName
       self.pages = pages
       self.selection = Self.canonical(selection, in: pages)
-      if forceChat { modeOverrides[self.selection] = .chat }
+      if forceChat {
+        modeOverrides[self.selection] = .chat
+        focusComposerSurface = self.selection
+      }
       self.live = makeLive()
     }
 
@@ -63,7 +69,11 @@ struct WorktreePagerFeature {
     func makeLive() -> Live.State? {
       guard !selectionClosed, let tab = selectedTab else { return nil }
       switch mode(for: tab) {
-      case .chat: return .chat(ClaudeChatFeature.State(surfaceID: tab.surfaceID, tabTitle: tab.title))
+      case .chat:
+        return .chat(
+          ClaudeChatFeature.State(
+            surfaceID: tab.surfaceID, tabTitle: tab.title,
+            focusComposerOnAppear: focusComposerSurface == tab.surfaceID))
       case .sidePanel: return .sidePanel(SidePanelFeature.State(surfaceID: tab.surfaceID, title: tab.title))
       // The terminal page owns its SSH session in the view.
       case .terminal: return nil
