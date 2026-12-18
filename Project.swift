@@ -59,6 +59,7 @@ let testDependencies: [TargetDependency] = [
   .target(name: "SupacodeRemoteKit"),
   .target(name: "SupacodeUI"),  // Fork (shared sidebar)
   .target(name: "SupacodeFeatures"),  // Fork (shared Claude panel)
+  .target(name: "SupacodeWatchKit"),  // Fork (watch app): its reducer is tested here too
   .target(name: "SupacodeSettingsShared"),
   .target(name: "SupacodeSettingsFeature"),
   .target(name: "supacode"),
@@ -242,10 +243,10 @@ let project = Project(
     // Codable value types with no UI.
     .target(
       name: "SupacodeRemoteKit",
-      destinations: [.mac, .iPhone, .iPad],
+      destinations: [.mac, .iPhone, .iPad, .appleWatch],  // Fork (watch app)
       product: .staticFramework,
       bundleId: "app.supabit.supacode.remote-kit",
-      deploymentTargets: .multiplatform(iOS: "26.0", macOS: "26.0"),
+      deploymentTargets: .multiplatform(iOS: "26.0", macOS: "26.0", watchOS: "26.0"),
       infoPlist: .default,
       buildableFolders: [
         "SupacodeRemoteKit",
@@ -282,6 +283,34 @@ let project = Project(
         defaultSettings: .essential
       )
     ),
+    // Fork (watch app, issue #74 phase 2): what the watch app is made of, and
+    // the one target besides SupacodeRemoteKit that builds for watchOS: the
+    // relay client (WatchConnectivity), the watch's reducer and its prompt
+    // views. SupacodeUI and SupacodeFeatures hold code the watch can't build
+    // (the side panel, run graphs), so the watch parts live here. It is plain
+    // SwiftUI and TCA, so the Mac and iOS builds and test bundles compile it.
+    .target(
+      name: "SupacodeWatchKit",
+      destinations: [.mac, .iPhone, .iPad, .appleWatch],
+      product: .staticFramework,
+      bundleId: "app.supabit.supacode.watch-kit",
+      deploymentTargets: .multiplatform(iOS: "26.0", macOS: "26.0", watchOS: "26.0"),
+      infoPlist: .default,
+      buildableFolders: [
+        "SupacodeWatchKit",
+      ],
+      dependencies: [
+        .target(name: "SupacodeRemoteKit"),
+        .external(name: "ComposableArchitecture"),
+        .external(name: "Dependencies"),
+      ],
+      settings: .settings(
+        base: [
+          "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
+        ],
+        defaultSettings: .essential
+      )
+    ),
     // Fork (shared Claude panel): TCA features both apps run unchanged. A
     // feature lives here with a client interface (`TestDependencyKey`); each
     // app registers only the live client (its transport) and a thin shell.
@@ -299,6 +328,7 @@ let project = Project(
       dependencies: [
         .target(name: "SupacodeRemoteKit"),
         .target(name: "SupacodeUI"),
+        .target(name: "SupacodeWatchKit"),  // Fork (watch app): WatchRelayFeature
         .external(name: "ComposableArchitecture"),
         .external(name: "Dependencies"),
       ],
@@ -469,7 +499,9 @@ let project = Project(
         .target(name: "SupacodeRemoteKit"),
         .target(name: "SupacodeUI"),  // Fork (shared sidebar)
         .target(name: "SupacodeFeatures"),  // Fork (shared Claude panel)
+        .target(name: "SupacodeWatchKit"),  // Fork (watch app): the relay's live client
         .target(name: "supacode-ios-share"),  // Fork (remote upload): embedded in the app
+        .target(name: "supacode-watch"),  // Fork (watch app): embedded in the app
         .external(name: "ComposableArchitecture"),
         .external(name: "Dependencies"),
         .external(name: "Sharing"),
@@ -545,6 +577,47 @@ let project = Project(
         defaultSettings: .essential
       )
     ),
+    // Fork (watch app, issue #74 phase 2): Supacode on Apple Watch, embedded
+    // in Supacode Remote. A thin shell over SupacodeWatchKit: it holds no SSH
+    // key and reaches the Mac only through the iPhone (WatchConnectivity).
+    .target(
+      name: "supacode-watch",
+      destinations: [.appleWatch],
+      product: .app,
+      productName: "SupacodeRemoteWatch",
+      bundleId: "$(SUPACODE_REMOTE_BUNDLE_ID).watchkitapp",
+      deploymentTargets: .watchOS("26.0"),
+      infoPlist: .extendingDefault(with: [
+        "CFBundleDisplayName": "Supacode",
+        "WKApplication": true,
+        "WKCompanionAppBundleIdentifier": "$(SUPACODE_REMOTE_BUNDLE_ID)",
+      ]),
+      resources: [
+        // The app icon, shared with the iPhone app (one PNG, two platforms).
+        "supacode-ios/Resources/Assets.xcassets"
+      ],
+      buildableFolders: [
+        "supacode-watch"
+      ],
+      dependencies: [
+        .target(name: "SupacodeRemoteKit"),
+        .target(name: "SupacodeWatchKit"),
+        .external(name: "ComposableArchitecture"),
+        .external(name: "Dependencies"),
+      ],
+      settings: .settings(
+        base: [
+          "ASSETCATALOG_COMPILER_APPICON_NAME": "AppIcon",
+          "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
+          "TARGETED_DEVICE_FAMILY": "4",
+        ],
+        configurations: [
+          .debug(name: .debug, xcconfig: "Configurations/Remote.xcconfig"),
+          .release(name: .release, xcconfig: "Configurations/Remote.xcconfig"),
+        ],
+        defaultSettings: .essential
+      )
+    ),
     .target(
       name: "supacodeIOSTests",
       destinations: [.iPhone, .iPad],
@@ -560,6 +633,7 @@ let project = Project(
         .target(name: "supacode-ios"),
         .target(name: "SupacodeRemoteKit"),
         .target(name: "SupacodeFeatures"),
+        .target(name: "SupacodeWatchKit"),  // Fork (watch app)
         .external(name: "ComposableArchitecture"),
         .external(name: "DependenciesTestSupport"),
       ],
@@ -633,6 +707,12 @@ let project = Project(
       testAction: .targets(["supacodeIOSTests"], configuration: .debug),
       runAction: .runAction(configuration: .debug, executable: "supacode-ios"),
       archiveAction: .archiveAction(configuration: .release)
+    ),
+    // Fork (watch app): the watch app alone, without the iPhone app around it.
+    .scheme(
+      name: "supacode-watch",
+      buildAction: .buildAction(targets: ["supacode-watch"]),
+      runAction: .runAction(configuration: .debug, executable: "supacode-watch")
     ),
     .scheme(
       name: "supacode-ios-ui",

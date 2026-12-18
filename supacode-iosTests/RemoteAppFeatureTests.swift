@@ -2,6 +2,7 @@ import ComposableArchitecture
 import Foundation
 import SupacodeFeatures
 import SupacodeRemoteKit
+import SupacodeWatchKit
 import Testing
 
 @testable import SupacodeRemote
@@ -1154,5 +1155,44 @@ struct RemoteAppFeatureTests {
     let line = TerminalSession.attachLine(Self.host, surfaceID: "S")
     #expect(MarkerFilter.firstRange(of: TerminalSession.marker, in: Array(line.utf8)) == nil)
     #expect(line.hasSuffix("'remote' 'attach' '--surface' 'S'\n"))
+  }
+
+  // Fork (watch app, issue #74 phase 2).
+  @Test func aWatchAnswerRunsThroughThePromptReducerAndReportsBack() async {
+    let sent = LockIsolated<[RemoteWatchMessage]>([])
+    let commands = LockIsolated<[String]>([])
+    let clock = TestClock()
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.continuousClock = clock
+      // The tab no longer shows a prompt: answered on the Mac first.
+      $0.promptActionClient.run = { command in
+        commands.withValue { $0.append(command) }
+        return "{}"
+      }
+      $0.watchRelayClient.send = { message in
+        sent.withValue { $0.append(message) }
+        return true
+      }
+    }
+    store.exhaustivity = .off
+
+    let answer = RemoteWatchAnswer(
+      surfaceID: Self.tab.surfaceID, worktreeID: "%2Frepo%2Ffeature", promptID: "00000000000000aa",
+      kind: .question, action: .choice(2))
+    await store.send(.watchRelay(.message(.answer(answer))))
+    await store.receive(\.promptAction.received)
+    await store.receive(\.promptAction.finished)
+    await store.receive(\.watchRelay.answered)
+    await clock.advance(by: WatchRelayFeature.settleDelay)
+    await store.receive(\.watchRelay.promptsLoaded)
+    // Read, then nothing pressed; the watch hears "changed" and gets the list again.
+    #expect(commands.value.allSatisfy { !$0.contains("'input'") })
+    #expect(
+      sent.value == [
+        .outcome(RemoteWatchOutcome(promptID: "00000000000000aa", result: .changed)),
+        .prompts([]),
+      ])
   }
 }

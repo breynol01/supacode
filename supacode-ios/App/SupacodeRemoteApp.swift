@@ -73,6 +73,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     NotificationCenter.default.addObserver(
       forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil
     ) { _ in DiagnosticsStore.markForeground() }
+    // Fork (watch app): the watch can launch the app in the background to
+    // ask what is waiting, before any scene exists.
+    store.send(.watchRelay(.start))
     let center = UNUserNotificationCenter.current()
     center.delegate = self
     // Fork (actionable pushes): the buttons a prompt's push can ask for.
@@ -175,10 +178,6 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
   }
 
   nonisolated static func payload(from userInfo: [AnyHashable: Any]) -> RemotePushPayload? {
-    guard let raw = userInfo[RemoteProtocol.pushPayloadKey],
-      JSONSerialization.isValidJSONObject(raw),
-      let data = try? JSONSerialization.data(withJSONObject: raw)
-    else { return nil }
-    return try? JSONDecoder().decode(RemotePushPayload.self, from: data)
+    RemotePushPayload(userInfo: userInfo)
   }
 }

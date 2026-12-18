@@ -258,4 +258,92 @@ struct RemotePushPromptTests {
     #expect(RemotePromptAction(identifier: RemotePromptAction.denyIdentifier, text: nil) == .deny)
     #expect(RemotePromptAction(identifier: "com.apple.UNNotificationDefaultActionIdentifier", text: nil) == nil)
   }
+
+  // MARK: Watch (issue #74 phase 2).
+
+  static let described = ClaudeScreen(lines: [
+    "Which fruit should the demo use?",
+    "",
+    "❯ 1. Apple",
+    "     Crisp and common.",
+    "  2. Banana",
+    "     Soft and sweet.",
+    "  3. Type something.",
+    "",
+    "Enter to select · ↑/↓ to navigate · Esc to cancel",
+  ])
+
+  @Test func choicesCarryTheirDescriptionsAndCheckboxes() throws {
+    let prompt = try #require(Self.prompt(Self.described))
+    #expect(prompt.choices.map(\.description) == ["Crisp and common.", "Soft and sweet."])
+    #expect(prompt.choices.map(\.isChecked) == [nil, nil])
+    let boxes = try #require(Self.prompt(Self.multiSelect))
+    #expect(boxes.choices.map(\.isChecked) == [false, true])
+  }
+
+  @Test func aPromptFromAnOlderMacDecodesWithoutDescriptions() throws {
+    let json =
+      #"{"kind":"question","promptID":"00000000000000aa","question":"Pick one","#
+      + #""choices":[{"number":1,"label":"Apple"}],"isMultiSelect":false}"#
+    let prompt = try JSONDecoder().decode(RemotePushPrompt.self, from: Data(json.utf8))
+    #expect(prompt.choices == [RemotePushPrompt.Choice(number: 1, label: "Apple")])
+    // And a choice without a description encodes no key for it.
+    let encoded = String(decoding: try JSONEncoder().encode(prompt), as: UTF8.self)
+    #expect(!encoded.contains("description"))
+    #expect(!encoded.contains("isChecked"))
+  }
+
+  @Test func theRelayKeepsMoreOfThePlanThanAPush() throws {
+    let plan = String(repeating: "Step with some synthetic text. ", count: 60)
+    let push = try #require(RemotePushPrompt(surfaceID: Self.surface, screen: Self.plan, plan: plan))
+    let relay = try #require(RemotePushPrompt(surfaceID: Self.surface, screen: Self.plan, plan: plan, detail: .relay))
+    #expect((push.planSummary ?? "").utf8.count <= RemotePushPrompt.Detail.push.maxPlanBytes + 3)
+    #expect((relay.planSummary ?? "").utf8.count > RemotePushPrompt.Detail.push.maxPlanBytes)
+    #expect(push.promptID == relay.promptID)
+  }
+
+  @Test func aPushWithDescribedChoicesStillFitsAPNs() throws {
+    let long = String(repeating: "é", count: 400)
+    let screen = ClaudeScreen(
+      prompt: long,
+      choices: (1...9).map { ClaudeScreen.Choice(number: $0, label: long, detail: long) })
+    let prompt = try #require(Self.prompt(screen))
+    let alert = APNsRequestBuilder.Alert(
+      title: "feature · Claude Code", body: prompt.alertBody,
+      payload: RemotePushPayload(kind: .awaitingInput, worktreeID: "%2Frepo", surfaceID: Self.surface, prompt: prompt),
+      threadID: "%2Frepo")
+    #expect(try APNsRequestBuilder.body(for: alert).count < 4096)
+  }
+
+  @Test func multiSelectTogglesOnlyTheBoxesThatDifferThenMovesOn() {
+    // Cheese is off and Olives is on: asking for Cheese alone ticks 1 and unticks 2.
+    #expect(
+      RemotePromptAction.multiSelect([1]).steps(on: Self.multiSelect, kind: .question)
+        == [.key(.one), .key(.two), .key(.right)])
+    // Already as asked: only Submit.
+    #expect(RemotePromptAction.multiSelect([2]).steps(on: Self.multiSelect, kind: .question) == [.key(.right)])
+    // A number that is no checkbox on the live screen presses nothing.
+    #expect(RemotePromptAction.multiSelect([3]).steps(on: Self.multiSelect, kind: .question) == nil)
+    #expect(RemotePromptAction.multiSelect([1]).steps(on: Self.question, kind: .question) == nil)
+  }
+
+  @Test func watchMessagesSurviveTheWatchConnectivityDictionary() throws {
+    let prompt = try #require(Self.prompt(Self.described, plan: nil))
+    let messages: [RemoteWatchMessage] = [
+      .listRequest,
+      .prompts([
+        RemoteWatchPrompt(
+          surfaceID: Self.surface, worktreeID: "%2Frepo", title: "feature", prompt: prompt, acceptsText: true)
+      ]),
+      .answer(
+        RemoteWatchAnswer(
+          surfaceID: Self.surface, worktreeID: nil, promptID: prompt.promptID, kind: .question,
+          action: .multiSelect([1, 2]))),
+      .outcome(RemoteWatchOutcome(promptID: prompt.promptID, result: .changed)),
+    ]
+    for message in messages {
+      #expect(RemoteWatchMessage(dictionary: message.dictionary) == message)
+    }
+    #expect(RemoteWatchMessage(dictionary: ["other": 1]) == nil)
+  }
 }

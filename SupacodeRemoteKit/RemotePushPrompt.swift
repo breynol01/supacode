@@ -17,11 +17,27 @@ public struct RemotePushPrompt: Codable, Equatable, Sendable {
   public struct Choice: Codable, Equatable, Sendable {
     public var number: Int
     public var label: String
+    /// The option's description (issue #74 phase 2). Absent from an older Mac.
+    public var description: String?
+    /// A multi-select option's checkbox; nil on a single-choice prompt.
+    public var isChecked: Bool?
 
-    public init(number: Int, label: String) {
+    public init(number: Int, label: String, description: String? = nil, isChecked: Bool? = nil) {
       self.number = number
       self.label = label
+      self.description = description
+      self.isChecked = isChecked
     }
+  }
+
+  /// How much text to keep. A push is at most 4 KB and its alert repeats the
+  /// question and the labels; the phone's relay to the watch has room for more.
+  public enum Detail: Sendable {
+    case push
+    case relay
+
+    public var maxPlanBytes: Int { self == .push ? 400 : 6000 }
+    var maxDescriptionBytes: Int { self == .push ? 80 : 400 }
   }
 
   public var kind: Kind
@@ -53,11 +69,10 @@ public struct RemotePushPrompt: Codable, Equatable, Sendable {
   // A push is at most 4 KB, and the alert repeats this text: clip by bytes.
   static let maxQuestionBytes = 300
   static let maxLabelBytes = 48
-  static let maxPlanBytes = 400
   static let maxChoices = 9
 
   /// Nil when the screen shows no numbered prompt.
-  public init?(surfaceID: String, screen: ClaudeScreen, plan: String?) {
+  public init?(surfaceID: String, screen: ClaudeScreen, plan: String?, detail: Detail = .push) {
     guard let promptID = Self.promptID(surfaceID: surfaceID, screen: screen) else { return nil }
     self.promptID = promptID
     if screen.isPlanApproval {
@@ -69,10 +84,16 @@ public struct RemotePushPrompt: Codable, Equatable, Sendable {
     }
     question = screen.prompt.map { Self.clipped($0, maxBytes: Self.maxQuestionBytes) }
     choices = Self.answers(in: screen).prefix(Self.maxChoices).map {
-      Choice(number: $0.number, label: Self.clipped($0.label, maxBytes: Self.maxLabelBytes))
+      Choice(
+        number: $0.number,
+        label: Self.clipped($0.label, maxBytes: Self.maxLabelBytes),
+        description: $0.detail.map { Self.clipped($0, maxBytes: detail.maxDescriptionBytes) },
+        isChecked: $0.isChecked
+      )
     }
     isMultiSelect = screen.isMultiSelect
-    planSummary = screen.isPlanApproval ? plan.flatMap(Self.summary(ofPlan:)) : nil
+    planSummary =
+      screen.isPlanApproval ? plan.flatMap { Self.summary(ofPlan: $0, maxBytes: detail.maxPlanBytes) } : nil
   }
 }
 
@@ -142,12 +163,12 @@ extension RemotePushPrompt {
   }
 
   /// The plan's first lines, without heading marks or blank lines.
-  static func summary(ofPlan plan: String) -> String? {
+  static func summary(ofPlan plan: String, maxBytes: Int) -> String? {
     let lines = plan.split(whereSeparator: \.isNewline)
       .map { line in line.drop { $0 == "#" }.trimmingCharacters(in: .whitespaces) }
       .filter { !$0.isEmpty }
     guard !lines.isEmpty else { return nil }
-    return clipped(lines.joined(separator: "\n"), maxBytes: maxPlanBytes)
+    return clipped(lines.joined(separator: "\n"), maxBytes: maxBytes)
   }
 
   static func clipped(_ text: String, maxBytes: Int) -> String {
@@ -273,13 +294,16 @@ public enum RemotePushCategory {
 // MARK: - Actions.
 
 /// What a notification button asks for, and the keys that do it.
-public enum RemotePromptAction: Equatable, Sendable {
+public enum RemotePromptAction: Codable, Equatable, Sendable {
   /// The nth answer (`RemotePushPrompt.answers(in:)`), counted from 1.
   case choice(Int)
   /// "Other…" or "Reject with feedback".
   case text(String)
   case allow
   case deny
+  /// Issue #74 phase 2 (watch): the numbers, as on screen, of the boxes a
+  /// multi-select question should have ticked when it moves on.
+  case multiSelect([Int])
 
   public static let textIdentifier = "PROMPT_TEXT"
   public static let allowIdentifier = "PROMPT_ALLOW"
@@ -335,6 +359,18 @@ public enum RemotePromptAction: Equatable, Sendable {
     case .deny:
       guard kind == .permission, RemotePushPrompt.isPermission(screen) else { return nil }
       return [.key(.esc)]
+    case .multiSelect(let numbers):
+      let boxes = screen.choices.filter { $0.isChecked != nil }
+      let wanted = Set(numbers)
+      guard screen.isMultiSelect, wanted.isSubset(of: boxes.map(\.number)) else { return nil }
+      var steps: [Step] = []
+      for box in boxes where box.isChecked != wanted.contains(box.number) {
+        guard let key = RemoteCommandBuilder.Key.digit(box.number) else { return nil }
+        steps.append(.key(key))
+      }
+      // → moves on: to the next question, or to "Review your answers", which
+      // is a prompt of its own with its own `promptID`.
+      return steps + [.key(.right)]
     }
   }
 }

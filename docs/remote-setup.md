@@ -76,7 +76,7 @@ What triggers a push:
 By default pushes go out only when you're away from the Mac: the screen is locked, or there's been no input for 2 minutes. Each tab gets at most one push every 20 seconds. Tapping a push opens that tab's terminal.
 
 ### Actionable notifications (iPhone and Apple Watch)
-With **Actionable notifications** on (Settings → Remote Access → Notify Me When; on by default), the push for a waiting Claude Code tab shows the prompt itself and carries buttons. A paired Apple Watch mirrors the iPhone's notification and runs the same buttons; there is no watch app.
+With **Actionable notifications** on (Settings → Remote Access → Notify Me When; on by default), the push for a waiting Claude Code tab shows the prompt itself and carries buttons. A paired Apple Watch mirrors the iPhone's notification and runs the same buttons. With the watch app installed (below), the notification also shows each option's real label and description.
 
 | Prompt | The push shows | Buttons |
 |---|---|---|
@@ -87,10 +87,22 @@ With **Actionable notifications** on (Settings → Remote Access → Notify Me W
 
 - **A button never types blind.** The phone connects over SSH, reads the tab's live screen and presses a key only while the same prompt is still up. If you already answered on the Mac, or a different prompt took its place, it presses nothing and posts "Prompt changed". If the Mac can't be reached within 20 seconds it posts "Couldn't answer from here". Tapping either opens the tab.
 - **Buttons need an unlocked device.** On a locked iPhone, iOS asks for Face ID or the passcode first. A watch on your wrist is already unlocked.
-- **Answered elsewhere:** the next time the app is open and refreshes, it removes the notifications of prompts whose tab is no longer waiting.
+- **Answered elsewhere:** the next time the app is open and refreshes, it removes the notifications of prompts whose tab is no longer waiting. When the watch app asks for its list, the phone reads each waiting tab and also removes the notification of a prompt whose tab has moved on to a different one.
 - **Mac asleep:** pushes come from the Mac, so none arrive while it sleeps, and a button tapped after it fell asleep ends in "Couldn't answer from here". See step 2.
-- **Timing:** each SSH round trip of a button is written to the phone's diagnostics log as `[prompt-action] round trip took …`. iOS gives a notification button about 30 seconds in the background.
+- **Timing:** each SSH round trip of a button is written to the phone's diagnostics log as `[prompt-action] round trip took …`. iOS gives a notification button about 30 seconds in the background. The phone times its read of the screen; if the key presses that follow would not fit in the 20 seconds at that pace, it presses none of them and posts "Couldn't answer from here".
 - An older companion build ignores the new fields and shows the push without buttons.
+
+### Apple Watch app
+Supacode Remote carries a watch app. It installs with the iPhone app (Watch app → Available Apps, if automatic install is off). The watch holds no SSH key and never talks to the Mac: every request goes to the iPhone over WatchConnectivity, and the iPhone uses its own SSH connection.
+
+- **Waiting on you:** the app lists every prompt an agent is parked on, across worktrees. It asks the iPhone each time it opens; **Refresh** asks again.
+- **Answering:** a prompt opens with its real option labels and descriptions, and a scrollable preview of the plan on a plan approval. Tap an option to answer. **Other…** (or **Reject with feedback** on a plan) takes dictation, Scribble or the keyboard.
+- **Multi-select:** tick the options, then **Submit**. The iPhone toggles the boxes that differ on the Mac and moves on. Claude Code's "Review your answers" page then shows up as its own prompt in the list; answer it to send.
+- **Same safety rule:** the iPhone reads the live screen and presses only while that prompt is still up. Otherwise the watch says "Prompt changed" and drops it from the list.
+- **Limits:**
+  - The iPhone must be in range and able to reach the Mac. Otherwise the watch says "iPhone not reachable" or "Couldn't answer from here".
+  - No pushes arrive while the Mac sleeps, and the list stays empty: the Mac sends the pushes and answers the reads. See step 2.
+  - A multi-select question, or one with more than 4 options, still gets a notification without buttons. Answer it in the watch app.
 
 ## 7. Let remote commands through
 Remote tab commands (`tab new` with input, `tab send`) arrive as CLI commands. If **Developer → Allow dangerous actions** doesn't cover the CLI, Supacode shows a confirmation dialog on the Mac and the remote command waits until it times out. Choose an option that includes the CLI.
