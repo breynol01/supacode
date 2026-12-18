@@ -461,7 +461,10 @@ enum UITestMode {
         }
         screen.append("Enter to select · ↑/↓ to navigate · Esc to cancel")
       }
-      if isBusy { screen.append("✻ Working… (3s · esc to interrupt)") }
+      // Long on purpose: the status line must truncate beside Stop (#95).
+      if isBusy {
+        screen.append("✻ Reticulating splines across every worktree… (1m 42s · ↓ 12.4k tokens · esc to interrupt)")
+      }
       screen.append("────────")
       screen.append("  ⏵⏵ \(Self.modes[modeIndex])")
       return screen

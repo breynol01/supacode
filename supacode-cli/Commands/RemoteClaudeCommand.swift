@@ -312,6 +312,8 @@ nonisolated struct ZmxSession {
     case enter
     /// → : moves a multi-select question on to Submit.
     case right
+    /// ↑ : leaves a question's "Type something" field.
+    case up
     case one = "1"
     case two = "2"
     case three = "3"
@@ -329,6 +331,7 @@ nonisolated struct ZmxSession {
       case .ctrlC: [0x03]
       case .enter: [0x0D]
       case .right: [0x1B, 0x5B, 0x43]
+      case .up: [0x1B, 0x5B, 0x41]
       default: Array(rawValue.utf8)
       }
     }
@@ -610,22 +613,29 @@ nonisolated enum ClaudeTranscriptReader {
     case "system":
       guard line["subtype"] as? String == "compact_boundary" else { return nil }
       return ["type": type, "subtype": "compact_boundary", "uuid": line["uuid"] ?? NSNull()]
+    case "attachment":
+      return queuedPrompt(line)
     case "user", "assistant":
-      if line["isSidechain"] as? Bool == true || line["isMeta"] as? Bool == true { return nil }
-      if line["isCompactSummary"] as? Bool == true { return nil }
-      guard var message = line["message"] as? [String: Any] else { return nil }
-      if let blocks = message["content"] as? [[String: Any]] {
-        let kept = blocks.compactMap(filterBlock)
-        guard !kept.isEmpty else { return nil }
-        message["content"] = kept
-      }
-      var out: [String: Any] = ["type": type, "message": slim(message)]
-      for key in ["uuid", "timestamp"] { if let value = line[key] { out[key] = value } }
-      if let result = compactResult(line["toolUseResult"]) { out["toolUseResult"] = result }
-      return out
+      return chatLine(line, type: type)
     default:
       return nil
     }
+  }
+
+  /// A user or assistant line, without sidechain, meta and compact-summary turns.
+  private static func chatLine(_ line: [String: Any], type: String) -> [String: Any]? {
+    if line["isSidechain"] as? Bool == true || line["isMeta"] as? Bool == true { return nil }
+    if line["isCompactSummary"] as? Bool == true { return nil }
+    guard var message = line["message"] as? [String: Any] else { return nil }
+    if let blocks = message["content"] as? [[String: Any]] {
+      let kept = blocks.compactMap(filterBlock)
+      guard !kept.isEmpty else { return nil }
+      message["content"] = kept
+    }
+    var out: [String: Any] = ["type": type, "message": slim(message)]
+    for key in ["uuid", "timestamp"] { if let value = line[key] { out[key] = value } }
+    if let result = compactResult(line["toolUseResult"]) { out["toolUseResult"] = result }
+    return out
   }
 
   /// An Edit/Write result's patch, capped: the rest of `toolUseResult` (whole
@@ -651,6 +661,20 @@ nonisolated enum ClaudeTranscriptReader {
     var out: [String: Any] = ["structuredPatch": hunks]
     let total = patch.reduce(0) { $0 + (($1["lines"] as? [String])?.count ?? 0) }
     if total > maxDiffLines { out["truncated"] = true }
+    return out
+  }
+
+  /// A prompt typed while Claude is mid-turn is recorded as a queued command,
+  /// not a user line; surface it as one so the chat shows and echoes it.
+  private static func queuedPrompt(_ line: [String: Any]) -> [String: Any]? {
+    guard let attachment = line["attachment"] as? [String: Any],
+      attachment["type"] as? String == "queued_command",
+      attachment["commandMode"] as? String == "prompt",
+      (attachment["origin"] as? [String: Any])?["kind"] as? String == "human",
+      let prompt = attachment["prompt"] as? String
+    else { return nil }
+    var out: [String: Any] = ["type": "user", "message": ["role": "user", "content": prompt]]
+    for key in ["uuid", "timestamp"] { if let value = line[key] { out[key] = value } }
     return out
   }
 
