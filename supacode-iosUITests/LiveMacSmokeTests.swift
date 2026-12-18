@@ -1,0 +1,89 @@
+import XCTest
+
+/// End-to-end against this Mac over localhost SSH: real sshd, real CLI, real
+/// Supacode. Skipped unless SUPACODE_LIVE=1 (`make test-ios-live`).
+///
+/// Needs: Remote Login on, the simulator's key in ~/.ssh/authorized_keys, and
+/// the app's host config pointing at 127.0.0.1. Creates a `uitest-*` worktree
+/// in SUPACODE_LIVE_REPO (default: the first repository) and archives it.
+@MainActor
+final class LiveMacSmokeTests: XCTestCase {
+  private var app: XCUIApplication!
+
+  override func setUp() async throws {
+    let environment = ProcessInfo.processInfo.environment
+    try XCTSkipUnless(environment["SUPACODE_LIVE"] == "1", "Live smoke test: run `make test-ios-live`")
+    continueAfterFailure = false
+    app = XCUIApplication()
+    app.launchArguments = ["-supacode-uitest"]
+    app.launch()
+    // A device asks for Local Network access on the first LAN connection.
+    let allow = XCUIApplication(bundleIdentifier: "com.apple.springboard").alerts.buttons["Allow"]
+    if allow.waitForExistence(timeout: 5) { allow.tap() }
+  }
+
+  func testCreateWorktreeSendLineAttachArchive() throws {
+    let environment = ProcessInfo.processInfo.environment
+    let stamp = Int(Date().timeIntervalSince1970)
+    let branch = "uitest-\(stamp)"
+    // The Makefile passes the marker path and checks it on the Mac afterwards,
+    // which also works from a physical device that can't see the Mac's disk.
+    let marker = ProcessInfo.processInfo.environment["SUPACODE_LIVE_MARKER"] ?? "/tmp/sc-uitest-\(stamp)"
+
+    // 1. Connect and create a worktree.
+    let newWorktree =
+      if let repo = environment["SUPACODE_LIVE_REPO"], !repo.isEmpty {
+        app.buttons["new-worktree-\(repo)"]
+      } else {
+        app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'new-worktree-'")).firstMatch
+      }
+    XCTAssertTrue(newWorktree.waitForExistence(timeout: 30), "never connected to the Mac")
+    newWorktree.tap()
+    let branchField = app.textFields["Branch name (blank for a random name)"]
+    XCTAssertTrue(branchField.waitForExistence(timeout: 5))
+    branchField.tap()
+    branchField.typeText(branch)
+    app.buttons["Create"].tap()
+    XCTAssertTrue(app.navigationBars[branch].waitForExistence(timeout: 60), "worktree wasn't created")
+
+    // 2. Send a line to the worktree's first tab; the command runs on the Mac.
+    // Prefix match: a tab focused on the Mac appends "Focused on the Mac" to its label.
+    let firstTab = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", "\(branch) 1")).firstMatch
+    XCTAssertTrue(firstTab.waitForExistence(timeout: 30), "first tab never appeared")
+    firstTab.press(forDuration: 1.0)
+    app.buttons["Send a Line…"].tap()
+    let field = app.alerts.textFields.firstMatch
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.typeText("touch \(marker)")
+    app.alerts.buttons["Send"].tap()
+    #if targetEnvironment(simulator)
+      // Simulator processes share the Mac's filesystem, so the marker is visible here.
+      let created = expectation(
+        for: NSPredicate { _, _ in FileManager.default.fileExists(atPath: marker) }, evaluatedWith: nil)
+      wait(for: [created], timeout: 20)
+    #endif
+
+    // 3. Attach to the tab's live session, then detach.
+    firstTab.tap()
+    let done = app.buttons["Done"]
+    XCTAssertTrue(done.waitForExistence(timeout: 10), "terminal never opened")
+    XCTAssertTrue(app.staticTexts["Attaching…"].waitForNonExistence(timeout: 20), "attach never finished")
+    XCTAssertFalse(app.staticTexts["Detached"].exists, "attach failed")
+    // Type with the software keyboard up, as on a phone: Done was once ignored then.
+    // On a device the system keyboard is out of process, so it isn't in `app.keyboards`;
+    // the terminal's accessory bar ("hide keyboard") only shows while the keyboard is up.
+    let keyboardUp = NSPredicate { [app] _, _ in
+      app.keyboards.firstMatch.exists || app.buttons["hide keyboard"].exists
+    }
+    let keyboard = XCTNSPredicateExpectation(predicate: keyboardUp, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [keyboard], timeout: 10), .completed, "keyboard never appeared")
+    app.typeText("echo uitest\n")
+    done.tap()
+    XCTAssertTrue(app.buttons["Archive Worktree"].waitForExistence(timeout: 10), "Done didn't dismiss")
+
+    // 4. Clean up: archive it.
+    app.buttons["Archive Worktree"].tap()
+    app.alerts.buttons["Archive"].tap()
+    XCTAssertTrue(app.navigationBars[branch].waitForNonExistence(timeout: 30), "archive didn't finish")
+  }
+}
