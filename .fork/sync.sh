@@ -209,8 +209,26 @@ fi
 
 log "regenerating personal"
 git checkout -q -B personal "$target"
+# A merge that fails without starting (no MERGE_HEAD, nothing unmerged) is a
+# transient git error, such as "fatal: stash failed" or a lock held by the
+# running app, not an overlap. Say what git said and retry it once (#94).
+merge_branch() {
+  local err
+  err="$(git merge -q --no-ff --no-edit "$1" 2>&1 >/dev/null)" && return 0
+  if ! git rev-parse -q --verify MERGE_HEAD >/dev/null && [ -z "$(git diff --name-only --diff-filter=U)" ]; then
+    log "merge of $1 failed before starting; retrying once"
+    printf '%s\n' "$err" | sed 's/^/  git: /'
+    git merge --abort 2>/dev/null
+    sleep 2
+    git merge -q --no-ff --no-edit "$1" && return 0
+  else
+    printf '%s\n' "$err" >&2
+  fi
+  return 1
+}
+
 for b in "${branches[@]}"; do
-  git merge -q --no-ff --no-edit "$b" && continue
+  merge_branch "$b" && continue
   # rerere (autoupdate) stages what it resolved; anything still unmerged, or a
   # staged file that kept conflict markers, needs a person.
   unresolved="$(git diff --name-only --diff-filter=U)"
@@ -218,7 +236,11 @@ for b in "${branches[@]}"; do
   [ -n "$unresolved" ] || unresolved="$(LC_ALL=C comm -12 <(git diff --cached --name-only HEAD) <(git diff --cached --name-only MERGE_HEAD 2>/dev/null) \
     | while IFS= read -r f; do grep -lE '^(<<<<<<<|>>>>>>>)( |$)' -- "$f" 2>/dev/null; done)"
   if [ -n "$unresolved" ] || ! git rev-parse -q --verify MERGE_HEAD >/dev/null; then
-    log "merge of $b into personal conflicted (branches overlap)"
+    if git rev-parse -q --verify MERGE_HEAD >/dev/null; then
+      log "merge of $b into personal conflicted (branches overlap)"
+    else
+      log "merge of $b into personal failed twice without a conflict (see git: above)"
+    fi
     [ -z "$unresolved" ] || printf '%s\n' "$unresolved" | sed 's/^/  conflicted: /'
     git merge --abort 2>/dev/null
     exit 2
