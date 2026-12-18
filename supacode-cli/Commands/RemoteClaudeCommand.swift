@@ -610,6 +610,18 @@ nonisolated enum ClaudeTranscriptReader {
     case "system":
       guard line["subtype"] as? String == "compact_boundary" else { return nil }
       return ["type": type, "subtype": "compact_boundary", "uuid": line["uuid"] ?? NSNull()]
+    case "attachment":
+      // A prompt typed while Claude is mid-turn is recorded as a queued command,
+      // not a user line; surface it as one so the chat shows and echoes it.
+      guard let attachment = line["attachment"] as? [String: Any],
+        attachment["type"] as? String == "queued_command",
+        attachment["commandMode"] as? String == "prompt",
+        (attachment["origin"] as? [String: Any])?["kind"] as? String == "human",
+        let prompt = attachment["prompt"] as? String
+      else { return nil }
+      var out: [String: Any] = ["type": "user", "message": ["role": "user", "content": prompt]]
+      for key in ["uuid", "timestamp"] { if let value = line[key] { out[key] = value } }
+      return out
     case "user", "assistant":
       if line["isSidechain"] as? Bool == true || line["isMeta"] as? Bool == true { return nil }
       if line["isCompactSummary"] as? Bool == true { return nil }

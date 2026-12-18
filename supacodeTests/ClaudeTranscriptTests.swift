@@ -165,6 +165,19 @@ struct ClaudeTranscriptTests {
     #expect(ChatMarkdown.blocks("**Note** this | that\n#hashtag") == [.paragraph("**Note** this | that\n#hashtag")])
   }
 
+  @Test func hidesHarnessInjectedTurns() throws {
+    var transcript = ClaudeTranscript()
+    transcript.append(
+      try Self.lines(
+        """
+        {"type":"user","uuid":"u1","message":{"role":"user","content":"Ship it"}}
+        {"type":"user","uuid":"u2","message":{"role":"user","content":"<task-notification>\\n<status>completed</status>\\n</task-notification>"}}
+        {"type":"user","uuid":"u3","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>note</system-reminder>"}]}}
+        """))
+    #expect(transcript.items == [.user(id: "u1", text: "Ship it")])
+    #expect(transcript.lastUserText == "Ship it")
+  }
+
   @Test func appendsIncrementallyAndPairsLateToolResults() throws {
     let all = try Self.lines(Self.jsonl)
     var transcript = ClaudeTranscript()

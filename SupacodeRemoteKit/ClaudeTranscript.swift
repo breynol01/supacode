@@ -635,7 +635,10 @@ public struct ClaudeTranscript: Equatable, Sendable {
   static func displayPrompt(_ text: String) -> (text: String, isNote: Bool)? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
-    if trimmed.hasPrefix("<local-command") || trimmed.hasPrefix("<system-reminder") { return nil }
+    // Harness-injected turns (command output, reminders, background-task
+    // notices) aren't anything the person typed.
+    let injected = ["<local-command", "<system-reminder", "<task-notification"]
+    if injected.contains(where: trimmed.hasPrefix) { return nil }
     if let name = tag("command-name", in: trimmed) {
       let args = tag("command-args", in: trimmed) ?? ""
       return ((args.isEmpty ? name : "\(name) \(args)"), true)
