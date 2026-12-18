@@ -12,6 +12,7 @@ nonisolated enum CLIInspectorPane: String, CaseIterable, ExpressibleByArgument {
   case files
   case notifications
   case claude
+  case langgraph  // Fork (LangGraph runs)
 }
 
 struct InspectorCommand: ParsableCommand {
@@ -28,12 +29,15 @@ struct InspectorCommand: ParsableCommand {
     @Option(name: [.short, .long], help: "Worktree ID. Defaults to the focused worktree.")
     var worktree: String?
 
+    @Option(help: "LangGraph run to open (its lgviz run id). langgraph pane only.")
+    var run: String?
+
     @OptionGroup var timeoutOption: TimeoutOption
 
     func dispatch(mode: String) throws {
       let wID = try IDResolvers.resolveFocusedWorktreeID(worktree, timeoutSeconds: timeoutOption.timeout)
       try Dispatcher.dispatch(
-        deeplinkURL: DeeplinkURLBuilder.inspector(worktreeID: wID, pane: pane.rawValue, mode: mode),
+        deeplinkURL: DeeplinkURLBuilder.inspector(worktreeID: wID, pane: pane.rawValue, mode: mode, run: run),
         timeoutSeconds: timeoutOption.timeout
       )
     }
