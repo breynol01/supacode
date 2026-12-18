@@ -188,9 +188,24 @@ actor RemoteConnection {
   }
 
   /// One exec channel. `withExec` closes the channel when the body returns,
-  /// including when cancellation ends the read early.
+  /// including when cancellation ends the read early. When the command ran to
+  /// the end, sshd has usually closed the channel already, so that close
+  /// throws `ChannelError.alreadyClosed`: the output is complete by then, so
+  /// it is not a failure.
   private static func exec(_ command: String, on client: SSHClient) async throws -> ExecOutput {
     var output = ExecOutput()
+    var finishedReading = false
+    do {
+      try await runExec(command, on: client, into: &output, finishedReading: &finishedReading)
+    } catch ChannelError.alreadyClosed where finishedReading {
+      // The command's own close beat ours; see above.
+    }
+    return output
+  }
+
+  private static func runExec(
+    _ command: String, on client: SSHClient, into output: inout ExecOutput, finishedReading: inout Bool
+  ) async throws {
     try await client.withExec(command) { inbound, _ in
       do {
         for try await chunk in inbound {
@@ -203,8 +218,8 @@ actor RemoteConnection {
         output.exitCode = error.exitCode
       }
       output.cancelled = Task.isCancelled
+      finishedReading = true
     }
-    return output
   }
 
   /// Runs a long-lived command and yields its stdout a line at a time, as it
