@@ -284,8 +284,15 @@ final class LiveMacSmokeTests: XCTestCase {
 
     // The chip leaves only once the upload finished and the prompt was typed.
     XCTAssertTrue(chip.waitForNonExistence(timeout: 60), "the upload never finished")
-    XCTAssertTrue(
-      app.buttons["sent-attachment-card"].waitForExistence(timeout: 30), "the prompt carries no inbox path")
+    // Claude Code either keeps the inbox path (a sent-attachment card) or turns
+    // the image into "[Image #N]", which the chat shows as a photo note (#93).
+    let card = app.buttons["sent-attachment-card"]
+    let photoNote = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '1 photo'")).firstMatch
+    let echoed = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in card.exists || photoNote.exists }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [echoed], timeout: 30), .completed, "the sent photo never showed in the chat")
+    let tag = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '[Image #'")).firstMatch
+    XCTAssertFalse(tag.exists, "the chat shows Claude Code's image tag: \(tag.label)")
     XCTAssertFalse(app.descendants(matching: .any)["attachment-error"].exists, "the upload failed")
     #if targetEnvironment(simulator)
       // Simulator processes share the Mac's filesystem: the file is in the inbox, whole.
