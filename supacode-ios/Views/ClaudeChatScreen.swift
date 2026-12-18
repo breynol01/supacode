@@ -49,9 +49,6 @@ struct ClaudeChatContent: View {
             if let pending = store.pendingPrompt {
               userPrompt(pending).opacity(0.5)
             }
-            if store.isBusy {
-              WorkingIndicator(activity: store.screen.activity)
-            }
             Color.clear.frame(height: 1).id(Self.bottomID)
           }
           .padding(.horizontal)
@@ -160,7 +157,7 @@ struct ClaudeChatContent: View {
           maxChoicesHeight: max(160, viewHeight * 0.4)
         )
       }
-      stopPill
+      busyRow
       if !store.outgoing.isEmpty || store.preparingCount > 0 {
         AttachmentChipRow(
           chips: store.outgoing.elements,
@@ -253,16 +250,22 @@ struct ClaudeChatContent: View {
     if choice.isFreeText { composerFocused = true }
   }
 
-  /// Stop, shown only while Claude is busy.
+  /// While Claude is busy: its live status line, then Stop. One row, so a
+  /// long status line truncates instead of running under the pill (#95).
   @ViewBuilder
-  private var stopPill: some View {
+  private var busyRow: some View {
     if store.isBusy {
-      Button {
-        store.send(.keyTapped(.esc))
-      } label: {
-        Pill(title: "Stop", systemImage: "stop.fill", tint: .red)
+      HStack(spacing: 8) {
+        WorkingIndicator(activity: store.screen.activity)
+          .layoutPriority(-1)
+        Spacer(minLength: 0)
+        Button {
+          store.send(.keyTapped(.esc))
+        } label: {
+          Pill(title: "Stop", systemImage: "stop.fill", tint: .red)
+        }
+        .accessibilityIdentifier("pill-stop")
       }
-      .accessibilityIdentifier("pill-stop")
     }
   }
 
@@ -619,9 +622,11 @@ private struct WorkingIndicator: View {
         .foregroundStyle(.secondary)
         .monospacedDigit()
         .lineLimit(1)
+        .truncationMode(.tail)
         .contentTransition(.numericText())
     }
     .accessibilityElement(children: .combine)
+    .accessibilityIdentifier("working-indicator")
   }
 }
 
