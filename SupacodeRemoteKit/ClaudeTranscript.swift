@@ -536,9 +536,7 @@ public struct ClaudeTranscript: Equatable, Sendable {
     let id = line.uuid ?? "user-\(items.count)"
     switch line.message?.content {
     case .text(let text):
-      if let shown = Self.displayPrompt(text) {
-        items.append(shown.isNote ? .note(id: id, text: shown.text) : .user(id: id, text: shown.text))
-      }
+      appendPrompt(text, id: id)
     case .blocks(let blocks):
       for block in blocks {
         switch block.type {
@@ -554,9 +552,7 @@ public struct ClaudeTranscript: Equatable, Sendable {
           }
           items[index] = .tool(call)
         case "text":
-          if let text = block.text, let shown = Self.displayPrompt(text) {
-            items.append(shown.isNote ? .note(id: id, text: shown.text) : .user(id: id, text: shown.text))
-          }
+          if let text = block.text { appendPrompt(text, id: id) }
         default:
           break
         }
@@ -564,6 +560,30 @@ public struct ClaudeTranscript: Equatable, Sendable {
     case nil:
       break
     }
+  }
+
+  /// A typed prompt. Photos Claude Code turned into `[Image #N]` tags show as
+  /// a note under the text rather than as the tags themselves (#93).
+  private mutating func appendPrompt(_ text: String, id: String) {
+    let (rest, photos) = Self.photoTags(in: text)
+    if let shown = Self.displayPrompt(rest) {
+      items.append(shown.isNote ? .note(id: id, text: shown.text) : .user(id: id, text: shown.text))
+    }
+    if photos > 0 {
+      items.append(.note(id: "\(id)-photos", text: photos == 1 ? "📷 1 photo" : "📷 \(photos) photos"))
+    }
+  }
+
+  /// Strips `[Image #N]` tags, and the upload's `Attached files:` heading once
+  /// nothing is listed under it, and counts the tags.
+  static func photoTags(in text: String) -> (text: String, count: Int) {
+    let pattern = /\[Image #\d+\]/
+    let count = text.matches(of: pattern).count
+    guard count > 0 else { return (text, 0) }
+    var lines = text.replacing(pattern, with: "").components(separatedBy: "\n")
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+    while let last = lines.last, last.isEmpty || last == RemoteUpload.marker { lines.removeLast() }
+    return (lines.joined(separator: "\n"), count)
   }
 
   private mutating func appendAssistant(_ line: ClaudeTranscriptLine) {

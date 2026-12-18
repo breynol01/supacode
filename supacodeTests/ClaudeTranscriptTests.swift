@@ -178,6 +178,23 @@ struct ClaudeTranscriptTests {
     #expect(transcript.lastUserText == "Ship it")
   }
 
+  @Test func showsAPhotoNoteInsteadOfImageTags() throws {
+    var transcript = ClaudeTranscript()
+    transcript.append(
+      try Self.lines(
+        """
+        {"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"text","text":"Look at this\\n\\n[Image #1] Attached files:"},{"type":"image","source":{"type":"base64","data":"AA=="}}]}}
+        {"type":"user","uuid":"u2","message":{"role":"user","content":"[Image #2] [Image #3] Attached files:"}}
+        """))
+    #expect(
+      transcript.items == [
+        .user(id: "u1", text: "Look at this"),
+        .note(id: "u1-photos", text: "📷 1 photo"),
+        .note(id: "u2-photos", text: "📷 2 photos"),
+      ])
+    #expect(transcript.lastUserText == "Look at this")
+  }
+
   @Test func appendsIncrementallyAndPairsLateToolResults() throws {
     let all = try Self.lines(Self.jsonl)
     var transcript = ClaudeTranscript()
