@@ -48,3 +48,32 @@ extension RemoteCommand {
     }
   }
 }
+
+extension RemoteCommand {
+  /// Fork (shared Claude panel): the sidebar mod's snapshot for the Claude Code
+  /// session in a tab, read from `~/.claude/sidebar/<session>.json`. The Mac
+  /// inspector and the phone both draw it (`SidePanelFeature`), so neither
+  /// needs a viewer pane to publish it. Prints nothing when the tab runs no
+  /// session or the mod hasn't written anything yet.
+  struct Panel: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      commandName: "panel",
+      abstract: "Print the Claude Code sidebar panel for a tab's session, as JSON."
+    )
+
+    @Option(name: .long, help: "Surface (content) UUID of the tab running Claude Code.")
+    var surface: String
+
+    func validate() throws {
+      guard UUID(uuidString: surface) != nil else { throw ValidationError("--surface must be a UUID.") }
+    }
+
+    func run() throws {
+      guard let session = ClaudeSessionFinder.session(surfaceID: surface) else { return }
+      let file = ClaudeSessionFinder.claudeDirectory.appending(path: "sidebar/\(session.sessionID).json")
+      guard let contents = FileManager.default.contents(atPath: file.path), !contents.isEmpty else { return }
+      FileHandle.standardOutput.write(contents)
+      FileHandle.standardOutput.write(Data("\n".utf8))
+    }
+  }
+}

@@ -232,11 +232,58 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Check the phone"].waitForExistence(timeout: 10), "side panel never loaded")
     XCTAssertTrue(app.staticTexts["Picking a color"].exists, "in-progress task missing")
     XCTAssertTrue(app.descendants(matching: .any)["Context 45 percent used"].exists, "context missing")
+    // Jira: the key links to the issue, with its status, summary, priority and assignee.
+    XCTAssertTrue(app.links["side-jira-REL-74"].exists, "Jira key link missing")
+    XCTAssertTrue(app.staticTexts["In Progress"].exists, "Jira status missing")
+    XCTAssertTrue(app.staticTexts["Theme colors on the phone"].exists, "Jira summary missing")
+    XCTAssertTrue(app.staticTexts["High · Sam Lee"].exists, "Jira priority and assignee missing")
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "side-panel-jira"
+    shot.lifetime = .keepAlways
+    add(shot)
     // The page strip jumps back without a swipe.
     app.buttons["pager-page-Claude Code"].tap()
     XCTAssertTrue(app.staticTexts["Pick a color for the theme"].waitForExistence(timeout: 10))
     app.buttons["Done"].tap()
     XCTAssertTrue(app.navigationBars["feature-x"].waitForExistence(timeout: 5), "Done should land on the tab list")
+  }
+
+  /// The chat's Panel button opens the shared Claude panel. A tick waits
+  /// while Claude is asking something, then lands once it's answered.
+  func testPanelButtonOpensTheClaudePanelAndTicks() {
+    app.staticTexts["feature-x"].tap()
+    XCTAssertTrue(app.staticTexts["Pick a color for the theme"].waitForExistence(timeout: 10), "chat never loaded")
+    app.buttons["side-panel-toggle"].tap()
+    let item = app.descendants(matching: .any)["side-human-h1"]
+    XCTAssertTrue(item.waitForExistence(timeout: 10), "panel never opened")
+    XCTAssertTrue(app.staticTexts["Picking a color"].exists, "in-progress task missing")
+    // At half height the drawer sits under the Jira section and the pinned footer: open the sheet fully.
+    let grabber = app.buttons["Sheet Grabber"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    grabber.press(forDuration: 0.1, thenDragTo: grabber.withOffset(CGVector(dx: 0, dy: -350)))
+    // Files changed is a drawer, closed until tapped; context is pinned below the list.
+    XCTAssertTrue(app.staticTexts["1 file changed"].waitForExistence(timeout: 5), "files drawer missing")
+    XCTAssertFalse(app.staticTexts["Theme.swift"].exists, "files drawer should start closed")
+    app.buttons["side-files"].tap()
+    XCTAssertTrue(app.staticTexts["Theme.swift"].waitForExistence(timeout: 5), "files drawer didn't open")
+    XCTAssertTrue(app.staticTexts["90k / 200k"].exists, "context footer missing")
+    item.tap()
+    let asking = app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Claude is asking'")).firstMatch
+    XCTAssertTrue(asking.waitForExistence(timeout: 10), "a tick typed into an open question")
+    XCTAssertTrue(item.exists, "item closed while Claude was asking")
+    // Answer the question, then tick again.
+    // From full height a swipe only lowers the sheet: swipe until it's gone.
+    for _ in 0..<3 where item.exists {
+      app.swipeDown(velocity: .fast)
+      _ = item.waitForNonExistence(timeout: 2)
+    }
+    let blue = app.buttons["choice-2"]
+    XCTAssertTrue(blue.waitForExistence(timeout: 5), "question card missing after closing the panel")
+    blue.tap()
+    XCTAssertTrue(app.staticTexts["You picked Blue"].waitForExistence(timeout: 10))
+    app.buttons["side-panel-toggle"].tap()
+    XCTAssertTrue(item.waitForExistence(timeout: 10), "panel never reopened")
+    item.tap()
+    XCTAssertTrue(waitForNonExistence(item, timeout: 15), "item stayed open after the tick")
   }
 
   func testDetailTabOpensThePagerOnThatTab() {
