@@ -1,0 +1,346 @@
+import Dependencies
+import Foundation
+import Sharing
+import SupacodeRemoteKit
+
+/// Launch modes for the XCUITest suites (`supacode-iosUITests`).
+///
+/// - `fakeArgument`: the app talks to an in-memory `FakeMac` instead of SSH,
+///   so UI tests are deterministic and never touch the real Mac.
+/// - `uiTestArgument`: real SSH (the live smoke test), but skips the
+///   notification-permission prompt that would block the UI.
+enum UITestMode {
+  static let fakeArgument = "-supacode-uitest-fake"
+  static let uiTestArgument = "-supacode-uitest"
+
+  static var isFake: Bool {
+    #if DEBUG
+      ProcessInfo.processInfo.arguments.contains(fakeArgument)
+    #else
+      false
+    #endif
+  }
+
+  /// The push-routing UI test needs the notification permission prompt.
+  static let pushArgument = "-supacode-uitest-push"
+
+  static var isUITest: Bool {
+    isFake || ProcessInfo.processInfo.arguments.contains(uiTestArgument)
+  }
+
+  /// UI tests skip the permission prompt (it would block them) unless they test pushes.
+  static var skipsNotificationPrompt: Bool {
+    isUITest && !ProcessInfo.processInfo.arguments.contains(pushArgument)
+  }
+
+  /// Debug only: `-supacode-open-surface <surfaceID>` opens that tab's terminal
+  /// at launch, as a push tap would. Lets a simulator run reach a live terminal
+  /// without tapping: `xcrun simctl launch booted <bundle-id> -supacode-open-surface <id>`.
+  static var openSurfaceID: String? {
+    #if DEBUG
+      UserDefaults.standard.string(forKey: "supacode-open-surface")
+    #else
+      nil
+    #endif
+  }
+
+  /// Installs fake dependencies before anything reads them.
+  static func prepareIfNeeded() {
+    #if DEBUG
+      guard isFake else { return }
+      let mac = FakeMac()
+      prepareDependencies {
+        $0.defaultFileStorage = .inMemory
+        $0.remoteClient = .fake(mac)
+      }
+      @Shared(.hostConfig) var host
+      $host.withLock {
+        $0.hostname = "fake-mac.local"
+        $0.username = "tester"
+      }
+    #endif
+  }
+}
+
+#if DEBUG
+  /// An in-memory Mac for UI tests: a snapshot plus just enough of the CLI's
+  /// command surface (`RemoteCommandBuilder`) to mutate it.
+  actor FakeMac {
+    static let repositoryID = "%2Ffake%2Fdemo-repo%2F"
+
+    private var repositories: [RemoteRepository]
+    /// Claude sessions by surface ID, for `remote claude` / `remote input`.
+    private var chats: [String: FakeChat] = [
+      "T-AGENT": FakeChat(
+        lines: [
+          FakeChat.user("Pick a color for the theme"),
+          FakeChat.toolUse(
+            id: "Q1", name: "AskUserQuestion",
+            input: [
+              "questions": .array([
+                .object([
+                  "question": .string("Which color?"),
+                  "options": .array([
+                    .object(["label": .string("Red"), "description": .string("Pro: bold; Con: loud")]),
+                    .object(["label": .string("Blue"), "description": .string("Pro: calm; Con: common")]),
+                  ]),
+                ])
+              ])
+            ]),
+        ],
+        modeIndex: 0,
+        isBusy: false,
+        question: ("Which color?", ["Red", "Blue"])
+      ),
+      "T-BUSY": FakeChat(
+        lines: [
+          FakeChat.user("Run the tests"),
+          FakeChat.assistant("Running them now."),
+          FakeChat.toolUse(id: "B1", name: "Bash", input: ["command": .string("make test")]),
+        ],
+        modeIndex: 1,
+        isBusy: true,
+        question: nil
+      ),
+    ]
+
+    init() {
+      repositories = [
+        RemoteRepository(
+          id: Self.repositoryID,
+          name: "demo-repo",
+          path: "/fake/demo-repo/",
+          remoteHost: nil,
+          isGitRepository: true,
+          worktrees: [
+            Self.worktree(name: "main", status: .main, tabs: [Self.tab(id: "T-MAIN", title: "zsh")]),
+            // Listed before feature-x so the Active section's urgency order is visible.
+            Self.worktree(
+              name: "working-y",
+              status: .unpinned,
+              tabs: [
+                Self.tab(id: "T-SHELL", title: "shell"),
+                Self.tab(
+                  id: "T-BUSY",
+                  title: "Busy Agent",
+                  agents: [RemoteAgent(agent: "claude", displayName: "Claude Code", activity: .busy)]
+                ),
+              ]
+            ),
+            Self.worktree(
+              name: "feature-x",
+              status: .unpinned,
+              tabs: [
+                Self.tab(
+                  id: "T-AGENT",
+                  title: "Claude Code",
+                  agents: [RemoteAgent(agent: "claude", displayName: "Claude Code", activity: .awaitingInput)]
+                )
+              ]
+            ),
+          ]
+        )
+      ]
+    }
+
+    func snapshot() -> RemoteSnapshot {
+      RemoteSnapshot(hostName: "Fake Mac", generatedAt: .now, repositories: repositories)
+    }
+
+    /// Mirrors the CLI's stdout: new IDs for creates, empty otherwise.
+    func run(_ command: String) throws -> String {
+      let words = Array(Self.shellWords(command).dropFirst())  // drop the CLI path
+      func value(_ flag: String) -> String? {
+        words.firstIndex(of: flag).flatMap { words.indices.contains($0 + 1) ? words[$0 + 1] : nil }
+      }
+      switch Array(words.prefix(2)) {
+      case ["repo", "worktree-new"]:
+        let name = value("--branch") ?? "random-name"
+        let tabID = "T-\(name.uppercased())"
+        let worktree = Self.worktree(name: name, status: .unpinned, tabs: [Self.tab(id: tabID, title: "\(name) 1")])
+        mutate(repositoryID: value("-r") ?? Self.repositoryID) { $0.worktrees.append(worktree) }
+        return worktree.id
+      case ["tab", "new"]:
+        let tabID = value("--id") ?? UUID().uuidString
+        let title = value("-i") ?? "Terminal"
+        mutateWorktree(value("-w")) { $0.tabs.append(Self.tab(id: tabID, title: title)) }
+        return tabID
+      case ["tab", "send"]:
+        // Echo what was sent into the tab title so the UI test can see it.
+        let text = value("-i") ?? ""
+        mutateWorktree(value("-w")) { worktree in
+          guard let index = worktree.tabs.firstIndex(where: { $0.id == value("-t") }) else { return }
+          worktree.tabs[index].title = "sent: \(text)"
+        }
+        return ""
+      case ["remote", "claude"]:
+        guard let surface = value("--surface"), let chat = chats[surface] else { return "{}" }
+        let since = value("--since").flatMap(Int.init) ?? 0
+        let response = ClaudeSessionResponse(
+          sessionID: "fake-session-\(surface)",
+          status: chat.isBusy ? "busy" : "idle",
+          offset: chat.lines.count,
+          lines: Array(chat.lines.dropFirst(min(since, chat.lines.count))),
+          screen: chat.screen
+        )
+        return String(decoding: (try? JSONEncoder().encode(response)) ?? Data(), as: UTF8.self)
+      case ["remote", "input"]:
+        guard let surface = value("--surface"), var chat = chats[surface] else { return "" }
+        if let text = value("--text") {
+          chat.lines.append(FakeChat.user(text))
+          chat.lines.append(FakeChat.assistant("Echo: \(text)"))
+        } else if let key = value("--key") {
+          switch key {
+          case "esc":
+            chat.isBusy = false
+            chat.lines.append(FakeChat.user("[Request interrupted by user]"))
+          case "shift-tab":
+            chat.modeIndex = (chat.modeIndex + 1) % FakeChat.modes.count
+          default:
+            if let number = Int(key), let question = chat.question, question.options.indices.contains(number - 1) {
+              chat.lines.append(FakeChat.assistant("You picked \(question.options[number - 1])"))
+              chat.question = nil
+            }
+          }
+        }
+        chats[surface] = chat
+        return ""
+      case ["worktree", "archive"]:
+        mutateWorktree(value("-w")) { $0.status = .archived }
+        return ""
+      case ["worktree", "unarchive"]:
+        mutateWorktree(value("-w")) { $0.status = .unpinned }
+        return ""
+      default:
+        return ""
+      }
+    }
+
+    private func mutate(repositoryID: String, _ body: (inout RemoteRepository) -> Void) {
+      guard let index = repositories.firstIndex(where: { $0.id == repositoryID }) else { return }
+      body(&repositories[index])
+    }
+
+    private func mutateWorktree(_ worktreeID: String?, _ body: (inout RemoteWorktree) -> Void) {
+      for repositoryIndex in repositories.indices {
+        if let index = repositories[repositoryIndex].worktrees.firstIndex(where: { $0.id == worktreeID }) {
+          body(&repositories[repositoryIndex].worktrees[index])
+        }
+      }
+    }
+
+    private static func worktree(name: String, status: RemoteWorktree.Status, tabs: [RemoteTab]) -> RemoteWorktree {
+      RemoteWorktree(
+        id: "%2Ffake%2Fdemo-repo%2F\(name)%2F",
+        name: name,
+        detail: "/fake/demo-repo/\(name)",
+        status: status,
+        isFocused: false,
+        isMissing: false,
+        agents: tabs.flatMap(\.agents),
+        isWorking: tabs.flatMap(\.agents).contains { $0.activity == .busy || $0.activity == .compacting },
+        hasError: false,
+        backgroundCommands: [],
+        tabs: tabs
+      )
+    }
+
+    private static func tab(id: String, title: String, agents: [RemoteAgent] = []) -> RemoteTab {
+      RemoteTab(id: id, title: title, kind: .terminal, isFocused: false, surfaceID: id, agents: agents)
+    }
+
+    /// Splits a POSIX command line as `RemoteCommandBuilder` quotes it:
+    /// single-quoted words, with `'\''` for an embedded quote.
+    static func shellWords(_ line: String) -> [String] {
+      var words: [String] = []
+      var current = ""
+      var inWord = false
+      var quoted = false
+      var iterator = line.makeIterator()
+      while let character = iterator.next() {
+        if quoted {
+          if character == "'" { quoted = false } else { current.append(character) }
+        } else if character == "'" {
+          quoted = true
+          inWord = true
+        } else if character == "\\" {
+          if let next = iterator.next() { current.append(next) }
+          inWord = true
+        } else if character == " " {
+          if inWord { words.append(current) }
+          current = ""
+          inWord = false
+        } else {
+          current.append(character)
+          inWord = true
+        }
+      }
+      if inWord { words.append(current) }
+      return words
+    }
+  }
+
+  /// One fake Claude Code session: transcript lines plus what its screen shows.
+  struct FakeChat {
+    static let modes = [
+      "manual mode on · ? for shortcuts", "accept edits on (shift+tab to cycle)", "plan mode on (shift+tab to cycle)",
+      "bypass permissions on (shift+tab to cycle)",
+    ]
+
+    var lines: [ClaudeTranscriptLine]
+    var modeIndex: Int
+    var isBusy: Bool
+    var question: (text: String, options: [String])?
+
+    var screen: [String] {
+      var screen = ["Claude Code"]
+      if let question {
+        screen.append(question.text)
+        for (index, option) in question.options.enumerated() {
+          screen.append("\(index == 0 ? "❯ " : "  ")\(index + 1). \(option)")
+        }
+        screen.append("Enter to select · ↑/↓ to navigate · Esc to cancel")
+      }
+      if isBusy { screen.append("✻ Working… (3s · esc to interrupt)") }
+      screen.append("────────")
+      screen.append("  ⏵⏵ \(Self.modes[modeIndex])")
+      return screen
+    }
+
+    nonisolated(unsafe) private static var counter = 0
+    private static func nextID() -> String {
+      counter += 1
+      return "fake-\(counter)"
+    }
+
+    static func user(_ text: String) -> ClaudeTranscriptLine {
+      ClaudeTranscriptLine(type: "user", uuid: nextID(), message: .init(role: "user", content: .text(text)))
+    }
+
+    static func assistant(_ text: String) -> ClaudeTranscriptLine {
+      let id = nextID()
+      return ClaudeTranscriptLine(
+        type: "assistant", uuid: id,
+        message: .init(
+          id: id, role: "assistant", model: "claude-opus-5-5", content: .blocks([.init(type: "text", text: text)])))
+    }
+
+    static func toolUse(id: String, name: String, input: [String: JSONValue]) -> ClaudeTranscriptLine {
+      ClaudeTranscriptLine(
+        type: "assistant", uuid: nextID(),
+        message: .init(
+          id: nextID(), role: "assistant", model: "claude-opus-5-5",
+          content: .blocks([.init(type: "tool_use", id: id, name: name, input: .object(input))])))
+    }
+  }
+
+  extension RemoteClient {
+    static func fake(_ mac: FakeMac) -> Self {
+      RemoteClient(
+        snapshot: { _ in await mac.snapshot() },
+        run: { command, _ in try await mac.run(command) },
+        disconnect: {}
+      )
+    }
+  }
+#endif
