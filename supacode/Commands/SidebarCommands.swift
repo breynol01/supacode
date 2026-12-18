@@ -25,6 +25,7 @@ struct SidebarCommands: Commands {
     let toggleFilesInspector = AppShortcuts.toggleFilesInspector.effective(from: overrides)
     let toggleNotificationsInspector = AppShortcuts.toggleNotificationsInspector.effective(from: overrides)
     let toggleClaudeInspector = AppShortcuts.toggleClaudeInspector.effective(from: overrides)
+    let toggleLangGraphInspector = AppShortcuts.toggleLangGraphInspector.effective(from: overrides)
     CommandGroup(replacing: .sidebar) {
       Button("Toggle Left Sidebar", systemImage: "sidebar.leading") {
         toggleLeftSidebarAction?()
@@ -76,6 +77,13 @@ struct SidebarCommands: Commands {
       }
       .appKeyboardShortcut(toggleClaudeInspector)
       .help(AppShortcut.helpText("Toggle Claude Inspector", shortcut: toggleClaudeInspector))
+      .disabled(toggleInspectorPaneAction?.isEnabled != true)
+      // Fork (LangGraph runs).
+      Button("Toggle LangGraph Inspector", systemImage: "point.3.connected.trianglepath.dotted") {
+        toggleInspectorPaneAction?(.langgraph)
+      }
+      .appKeyboardShortcut(toggleLangGraphInspector)
+      .help(AppShortcut.helpText("Toggle LangGraph Inspector", shortcut: toggleLangGraphInspector))
       .disabled(toggleInspectorPaneAction?.isEnabled != true)
       Divider()
       Menu("Group Relevant Sidebar Rows") {
