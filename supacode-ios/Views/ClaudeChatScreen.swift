@@ -50,7 +50,7 @@ struct ClaudeChatContent: View {
               userPrompt(pending).opacity(0.5)
             }
             if store.isBusy {
-              WorkingIndicator()
+              WorkingIndicator(activity: store.screen.activity)
             }
             Color.clear.frame(height: 1).id(Self.bottomID)
           }
@@ -606,12 +606,20 @@ private struct DiffView: View {
 }
 
 private struct WorkingIndicator: View {
+  /// Claude Code's live status line; the generic label until one shows.
+  let activity: String?
+
   var body: some View {
     HStack(spacing: 8) {
       Image(systemName: "sparkle")
         .symbolEffect(.pulse, options: .repeating)
         .foregroundStyle(.orange)
-      Text("Claude is working…").font(.footnote).foregroundStyle(.secondary)
+      Text(activity ?? "Claude is working…")
+        .font(.footnote)
+        .foregroundStyle(.secondary)
+        .monospacedDigit()
+        .lineLimit(1)
+        .contentTransition(.numericText())
     }
     .accessibilityElement(children: .combine)
   }

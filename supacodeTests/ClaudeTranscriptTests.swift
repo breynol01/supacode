@@ -417,6 +417,36 @@ struct ClaudeTranscriptTests {
       screen.prompt == "Which features should we prioritize for the next release, given limited engineering time?")
   }
 
+  @Test func aBusyScreenCarriesClaudesLiveStatusLine() {
+    let busy = ClaudeScreen(lines: [
+      "  Bash(make test)",
+      "  ⎿ \u{a0}Running…",
+      "",
+      "· Lollygagging… (29s · ↓ 2.5k tokens)",
+      "",
+      "────────────────────────────────────────",
+      "❯\u{a0}",
+      "────────────────────────────────────────",
+      "  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt",
+    ])
+    #expect(busy.isBusy)
+    #expect(busy.activity == "Lollygagging… · 29s · ↓ 2.5k tokens")
+    func activity(_ line: String) -> String? {
+      ClaudeScreen(lines: [line, "❯\u{a0}", "  ⏵⏵ bypass permissions on · esc to interrupt"]).activity
+    }
+    #expect(activity("✻ Thinking… (3s · esc to interrupt)") == "Thinking… · 3s")
+    #expect(activity("· item in a list (note)") == nil)
+    #expect(activity("⏺ Bash(make)") == nil)
+
+    let idle = ClaudeScreen(lines: [
+      "✻ Worked for 2m 3s (old line)",
+      "❯\u{a0}",
+      "  ⏵⏵ bypass permissions on (shift+tab to cycle)",
+    ])
+    #expect(!idle.isBusy)
+    #expect(idle.activity == nil)
+  }
+
   @Test func numberedOutputWithoutAPromptIsNotAChoice() {
     let screen = ClaudeScreen(lines: ["Steps:", "1. Build", "2. Test", "  ⏵⏵ accept edits on (shift+tab to cycle)"])
     #expect(screen.choices.isEmpty)
