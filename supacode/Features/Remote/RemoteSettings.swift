@@ -19,6 +19,9 @@ nonisolated struct RemoteSettings: Codable, Equatable, Sendable {
   /// or the screen is locked), so a desk session doesn't buzz the phone too.
   var onlyWhenAway = true
   var awayAfterMinutes = 2
+  /// Fork (actionable pushes): an awaiting-input push carries the agent's
+  /// question or plan, with buttons to answer it from the phone or the watch.
+  var actionablePush = true
   var pushOnAwaitingInput = true
   var pushOnFinished = true
   var pushOnError = true
@@ -41,6 +44,7 @@ nonisolated struct RemoteSettings: Codable, Equatable, Sendable {
     onlyWhenAway = try container.decodeIfPresent(Bool.self, forKey: .onlyWhenAway) ?? defaults.onlyWhenAway
     awayAfterMinutes =
       try container.decodeIfPresent(Int.self, forKey: .awayAfterMinutes) ?? defaults.awayAfterMinutes
+    actionablePush = try container.decodeIfPresent(Bool.self, forKey: .actionablePush) ?? defaults.actionablePush
     pushOnAwaitingInput =
       try container.decodeIfPresent(Bool.self, forKey: .pushOnAwaitingInput) ?? defaults.pushOnAwaitingInput
     pushOnFinished = try container.decodeIfPresent(Bool.self, forKey: .pushOnFinished) ?? defaults.pushOnFinished
@@ -66,6 +70,11 @@ nonisolated struct RemoteSettings: Codable, Equatable, Sendable {
 
   mutating func removeDevice(token: String) {
     devices.removeAll { $0.token == token }
+  }
+
+  /// Reading a tab's prompt runs the CLI, so only when a push could carry it.
+  var wantsPromptContent: Bool {
+    pushEnabled && actionablePush && !devices.isEmpty
   }
 
   func wantsPush(for kind: RemotePushPayload.Kind) -> Bool {

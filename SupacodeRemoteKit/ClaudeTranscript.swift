@@ -548,9 +548,7 @@ public struct ClaudeTranscript: Equatable, Sendable {
     let id = line.uuid ?? "user-\(items.count)"
     switch line.message?.content {
     case .text(let text):
-      if let shown = Self.displayPrompt(text) {
-        items.append(shown.isNote ? .note(id: id, text: shown.text) : .user(id: id, text: shown.text))
-      }
+      appendPrompt(text, id: id)
     case .blocks(let blocks):
       for block in blocks {
         switch block.type {
@@ -566,9 +564,7 @@ public struct ClaudeTranscript: Equatable, Sendable {
           }
           items[index] = .tool(call)
         case "text":
-          if let text = block.text, let shown = Self.displayPrompt(text) {
-            items.append(shown.isNote ? .note(id: id, text: shown.text) : .user(id: id, text: shown.text))
-          }
+          if let text = block.text { appendPrompt(text, id: id) }
         default:
           break
         }
@@ -576,6 +572,30 @@ public struct ClaudeTranscript: Equatable, Sendable {
     case nil:
       break
     }
+  }
+
+  /// A typed prompt. Photos Claude Code turned into `[Image #N]` tags show as
+  /// a note under the text rather than as the tags themselves (#93).
+  private mutating func appendPrompt(_ text: String, id: String) {
+    let (rest, photos) = Self.photoTags(in: text)
+    if let shown = Self.displayPrompt(rest) {
+      items.append(shown.isNote ? .note(id: id, text: shown.text) : .user(id: id, text: shown.text))
+    }
+    if photos > 0 {
+      items.append(.note(id: "\(id)-photos", text: photos == 1 ? "📷 1 photo" : "📷 \(photos) photos"))
+    }
+  }
+
+  /// Strips `[Image #N]` tags, and the upload's `Attached files:` heading once
+  /// nothing is listed under it, and counts the tags.
+  static func photoTags(in text: String) -> (text: String, count: Int) {
+    let pattern = /\[Image #\d+\]/
+    let count = text.matches(of: pattern).count
+    guard count > 0 else { return (text, 0) }
+    var lines = text.replacing(pattern, with: "").components(separatedBy: "\n")
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+    while let last = lines.last, last.isEmpty || last == RemoteUpload.marker { lines.removeLast() }
+    return (lines.joined(separator: "\n"), count)
   }
 
   private mutating func appendAssistant(_ line: ClaudeTranscriptLine) {
@@ -647,7 +667,10 @@ public struct ClaudeTranscript: Equatable, Sendable {
   static func displayPrompt(_ text: String) -> (text: String, isNote: Bool)? {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
-    if trimmed.hasPrefix("<local-command") || trimmed.hasPrefix("<system-reminder") { return nil }
+    // Harness-injected turns (command output, reminders, background-task
+    // notices) aren't anything the person typed.
+    let injected = ["<local-command", "<system-reminder", "<task-notification"]
+    if injected.contains(where: trimmed.hasPrefix) { return nil }
     if let name = tag("command-name", in: trimmed) {
       let args = tag("command-args", in: trimmed) ?? ""
       return ((args.isEmpty ? name : "\(name) \(args)"), true)
@@ -737,11 +760,18 @@ public struct ClaudeScreen: Equatable, Sendable {
 
   public var mode: ClaudeMode?
   public var isBusy: Bool
+  /// Claude Code's live status line while it works ("Thinking… · 29s · ↓ 2.5k
+  /// tokens"): the spinner text above the prompt box, which the transcript
+  /// never records.
+  public var activity: String?
   /// A numbered prompt waiting on the user (a question or a permission request).
   public var prompt: String?
   public var choices: [Choice]
   /// The prompt is `ExitPlanMode`'s "Would you like to proceed?".
   public var isPlanApproval: Bool
+  /// The cursor is in a question's "Type something" field: Claude Code's
+  /// footer reads "enter to submit", and digits are typed as text there.
+  public var isTypingFreeText: Bool
 
   /// Options are checkboxes: a digit toggles one, and Submit (→) moves on to
   /// Claude's "Review your answers" page.
@@ -750,15 +780,37 @@ public struct ClaudeScreen: Equatable, Sendable {
   public init(
     mode: ClaudeMode? = nil,
     isBusy: Bool = false,
+    activity: String? = nil,
     prompt: String? = nil,
     choices: [Choice] = [],
-    isPlanApproval: Bool = false
+    isPlanApproval: Bool = false,
+    isTypingFreeText: Bool = false
   ) {
     self.mode = mode
     self.isBusy = isBusy
+    self.activity = activity
     self.prompt = prompt
     self.choices = choices
     self.isPlanApproval = isPlanApproval
+    self.isTypingFreeText = isTypingFreeText
+  }
+
+  /// Spinner glyphs Claude Code cycles through in front of its status line.
+  static let spinnerGlyphs: Set<Character> = ["·", "✢", "✳", "✶", "✻", "✽", "*"]
+
+  /// "✻ Lollygagging… (29s · ↓ 2.5k tokens · esc to interrupt)" →
+  /// "Lollygagging… · 29s · ↓ 2.5k tokens".
+  static func parseActivity(_ line: String) -> String? {
+    guard let glyph = line.first, spinnerGlyphs.contains(glyph) else { return nil }
+    let rest = line.dropFirst().trimmingCharacters(in: .whitespaces)
+    guard let open = rest.firstIndex(of: "("), rest.hasSuffix(")") else { return nil }
+    let verb = rest[..<open].trimmingCharacters(in: .whitespaces)
+    guard verb.hasSuffix("…"), !verb.isEmpty else { return nil }
+    let parts = rest[rest.index(after: open)..<rest.index(before: rest.endIndex)]
+      .split(separator: "·")
+      .map { $0.trimmingCharacters(in: .whitespaces) }
+      .filter { !$0.isEmpty && !$0.lowercased().contains("esc to interrupt") }
+    return ([verb] + parts).joined(separator: " · ")
   }
 
   /// Footer hints of Claude Code's choice prompts. The plan-approval prompt
@@ -775,10 +827,13 @@ public struct ClaudeScreen: Equatable, Sendable {
     let footer = tail.suffix(4).joined(separator: " ").lowercased()
     mode = ClaudeMode.allCases.first { footer.contains($0.footer) }
     isBusy = tail.suffix(8).contains { $0.lowercased().contains("esc to interrupt") }
+    activity = isBusy ? tail.suffix(12).reversed().lazy.compactMap(Self.parseActivity).first : nil
     prompt = nil
     choices = []
     isPlanApproval = false
     let hints = tail.suffix(8).map { $0.lowercased() }
+    isTypingFreeText =
+      hints.contains { $0.contains("enter to submit") } && !hints.contains { $0.contains("enter to select") }
     // The review page ("Submit answers / Cancel") has no footer hint. Its
     // heading sits above one summary per question, so with several questions
     // it's far from the bottom: look for it anywhere, but only when the page
