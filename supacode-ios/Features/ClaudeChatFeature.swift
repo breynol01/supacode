@@ -130,6 +130,7 @@ struct ClaudeChatFeature {
     case sendTapped
     case inputFinished(prompt: String?, Result<String, any Error>)
     case keyTapped(RemoteCommandBuilder.Key)
+    case keysTapped([RemoteCommandBuilder.Key])
     case choiceTapped(Int)
     case multiSelectSubmitTapped
     case modeSelected(ClaudeMode)
@@ -374,13 +375,25 @@ struct ClaudeChatFeature {
       case .keyTapped(let key):
         return input(state, state.host.commands.claudeKey(surfaceID: state.surfaceID, key: key), prompt: nil)
 
+      case .keysTapped(let keys):
+        return input(state, state.host.commands.claudeKeys(surfaceID: state.surfaceID, keys: keys), prompt: nil)
+
       case .choiceTapped(let number):
         guard let key = RemoteCommandBuilder.Key.digit(number) else { return .none }
+        let isTyping = state.screen.isTypingFreeText
         if state.screen.choices.first(where: { $0.number == number })?.isFreeText == true {
           // The prompt stays up with a text field; the composer feeds it.
           state.freeTextChoice = number
           state.isShowingPlan = false
-          return .send(.keyTapped(key))
+          // Already in the field, a digit would be typed into the answer.
+          return isTyping ? .none : .send(.keyTapped(key))
+        }
+        if isTyping {
+          // In the "Type something" field digits are typed as text: ↑ leaves
+          // the field, then the digit picks the choice.
+          state.freeTextChoice = nil
+          state.screen.isTypingFreeText = false
+          return .send(.keysTapped([.up, key]))
         }
         if let index = state.screen.choices.firstIndex(where: { $0.number == number }),
           let checked = state.screen.choices[index].isChecked

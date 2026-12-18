@@ -153,6 +153,41 @@ final class LiveMacSmokeTests: XCTestCase {
     XCTAssertTrue(submit.waitForNonExistence(timeout: 20), "the review card stayed after Submit")
   }
 
+  /// A choice tapped after "Type something else" answers the question instead
+  /// of being typed into the free-text field as a digit. Runs only with
+  /// SUPACODE_LIVE_QUESTION_TAB, the title of a scratch tab whose Claude session
+  /// sits on a two-question prompt (Color: Red/Green/Blue, then Size:
+  /// Small/Large) (`make test-ios-live-question`).
+  func testAChoiceAfterTypeSomethingElseAnswersTheQuestion() throws {
+    let environment = ProcessInfo.processInfo.environment
+    let tabTitle = environment["SUPACODE_LIVE_QUESTION_TAB"] ?? ""
+    try XCTSkipIf(tabTitle.isEmpty, "Needs a scratch tab on a question: run `make test-ios-live-question`")
+    let worktree = try XCTUnwrap(environment["SUPACODE_LIVE_WORKTREE"], "no worktree")
+    let worktreeRow = app.staticTexts[worktree]
+    XCTAssertTrue(worktreeRow.waitForExistence(timeout: 30), "never connected, or no worktree \(worktree)")
+    worktreeRow.tap()
+    let page = app.buttons["pager-page-\(tabTitle)"]
+    let listRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", tabTitle)).firstMatch
+    let either = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in page.exists || listRow.exists }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [either], timeout: 15), .completed, "no page or row for \(tabTitle)")
+    if page.exists { page.tap() } else { listRow.tap() }
+
+    let typeSomething = app.buttons["choice-4"]
+    XCTAssertTrue(typeSomething.waitForExistence(timeout: 20), "no Color question card")
+    XCTAssertTrue(typeSomething.label.lowercased().contains("type something"), "choice 4 is \(typeSomething.label)")
+    typeSomething.tap()
+    // Let the Mac put the row into text entry ("enter to submit") and the phone see it.
+    sleep(4)
+    let green = app.buttons["choice-2"]
+    XCTAssertTrue(green.waitForExistence(timeout: 10), "Green is gone after Type something else")
+    green.tap()
+
+    let small = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'choice-' AND label CONTAINS 'Small'"))
+      .firstMatch
+    XCTAssertTrue(small.waitForExistence(timeout: 20), "Size question never came up: the tap didn't answer Color")
+  }
+
   /// Fork (remote upload): an image pasted into a scratch Claude tab's composer
   /// uploads to the tab's inbox on the Mac and goes out as a path under the
   /// prompt. Runs only with SUPACODE_LIVE_ATTACH_TAB, the title of a scratch tab

@@ -182,6 +182,14 @@ test-ios-live-review: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # UI test: a tall re
 	$(SELECT_DEVELOPER_DIR); \
 	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_REVIEW_TAB="$(LIVE_REVIEW_TAB)" TEST_RUNNER_SUPACODE_LIVE_WORKTREE="$(LIVE_WORKTREE)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests/testTallReviewPageCanBeSubmitted $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
 
+# UI test against this Mac: a choice tapped after "Type something else" answers
+# the question. Needs IOS_SIMULATOR_ID, LIVE_QUESTION_TAB=<tab title> (a scratch
+# Claude tab on a Color/Size two-question prompt), LIVE_WORKTREE=<worktree row>.
+test-ios-live-question: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # UI test: a choice after Type something else answers the question
+	@test -n "$(LIVE_QUESTION_TAB)" -a -n "$(LIVE_WORKTREE)" || { echo "set LIVE_QUESTION_TAB=<title> LIVE_WORKTREE=<name>"; exit 1; }
+	$(SELECT_DEVELOPER_DIR); \
+	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_QUESTION_TAB="$(LIVE_QUESTION_TAB)" TEST_RUNNER_SUPACODE_LIVE_WORKTREE="$(LIVE_WORKTREE)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests/testAChoiceAfterTypeSomethingElseAnswersTheQuestion $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+
 # Fork (remote upload): an image pasted into a scratch Claude tab uploads to
 # the tab's inbox on this Mac and goes out as a path under the prompt. The
 # agent opens the tab and starts Claude first. Needs IOS_SIMULATOR_ID,

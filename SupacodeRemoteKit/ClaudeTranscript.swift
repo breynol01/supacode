@@ -737,6 +737,9 @@ public struct ClaudeScreen: Equatable, Sendable {
   public var choices: [Choice]
   /// The prompt is `ExitPlanMode`'s "Would you like to proceed?".
   public var isPlanApproval: Bool
+  /// The cursor is in a question's "Type something" field: Claude Code's
+  /// footer reads "enter to submit", and digits are typed as text there.
+  public var isTypingFreeText: Bool
 
   /// Options are checkboxes: a digit toggles one, and Submit (→) moves on to
   /// Claude's "Review your answers" page.
@@ -748,7 +751,8 @@ public struct ClaudeScreen: Equatable, Sendable {
     activity: String? = nil,
     prompt: String? = nil,
     choices: [Choice] = [],
-    isPlanApproval: Bool = false
+    isPlanApproval: Bool = false,
+    isTypingFreeText: Bool = false
   ) {
     self.mode = mode
     self.isBusy = isBusy
@@ -756,6 +760,7 @@ public struct ClaudeScreen: Equatable, Sendable {
     self.prompt = prompt
     self.choices = choices
     self.isPlanApproval = isPlanApproval
+    self.isTypingFreeText = isTypingFreeText
   }
 
   /// Spinner glyphs Claude Code cycles through in front of its status line.
@@ -795,6 +800,8 @@ public struct ClaudeScreen: Equatable, Sendable {
     choices = []
     isPlanApproval = false
     let hints = tail.suffix(8).map { $0.lowercased() }
+    isTypingFreeText =
+      hints.contains { $0.contains("enter to submit") } && !hints.contains { $0.contains("enter to select") }
     // The review page ("Submit answers / Cancel") has no footer hint. Its
     // heading sits above one summary per question, so with several questions
     // it's far from the bottom: look for it anywhere, but only when the page
