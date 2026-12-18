@@ -61,10 +61,7 @@ struct NewWorktreeFeature {
 
       case .response(.success(let output)):
         state.isSubmitting = false
-        // The CLI prints the raw ID; the snapshot uses the percent-encoded form.
-        let rawID = output.split(separator: "\n").last.map(String.init) ?? output
-        let encoded = rawID.addingPercentEncoding(withAllowedCharacters: Self.idAllowedCharacters) ?? rawID
-        return .send(.delegate(.created(worktreeID: rawID.contains("%") ? rawID : encoded)))
+        return .send(.delegate(.created(worktreeID: Self.snapshotWorktreeID(fromOutput: output))))
 
       case .response(.failure(let error)):
         state.isSubmitting = false
@@ -75,6 +72,13 @@ struct NewWorktreeFeature {
         return .none
       }
     }
+  }
+
+  /// The CLI prints the raw ID; the snapshot uses the percent-encoded form.
+  static func snapshotWorktreeID(fromOutput output: String) -> String {
+    let rawID = output.split(separator: "\n").last.map(String.init) ?? output
+    let encoded = rawID.addingPercentEncoding(withAllowedCharacters: idAllowedCharacters) ?? rawID
+    return rawID.contains("%") ? rawID : encoded
   }
 
   /// Matches the Mac's `WorktreeStatusQueryResponse.idAllowedCharacters`.
