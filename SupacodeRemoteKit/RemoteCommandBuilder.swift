@@ -14,10 +14,16 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
     self.cliPath = cliPath
   }
 
+  /// Fork (remote hardening): seconds a phone-issued command waits on the Mac
+  /// app before the CLI gives up (`--timeout`; the CLI adds a 5 s grace). The
+  /// CLI's 180 s default outlived every phone retry, so an unresponsive app
+  /// collected one hung `supacode` per poll (#102).
+  public static let boundedTimeoutSeconds = 10
+
   // MARK: Reads.
 
   public func snapshot() -> String {
-    line(["remote", "snapshot"])
+    line(["remote", "snapshot"] + Self.bounded)
   }
 
   /// Runs inside an SSH PTY channel; replaces the CLI process with `zmx attach`.
@@ -31,7 +37,7 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
   public func claudeSession(surfaceID: String, since: Int?) -> String {
     var args = ["remote", "claude", "--surface", surfaceID]
     if let since { args += ["--since", String(since)] }
-    return line(args)
+    return line(args + Self.bounded)
   }
 
   /// The same, kept open: one `ClaudeSessionResponse` per line, the first
@@ -103,11 +109,11 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
   }
 
   public func claudeInput(surfaceID: String, text: String) -> String {
-    line(["remote", "input", "--surface", surfaceID, "--text", text])
+    line(["remote", "input", "--surface", surfaceID, "--text", text] + Self.bounded)
   }
 
   public func claudeKey(surfaceID: String, key: Key) -> String {
-    line(["remote", "input", "--surface", surfaceID, "--key", key.rawValue])
+    line(["remote", "input", "--surface", surfaceID, "--key", key.rawValue] + Self.bounded)
   }
 
   /// Several keys in order, a beat apart so the TUI handles each on its own.
@@ -191,7 +197,7 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
       "--token", token,
       "--environment", environment.rawValue,
       "--name", name,
-    ])
+    ] + Self.bounded)
   }
 
   public func pushTest() -> String {
@@ -232,6 +238,9 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
   }
 
   // MARK: Quoting.
+
+  /// `--timeout` for commands that only wait on the app, never on the user.
+  private static let bounded = ["--timeout", String(boundedTimeoutSeconds)]
 
   private func line(_ args: [String]) -> String {
     ([cliPath] + args).map(Self.quote).joined(separator: " ")
