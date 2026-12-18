@@ -136,6 +136,19 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - **The agent's own notification can win the 20s slot**, so terminal-notification pushes carry the prompt too when one is on screen.
 - **Unverified:** written in the Linux harness without a compiler, Tuist or a device. Run `make build-app`, `make test`, `make build-ios` and `make test-ios` before trusting it. The background-window timing on a real phone is logged (`[prompt-action] round trip took …`) but not yet measured. Hands-on QA: [#75](https://github.com/breynol01/supacode/issues/75).
 
+## 2026-12-18: watch app (issue #74 phase 2)
+- **The watch asks, the phone presses.** A watchOS app (`supacode-watch`, embedded in Supacode Remote) lists pending prompts and sends answers to the phone over WatchConnectivity. The phone runs them through `PromptActionFeature`, so the watch can't press on a stale prompt either. The SSH key never leaves the phone.
+- **Its own shared target, `SupacodeWatchKit`.** The issue asked to reuse `SupacodeUI`, but nothing there draws a prompt, and neither `SupacodeUI` nor `SupacodeFeatures` has been built for watchOS (side panel, run graphs, Grape). Widening them was a bigger, unverifiable change than the feature. The watch's reducer, relay client and views live in `SupacodeWatchKit`, which the Mac and iOS also compile, so `make test` and `make test-ios` run the watch reducer's tests. There is no watchOS test bundle.
+- **Multi-select stops at Claude's review page.** Submit on the watch toggles the boxes and presses `→`. "Review your answers" is then a new prompt with its own `promptID`, answered like any other; nothing is pressed on a page that wasn't read.
+- **No blind partial answers.** "Other…" is two round trips after the read (pick the field, type). The phone times the read and starts the steps only if they fit in the 20s window at that pace.
+- **Stale notifications:** when the relay reads the waiting tabs, it removes delivered notifications whose tab now shows a different prompt (a tab showing none may be mid-redraw, so it is left to the stopped-waiting rule). It lists the delivered ones before the reads, so a push that lands mid-read is kept.
+- **Push payload grew:** choices carry `description` (80 bytes each in a push) and `isChecked`. Both are optional, so older phones and older Macs still decode.
+- **Unverified:** written in the Linux harness without a compiler, Tuist, a simulator or a watch. Expect compile fixes. Not run: `make check`, `make build-app`, `make test`, `make build-ios`, `make test-ios`, `make build-watch`. Open questions for a device:
+  - whether a watch message keeps the iOS app alive in the background long enough for the SSH round trip (the relay holds no background task);
+  - whether mirrored notifications still route their buttons to the phone once the watch app is installed;
+  - whether `build-ios` needs the watchOS platform installed in Xcode now that the app embeds a watch target (likely yes).
+- Landing: the harness committed this on `harness/issue-74`. It belongs on a new `fork/remote-watch` branch stacked on `fork/remote-prompt-actions`, added to `.fork/branches.txt` then. Hands-on QA: [#75](https://github.com/breynol01/supacode/issues/75).
+
 ## 2026-12-16: eleven parked harness PRs landed
 - Eleven `harness/issue-N` PRs had parked against `personal` (PRs 42 to 80). Landed per FORK.md, Overnight harness work:
   - `fork/tooling`: #50 (sync.sh), #5 (Actions audit doc), and the canon notes below.

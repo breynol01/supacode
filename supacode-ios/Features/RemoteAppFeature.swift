@@ -53,6 +53,8 @@ struct RemoteAppFeature {
     var claimedShareIDs: Set<RemoteSharedItems.ID> = []
     /// Fork (actionable pushes): answers prompts from notification buttons.
     var promptAction = PromptActionFeature.State()
+    /// Fork (watch app): lists and answers prompts for the paired watch.
+    var watchRelay = WatchRelayFeature.State()
     @Presents var destination: Destination.State?
     /// Fork (remote pager): the worktree's tabs, swipeable, full screen.
     @Presents var pager: WorktreePagerFeature.State?
@@ -128,6 +130,7 @@ struct RemoteAppFeature {
     case pushRegistered(String)
     case pushTapped(RemotePushPayload)
     case promptAction(PromptActionFeature.Action)
+    case watchRelay(WatchRelayFeature.Action)
     case pendingOpenExpired
     case diagnosticsShipped(Int)
     /// Fork (remote upload): look for what the Share Extension saved.
@@ -173,6 +176,7 @@ struct RemoteAppFeature {
   var body: some ReducerOf<Self> {
     BindingReducer()
     Scope(state: \.promptAction, action: \.promptAction) { PromptActionFeature() }
+    Scope(state: \.watchRelay, action: \.watchRelay) { WatchRelayFeature() }
     Reduce { state, action in
       switch action {
       case .binding:
@@ -239,6 +243,7 @@ struct RemoteAppFeature {
         return .merge(
           resolved, registerPushIfNeeded(state), shipDiagnosticsIfNeeded(&state),
           .send(.promptAction(.awaitingSurfacesChanged(awaiting))),
+          .send(.watchRelay(.snapshotReceived(snapshot))),
           .run { [shareInboxClient] _ in await shareInboxClient.saveTargets(targets) }
         )
 
@@ -429,7 +434,20 @@ struct RemoteAppFeature {
         // Leaving a tab: refresh so badges reflect what happened there.
         return .send(.refresh)
 
-      case .pager, .promptAction:
+      // Fork (watch app): a watch answer runs through the same reducer as a
+      // notification button, and its outcome goes back to the watch.
+      case .watchRelay(.delegate(.answer(let request))):
+        return .send(.promptAction(.received(request)))
+
+      case .promptAction(.finished(let request, let outcome)):
+        guard request.origin == .watch, let promptID = request.payload.prompt?.promptID else { return .none }
+        return .send(.watchRelay(.answered(promptID: promptID, outcome)))
+
+      case .promptAction(.timedOut(let request)):
+        guard request.origin == .watch, let promptID = request.payload.prompt?.promptID else { return .none }
+        return .send(.watchRelay(.answered(promptID: promptID, .timedOut)))
+
+      case .pager, .promptAction, .watchRelay:
         return .none
       }
     }

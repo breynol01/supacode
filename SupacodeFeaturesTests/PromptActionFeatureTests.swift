@@ -198,4 +198,67 @@ struct PromptActionFeatureTests {
     await store.finish()
     #expect(recorder.removed.value == [["a"]])
   }
+
+  // MARK: Watch (issue #74 phase 2).
+
+  nonisolated static let multiSelectScreen = [
+    "Which toppings?",
+    "",
+    "❯ 1. [ ] Cheese",
+    "  2. [✔] Olives",
+    "",
+    "Enter to select · Esc to cancel",
+  ]
+
+  nonisolated static func key(_ key: String) -> String {
+    "'supacode' 'remote' 'input' '--surface' '\(surface)' '--key' '\(key)'"
+  }
+
+  @Test func multiSelectTogglesTheBoxesThenMovesOn() async {
+    let recorder = Recorder()
+    let clock = TestClock()
+    let prompt = RemotePushPrompt(
+      surfaceID: Self.surface, screen: ClaudeScreen(lines: Self.multiSelectScreen), plan: nil)!
+    let request = PromptActionFeature.Request(
+      payload: RemotePushPayload(kind: .awaitingInput, worktreeID: nil, surfaceID: Self.surface, prompt: prompt),
+      action: .multiSelect([1]), origin: .watch)
+    let store = makeStore(clock: clock, recorder: recorder) { command in
+      command.contains("'claude'") ? Self.response(screen: Self.multiSelectScreen) : ""
+    }
+    await store.send(.received(request)) { $0.inFlight = [prompt.promptID] }
+    await clock.advance(by: PromptActionFeature.stepDelay * 2)
+    await store.receive(\.finished) { $0.inFlight = [] }
+    await store.finish()
+    #expect(recorder.commands.value == [Self.read, Self.key("1"), Self.key("2"), Self.key("right")])
+  }
+
+  @Test func aWatchAnswerThatMissesPostsNoNotification() async {
+    let recorder = Recorder()
+    var request = Self.request(.choice(2))
+    request.origin = .watch
+    let store = makeStore(clock: TestClock(), recorder: recorder) { _ in Self.response(screen: []) }
+    await store.send(.received(request)) { $0.inFlight = [request.payload.prompt!.promptID] }
+    await store.receive(\.finished) { $0.inFlight = [] }
+    await store.finish()
+    #expect(recorder.commands.value == [Self.read])
+    // The watch shows "Prompt changed" itself.
+    #expect(recorder.notices.value.isEmpty)
+    #expect(recorder.removed.value == [[request.payload.prompt!.promptID]])
+  }
+
+  @Test func aSlowReadLeavesNoTimeToPressSoNothingIsPressed() async {
+    let recorder = Recorder()
+    let clock = TestClock()
+    let request = Self.request(.text("Mango"))
+    let store = makeStore(clock: clock, recorder: recorder) { command in
+      // The read alone takes 8 of the 20 seconds; two more trips would not fit.
+      if command.contains("'claude'") { await clock.advance(by: .seconds(8)) }
+      return Self.response(screen: Self.questionScreen)
+    }
+    await store.send(.received(request)) { $0.inFlight = [request.payload.prompt!.promptID] }
+    await store.receive(\.finished) { $0.inFlight = [] }
+    await store.finish()
+    #expect(recorder.commands.value == [Self.read])
+    #expect(recorder.notices.value.map(\.title) == ["Couldn't answer from here"])
+  }
 }

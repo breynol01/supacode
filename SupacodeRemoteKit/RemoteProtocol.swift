@@ -360,6 +360,16 @@ public struct RemotePushPayload: Codable, Equatable, Sendable {
     // its tab: the push still opens the chat.
     prompt = try? container.decodeIfPresent(RemotePushPrompt.self, forKey: .prompt)
   }
+
+  /// The payload a notification carries (`RemoteProtocol.pushPayloadKey`).
+  public init?(userInfo: [AnyHashable: Any]) {
+    guard let raw = userInfo[RemoteProtocol.pushPayloadKey],
+      JSONSerialization.isValidJSONObject(raw),
+      let data = try? JSONSerialization.data(withJSONObject: raw),
+      let payload = try? JSONDecoder().decode(Self.self, from: data)
+    else { return nil }
+    self = payload
+  }
 }
 
 // MARK: - Diagnostics.

@@ -47,7 +47,7 @@ TEST_RESULT_BUNDLE := build/supacode-tests.xcresult
 SELECT_DEVELOPER_DIR = DEVELOPER_DIR="$$(./scripts/select-developer-dir.sh)"; export DEVELOPER_DIR
 
 .DEFAULT_GOAL := help
-.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream testflight install-ios-device test-ios-live-human test-ios-live-review test-ios-live-attach
+.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream testflight build-watch install-ios-device test-ios-live-human test-ios-live-review test-ios-live-attach
 
 ifdef CI
 TUIST_INSTALL_FLAGS := --force-resolved-versions
@@ -120,6 +120,12 @@ IOS_SIMULATOR ?= iPhone 17
 build-ios: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Build Supacode Remote for the iOS Simulator (Debug)
 	$(SELECT_DEVELOPER_DIR); \
 	bash -o pipefail -c 'xcodebuild -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios -configuration Debug -destination "generic/platform=iOS Simulator" -derivedDataPath "$(DERIVED_DATA_PATH)" build -skipMacroValidation -skipPackagePluginValidation $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+
+# Fork (watch app): the watch app on its own. build-ios builds it too, since
+# Supacode Remote embeds it; its reducer's tests run in `make test` and `make test-ios`.
+build-watch: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Build the Supacode watch app for the watchOS Simulator (Debug)
+	$(SELECT_DEVELOPER_DIR); \
+	bash -o pipefail -c 'xcodebuild -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-watch -configuration Debug -destination "generic/platform=watchOS Simulator" -derivedDataPath "$(DERIVED_DATA_PATH)" build -skipMacroValidation -skipPackagePluginValidation $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
 
 # Parallel testing clones the simulator and the runner hangs before connecting.
 test-ios: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Run Supacode Remote's reducer tests on a simulator
