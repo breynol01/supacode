@@ -340,6 +340,18 @@ public struct ClaudeTranscript: Equatable, Sendable {
     return []
   }
 
+  /// How many prompts the transcript shows, typed (`.user`) or slash commands
+  /// and interruptions (`.note`). A send is echoed once this grows, whatever
+  /// text Claude Code recorded for it.
+  public var promptCount: Int {
+    items.reduce(0) { count, item in
+      switch item {
+      case .user, .note: count + 1
+      default: count
+      }
+    }
+  }
+
   /// Text of the newest user prompt, to retire an optimistic bubble.
   public var lastUserText: String? {
     for item in items.reversed() {

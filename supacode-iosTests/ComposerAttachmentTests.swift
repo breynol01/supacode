@@ -118,6 +118,31 @@ struct ComposerAttachmentTests {
     #expect(commands.value.first == RemoteAppFeatureTests.host.commands.claudeInput(surfaceID: "S1", text: prompt))
   }
 
+  @Test func anAttachedImageEchoedAsAnImageTagStillRetiresTheBubble() async {
+    // Claude Code records "Attached files:\n<inbox>/photo.jpg" as "[Image #1] Attached files:",
+    // so the sent text never comes back verbatim. The composer must not stay locked.
+    var state = Self.chatState()
+    state.transcript.append([RemoteAppFeatureTests.userLine("earlier prompt")])
+    state.draft = "next message"
+    state.pendingPrompt = "Attached files:\n\(Self.inbox)/photo.jpg"
+    #expect(state.pendingPromptBaseline == 1)
+    #expect(!state.canSend)
+    let store = TestStore(initialState: state) { ClaudeChatFeature() }
+    store.exhaustivity = .off(showSkippedAssertions: false)
+
+    let quiet = ClaudeSessionResponse(sessionID: "s1", status: "busy", offset: 20, lines: [], screen: [])
+    await store.send(.response(.success(quiet)))
+    #expect(store.state.pendingPrompt != nil)
+
+    let echoed = ClaudeSessionResponse(
+      sessionID: "s1", status: "busy", offset: 30,
+      lines: [RemoteAppFeatureTests.userLine("[Image #1] Attached files:")], screen: [])
+    await store.send(.response(.success(echoed)))
+    #expect(store.state.pendingPrompt == nil)
+    #expect(store.state.pendingPromptBaseline == nil)
+    #expect(store.state.canSend)
+  }
+
   @Test func aFailedUploadKeepsTheDraftAndARetrySendsOnlyWhatIsMissing() async {
     let photo = Self.outgoing(1, "photo.jpg")
     let pdf = Self.outgoing(2, "spec.pdf", isImage: false)

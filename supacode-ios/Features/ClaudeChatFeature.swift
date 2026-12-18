@@ -22,7 +22,19 @@ struct ClaudeChatFeature {
     var hasLoaded = false
     var draft = ""
     /// Shown faded until the transcript echoes it.
-    var pendingPrompt: String?
+    var pendingPrompt: String? {
+      didSet {
+        if pendingPrompt == nil {
+          pendingPromptBaseline = nil
+        } else if oldValue == nil {
+          pendingPromptBaseline = transcript.promptCount
+        }
+      }
+    }
+    /// `transcript.promptCount` when `pendingPrompt` went out. Claude Code can
+    /// record a prompt differently from what was typed (an attached image
+    /// becomes "[Image #1] …"), so a newer prompt retires the bubble too.
+    var pendingPromptBaseline: Int?
     var error: String?
     var isSwitchingMode = false
     /// The plan behind an on-screen plan-approval prompt, from the Mac.
@@ -221,7 +233,10 @@ struct ClaudeChatFeature {
           state.freeTextChoice = nil
           state.isSubmittingMultiSelect = false
         }
-        if let pending = state.pendingPrompt, state.transcript.lastUserText == pending {
+        if let pending = state.pendingPrompt,
+          state.transcript.lastUserText == pending
+            || state.transcript.promptCount > (state.pendingPromptBaseline ?? .max)
+        {
           state.pendingPrompt = nil
         }
         return .none
