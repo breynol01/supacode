@@ -13,9 +13,10 @@ public enum RemoteProtocol {
 
   /// Additive revisions within `version`, which older companions ignore (they
   /// skip unknown keys). Revision 2 adds `RemoteSnapshot.sidebar`; revision 3
-  /// adds `RemoteTab.view`. Bumping `version` instead would make every
-  /// installed companion refuse the Mac.
-  public static let revision = 3
+  /// adds `RemoteTab.view`; revision 4 adds `RemoteSnapshot.staleSince`.
+  /// Bumping `version` instead would make every installed companion refuse
+  /// the Mac.
+  public static let revision = 4
 
   /// Socket query resource names (`{"query": "<name>"}`).
   public enum Query {
@@ -57,6 +58,10 @@ public struct RemoteSnapshot: Codable, Equatable, Sendable {
   /// The Mac sidebar exactly as it renders (revision 2+). Nil from an older
   /// Mac, where the companion falls back to its own `activityRank` sections.
   public var sidebar: SidebarPresentation?
+  /// Fork (remote hardening, revision 4): set when the Mac app's main thread
+  /// was too busy to build a fresh snapshot and the socket answered with the
+  /// last one it built, which dates from this time (#101). Nil when fresh.
+  public var staleSince: Date?
 
   public init(
     protocolVersion: Int = RemoteProtocol.version,
@@ -64,7 +69,8 @@ public struct RemoteSnapshot: Codable, Equatable, Sendable {
     hostName: String,
     generatedAt: Date,
     repositories: [RemoteRepository],
-    sidebar: SidebarPresentation? = nil
+    sidebar: SidebarPresentation? = nil,
+    staleSince: Date? = nil
   ) {
     self.protocolVersion = protocolVersion
     self.protocolRevision = protocolRevision
@@ -72,6 +78,7 @@ public struct RemoteSnapshot: Codable, Equatable, Sendable {
     self.generatedAt = generatedAt
     self.repositories = repositories
     self.sidebar = sidebar
+    self.staleSince = staleSince
   }
 }
 

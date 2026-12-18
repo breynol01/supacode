@@ -2,6 +2,7 @@ import ConcurrencyExtras
 import Darwin
 import Foundation
 import SupacodeSettingsShared
+import Synchronization
 
 private nonisolated let socketLogger = SupaLogger("AgentHookSocket")
 
@@ -144,7 +145,15 @@ final class AgentHookSocketServer {
           continue
         }
 
+        // Fork (remote hardening): time the connection, and let a resource with
+        // a fallback answer without the main actor if it stays busy (#100, #101).
+        let ticket = Self.register(message)
+        if case .query(let resource, _, _) = message {
+          SocketReplyRegistry.scheduleFallbackIfNeeded(ticket, resource: resource)
+        }
+
         Task { @MainActor [weak self] in
+          guard SocketReplyRegistry.claim(ticket, as: .handler) else { return }
           Self.dispatch(message: message, to: self)
         }
       }
@@ -152,6 +161,17 @@ final class AgentHookSocketServer {
     thread.name = "supacode.agent-hook-socket"
     thread.start()
     return true
+  }
+
+  /// Fork (remote hardening): registers the connection with its resource (or
+  /// deeplink host) for timing.
+  private nonisolated static func register(_ message: Message) -> SocketReplyRegistry.Ticket {
+    switch message {
+    case .command(let url, let clientFD):
+      SocketReplyRegistry.register(clientFD: clientFD, label: url.host() ?? "command", isQuery: false)
+    case .query(let resource, _, let clientFD):
+      SocketReplyRegistry.register(clientFD: clientFD, label: resource, isQuery: true)
+    }
   }
 
   /// Routes an accepted message to the server's handlers, answering "Not
@@ -175,6 +195,9 @@ final class AgentHookSocketServer {
 
   /// Writes all bytes to an FD, handling partial writes. Logs and
   /// returns silently on write failure.
+  /// Fork (remote hardening): an EPIPE (the CLI already hung up) is recorded
+  /// against the fd and reported once by `shutdownAndClose` as
+  /// `cli_query_abandoned`, not as one bare warning per write (#100).
   private nonisolated static func writeAll(to fileDescriptor: Int32, data: Data) {
     data.withUnsafeBytes { buffer in
       guard let base = buffer.baseAddress else { return }
@@ -183,8 +206,13 @@ final class AgentHookSocketServer {
         let written = write(
           fileDescriptor, base.advanced(by: totalWritten), data.count - totalWritten)
         if written < 0 {
-          guard errno == EINTR else {
-            socketLogger.warning("write() failed: \(String(cString: strerror(errno)))")
+          let code = errno
+          guard code == EINTR else {
+            if code == EPIPE {
+              abandonedFDs.withLock { _ = $0.insert(fileDescriptor) }
+            } else {
+              socketLogger.warning("write() failed: \(String(cString: strerror(code)))")
+            }
             return
           }
           continue
@@ -194,6 +222,9 @@ final class AgentHookSocketServer {
       }
     }
   }
+
+  /// Fork (remote hardening): fds whose reply write hit EPIPE, until closed.
+  private nonisolated static let abandonedFDs = Mutex<Set<Int32>>([])
 
   /// Marks a descriptor close-on-exec so child processes (spawned terminal
   /// shells) never inherit it. Logs and continues on the near-impossible
@@ -230,6 +261,10 @@ final class AgentHookSocketServer {
   /// inherited dup of the socket: `shutdown` acts on the shared socket
   /// object, `close` only drops this fd's reference (issue #529).
   private nonisolated static func shutdownAndClose(_ clientFD: Int32) {
+    // Fork (remote hardening): before `close`, while the fd still names this
+    // connection and can't be handed to the next accept.
+    let abandoned = abandonedFDs.withLock { $0.remove(clientFD) != nil }
+    SocketReplyRegistry.finish(clientFD: clientFD, abandoned: abandoned)
     Darwin.shutdown(clientFD, SHUT_WR)
     close(clientFD)
   }
