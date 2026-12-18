@@ -188,6 +188,53 @@ final class LiveMacSmokeTests: XCTestCase {
     XCTAssertTrue(small.waitForExistence(timeout: 20), "Size question never came up: the tap didn't answer Color")
   }
 
+  /// A tall plan scrolls to its last line with the Respond bar on screen the
+  /// whole way, and a choice from it answers the Mac. Runs only with
+  /// SUPACODE_LIVE_PLAN_TAB, the title of a scratch tab whose Claude session sits
+  /// on a plan approval for a plan ending "Fixture step 60" (`make test-ios-live-plan`).
+  func testATallPlanKeepsRespondOnScreenAndAnswers() throws {
+    let environment = ProcessInfo.processInfo.environment
+    let tabTitle = environment["SUPACODE_LIVE_PLAN_TAB"] ?? ""
+    try XCTSkipIf(tabTitle.isEmpty, "Needs a scratch tab on a plan: run `make test-ios-live-plan`")
+    let worktree = try XCTUnwrap(environment["SUPACODE_LIVE_WORKTREE"], "no worktree")
+    let worktreeRow = app.staticTexts[worktree]
+    XCTAssertTrue(worktreeRow.waitForExistence(timeout: 30), "never connected, or no worktree \(worktree)")
+    worktreeRow.tap()
+    let page = app.buttons["pager-page-\(tabTitle)"]
+    let listRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", tabTitle)).firstMatch
+    let either = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in page.exists || listRow.exists }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [either], timeout: 15), .completed, "no page or row for \(tabTitle)")
+    if page.exists { page.tap() } else { listRow.tap() }
+
+    let review = app.buttons["choice-review-plan"]
+    XCTAssertTrue(review.waitForExistence(timeout: 20), "no Review plan button")
+    review.tap()
+    // The sheet's own identifier overrides the button's, so match its label.
+    let respond = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Respond'")).firstMatch
+    XCTAssertTrue(respond.waitForExistence(timeout: 10), "the plan sheet has no Respond bar")
+    let last = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Fixture step 60'")).firstMatch
+    var swipes = 0
+    while !(last.exists && last.isHittable) && swipes < 25 {
+      XCTAssertTrue(respond.isHittable, "Respond scrolled off screen after \(swipes) swipes")
+      app.swipeUp()
+      swipes += 1
+    }
+    XCTAssertTrue(last.isHittable, "never reached the plan's last line")
+    XCTAssertGreaterThan(swipes, 0, "the plan fit on one screen, so this proves nothing")
+    XCTAssertTrue(respond.isHittable, "Respond is off screen at the end of the plan")
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "plan-end"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    respond.tap()
+    let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS 'manually'")).firstMatch
+    XCTAssertTrue(approve.waitForExistence(timeout: 10), "no 'manually approve' option")
+    approve.tap()
+    XCTAssertTrue(review.waitForNonExistence(timeout: 20), "the plan prompt stayed after answering")
+  }
+
   /// Fork (remote upload): an image pasted into a scratch Claude tab's composer
   /// uploads to the tab's inbox on the Mac and goes out as a path under the
   /// prompt. Runs only with SUPACODE_LIVE_ATTACH_TAB, the title of a scratch tab
