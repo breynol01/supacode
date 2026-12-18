@@ -89,9 +89,11 @@ struct RepositoryListView: View {
         .toggleStyle(.button)
         .help("Show archived worktrees")
       }
-      if case .failed = store.connection {
+      if store.busySince != nil || store.connection.isFailed {
         ToolbarItem(placement: .status) {
-          ConnectionStatusLabel(state: store.connection, lastUpdated: store.lastUpdated)
+          ConnectionStatusLabel(
+            state: store.connection, lastUpdated: store.lastUpdated, failure: store.lastFailure,
+            busySince: store.busySince)
         }
       }
     }
@@ -196,7 +198,11 @@ struct RepositoryListView: View {
           Label("Can't Reach Your Mac", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
         } description: {
           Text(message)
-          Text("Check that the Mac is awake, Remote Login is on, and Tailscale is connected.")
+          // Fork (remote hardening): only when the Mac itself was out of reach;
+          // a reachable Mac with a stuck app needs none of these (#103).
+          if store.lastFailure == nil || store.lastFailure == .networkUnreachable {
+            Text("Check that the Mac is awake, Remote Login is on, and Tailscale is connected.")
+          }
         } actions: {
           Button("Retry") { store.send(.refresh) }
           Button("Settings") { store.send(.settingsTapped) }
@@ -211,17 +217,33 @@ struct RepositoryListView: View {
 struct ConnectionStatusLabel: View {
   let state: RemoteAppFeature.ConnectionState
   let lastUpdated: Date?
+  var failure: RemoteFailure?
+  var busySince: Date?
 
   var body: some View {
     switch state {
     case .connected:
-      if let lastUpdated {
+      if let busySince {
+        // Fork (remote hardening): cached data from a stuck Mac app (#101).
+        Label(
+          "Mac app busy, showing data from \(busySince.formatted(date: .omitted, time: .shortened))",
+          systemImage: "hourglass"
+        )
+        .font(.caption)
+        .lineLimit(1)
+        .foregroundStyle(.orange)
+        .accessibilityIdentifier("mac-busy-banner")
+      } else if let lastUpdated {
         Text("Updated \(lastUpdated, style: .relative) ago")
           .font(.caption)
           .lineLimit(1)
           .fixedSize()
           .foregroundStyle(.secondary)
       }
+    case .failed where failure == .macAppNotAnswering:
+      Label("Mac app not answering", systemImage: "desktopcomputer.trianglebadge.exclamationmark")
+        .font(.caption)
+        .foregroundStyle(.red)
     case .failed:
       Label("Offline", systemImage: "wifi.slash")
         .font(.caption)

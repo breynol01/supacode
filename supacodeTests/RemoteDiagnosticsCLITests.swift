@@ -92,6 +92,63 @@ struct RemoteDiagnosticsCLITests {
     #expect(human.standardOutput.contains("✗ ~/.ssh:"))
   }
 
+  // MARK: Fork (remote hardening).
+
+  /// An app that accepts the socket and never answers: the CLI says so and
+  /// exits 75, and the phone's read commands never wait the 180 s default.
+  @Test(.timeLimit(.minutes(1)))
+  func silentAppExits75() async throws {
+    // `SocketDiscovery.isAlive` wants `pid-<live pid>`: the test runner's own.
+    let directory = try Self.makeDirectory(URL(filePath: "/tmp/sc-\(UUID().uuidString.prefix(8))"))
+    let path = directory.appending(path: "pid-\(getpid())").path
+    let listener = try Self.silentListener(path: path)
+    defer {
+      close(listener)
+      try? FileManager.default.removeItem(at: directory)
+    }
+    let run = try await Self.cli(
+      ["remote", "snapshot", "--timeout", "1"], ["SUPACODE_SOCKET_PATH": path])
+    #expect(run.exitCode == 75, "\(run.standardError)")
+    #expect(run.standardError.contains("Supacode app did not answer within 6 s."))
+  }
+
+  @Test func phoneReadsCarryABoundedTimeout() {
+    let builder = RemoteCommandBuilder(cliPath: "supacode")
+    let bounded = "'--timeout' '\(RemoteCommandBuilder.boundedTimeoutSeconds)'"
+    let commands = [
+      builder.snapshot(),
+      builder.claudeSession(surfaceID: "S", since: 3),
+      builder.claudeFollow(surfaceID: "S", since: nil),
+      builder.claudeInput(surfaceID: "S", text: "hi"),
+      builder.claudeKey(surfaceID: "S", key: .enter),
+      builder.registerDevice(token: "abcd", environment: .production, name: "iPhone"),
+    ]
+    for command in commands {
+      #expect(command.contains(bounded), "\(command)")
+    }
+    #expect(RemoteCommandBuilder.boundedTimeoutSeconds <= 15)
+  }
+
+  /// Binds and listens but never accepts: connects succeed from the backlog,
+  /// reads never see a byte.
+  private static func silentListener(path: String) throws -> Int32 {
+    let socketFD = socket(AF_UNIX, SOCK_STREAM, 0)
+    try #require(socketFD >= 0)
+    var addr = sockaddr_un()
+    addr.sun_family = sa_family_t(AF_UNIX)
+    let bytes = path.utf8CString
+    _ = withUnsafeMutablePointer(to: &addr.sun_path) { sunPath in
+      bytes.withUnsafeBufferPointer { memcpy(sunPath, $0.baseAddress!, $0.count) }
+    }
+    let length = socklen_t(MemoryLayout<sa_family_t>.size + bytes.count)
+    let bound = withUnsafePointer(to: &addr) {
+      $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(socketFD, $0, length) }
+    }
+    try #require(bound == 0)
+    try #require(listen(socketFD, 8) == 0)
+    return socketFD
+  }
+
   // MARK: Helpers.
 
   private static func b64(_ text: String) -> String { Data(text.utf8).base64EncodedString() }

@@ -474,22 +474,22 @@ struct ClaudeTranscriptTests {
     let commands = RemoteCommandBuilder(cliPath: "/bin/supacode")
     #expect(
       commands.claudeInput(surfaceID: "S", text: "it's done")
-        == "'/bin/supacode' 'remote' 'input' '--surface' 'S' '--text' 'it'\\''s done'")
+        == "'/bin/supacode' 'remote' 'input' '--surface' 'S' '--text' 'it'\\''s done' '--timeout' '10'")
     #expect(
       commands.claudeKey(surfaceID: "S", key: .shiftTab)
-        == "'/bin/supacode' 'remote' 'input' '--surface' 'S' '--key' 'shift-tab'")
+        == "'/bin/supacode' 'remote' 'input' '--surface' 'S' '--key' 'shift-tab' '--timeout' '10'")
     #expect(
       commands.claudeKey(surfaceID: "S", key: .right)
-        == "'/bin/supacode' 'remote' 'input' '--surface' 'S' '--key' 'right'")
+        == "'/bin/supacode' 'remote' 'input' '--surface' 'S' '--key' 'right' '--timeout' '10'")
     #expect(
       commands.claudeSession(surfaceID: "S", since: 42)
-        == "'/bin/supacode' 'remote' 'claude' '--surface' 'S' '--since' '42'")
+        == "'/bin/supacode' 'remote' 'claude' '--surface' 'S' '--since' '42' '--timeout' '10'")
     #expect(
       commands.claudeFollow(surfaceID: "S", since: 42)
-        == "'/bin/supacode' 'remote' 'claude' '--surface' 'S' '--since' '42' '--follow'")
+        == "'/bin/supacode' 'remote' 'claude' '--surface' 'S' '--since' '42' '--timeout' '10' '--follow'")
     #expect(
       commands.claudeFollow(surfaceID: "S", since: nil)
-        == "'/bin/supacode' 'remote' 'claude' '--surface' 'S' '--follow'")
+        == "'/bin/supacode' 'remote' 'claude' '--surface' 'S' '--timeout' '10' '--follow'")
   }
 }
 // swiftlint:enable line_length

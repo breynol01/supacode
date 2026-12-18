@@ -174,7 +174,9 @@ nonisolated struct RemoteDoctor {
       _ = try QueryDispatcher.rawQuery(resource: RemoteCommand.Query.snapshot, timeoutSeconds: 5)
       return nil
     } catch {
-      return "\(error)"
+      // Fork (remote hardening): the same "did not answer" sentence the phone's
+      // snapshot gets, not the enum's debug description (#103).
+      return error.localizedDescription
     }
   }
 

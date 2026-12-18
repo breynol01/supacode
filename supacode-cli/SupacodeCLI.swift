@@ -1,4 +1,5 @@
 import ArgumentParser
+import Foundation
 
 @main
 struct SupacodeCLI: ParsableCommand {
@@ -21,4 +22,20 @@ struct SupacodeCLI: ParsableCommand {
     ],
     defaultSubcommand: OpenCommand.self
   )
+
+  /// Fork (remote hardening): ArgumentParser's own `main`, except that an app
+  /// that never answered exits 75 instead of 1, so the iOS app can tell it from
+  /// a command error (#103).
+  static func main() {
+    do {
+      var command = try parseAsRoot()
+      try command.run()
+    } catch let error as SocketClient.Error {
+      guard case .appNotAnswering = error else { exit(withError: error) }
+      FileHandle.standardError.write(Data("Error: \(error.localizedDescription)\n".utf8))
+      Foundation.exit(SocketClient.Error.appNotAnsweringExitCode)
+    } catch {
+      exit(withError: error)
+    }
+  }
 }
