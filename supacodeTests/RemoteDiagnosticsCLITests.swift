@@ -112,6 +112,61 @@ struct RemoteDiagnosticsCLITests {
     #expect(run.standardError.contains("Supacode app did not answer within 6 s."))
   }
 
+  // MARK: Fork (remote companion), #84.
+
+  /// The installed app, a dev build and a stale socket: the CLI picks the
+  /// instance in its own app bundle (here the test host) instead of refusing.
+  @Test(.timeLimit(.minutes(1)))
+  func sameBundleInstanceWinsOverAnotherLiveInstance() async throws {
+    let directory = try Self.makeDirectory(URL(filePath: "/tmp/sc-\(UUID().uuidString.prefix(8))"))
+    let listener = try Self.silentListener(path: directory.appending(path: "pid-\(getpid())").path)
+    let foreign = try Self.foreignProcess()
+    let dead = try Self.foreignProcess()
+    dead.terminate()
+    dead.waitUntilExit()
+    defer {
+      close(listener)
+      foreign.terminate()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    for pid in [foreign.processIdentifier, dead.processIdentifier] {
+      try Data().write(to: directory.appending(path: "pid-\(pid)"))
+    }
+    let run = try await Self.cli(
+      ["remote", "snapshot", "--timeout", "1"],
+      ["SUPACODE_SOCKET_DIR": directory.path, "SUPACODE_SOCKET_PATH": directory.appending(path: "none").path])
+    #expect(!run.standardError.contains("Multiple Supacode instances found"), "\(run.standardError)")
+    #expect(run.exitCode == 75, "\(run.standardError)")
+    #expect(run.standardError.contains("Supacode app did not answer"))
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func instancesOutsideTheBundleStayAmbiguous() async throws {
+    let directory = try Self.makeDirectory(URL(filePath: "/tmp/sc-\(UUID().uuidString.prefix(8))"))
+    let foreign = [try Self.foreignProcess(), try Self.foreignProcess()]
+    defer {
+      foreign.forEach { $0.terminate() }
+      try? FileManager.default.removeItem(at: directory)
+    }
+    for process in foreign {
+      try Data().write(to: directory.appending(path: "pid-\(process.processIdentifier)"))
+    }
+    let run = try await Self.cli(
+      ["remote", "snapshot", "--timeout", "1"],
+      ["SUPACODE_SOCKET_DIR": directory.path, "SUPACODE_SOCKET_PATH": directory.appending(path: "none").path])
+    #expect(run.exitCode != 0)
+    #expect(run.standardError.contains("Multiple Supacode instances found"), "\(run.standardError)")
+  }
+
+  /// A live process whose executable is outside the app bundle.
+  private static func foreignProcess() throws -> Process {
+    let process = Process()
+    process.executableURL = URL(filePath: "/bin/sleep")
+    process.arguments = ["60"]
+    try process.run()
+    return process
+  }
+
   @Test func phoneReadsCarryABoundedTimeout() {
     let builder = RemoteCommandBuilder(cliPath: "supacode")
     let bounded = "'--timeout' '\(RemoteCommandBuilder.boundedTimeoutSeconds)'"
