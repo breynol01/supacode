@@ -280,7 +280,9 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(app.staticTexts["Picking a color"].exists, "in-progress task missing")
     XCTAssertTrue(app.descendants(matching: .any)["Context 45 percent used"].exists, "context missing")
     // Jira: the key links to the issue, with its status, summary, priority and assignee.
-    XCTAssertTrue(app.links["side-jira-REL-74"].exists, "Jira key link missing")
+    // Matched by identifier alone: the iPad doesn't report the key as a link.
+    XCTAssertTrue(
+      app.descendants(matching: .any)["side-jira-REL-74"].waitForExistence(timeout: 5), "Jira key link missing")
     XCTAssertTrue(app.staticTexts["In Progress"].exists, "Jira status missing")
     XCTAssertTrue(app.staticTexts["Theme colors on the phone"].exists, "Jira summary missing")
     XCTAssertTrue(app.staticTexts["High · Sam Lee"].exists, "Jira priority and assignee missing")
@@ -354,9 +356,11 @@ final class FakeMacUITests: XCTestCase {
     app.buttons["side-panel-toggle"].tap()
     let item = app.descendants(matching: .any)["side-human-h1"]
     XCTAssertTrue(item.waitForExistence(timeout: 10), "panel never opened")
+    // A sheet on iPhone; on iPad a trailing column, full height and open beside the chat.
+    let grabber = app.buttons["Sheet Grabber"]
+    let isSheet = grabber.waitForExistence(timeout: 2)
     // At half height Tasks and the drawer sit under the Jira and Drafts sections: open the sheet fully.
-    let grabber = app.buttons["Sheet Grabber"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-    grabber.press(forDuration: 0.1, thenDragTo: grabber.withOffset(CGVector(dx: 0, dy: -350)))
+    if isSheet { dragUp(grabber) }
     XCTAssertTrue(app.staticTexts["Picking a color"].waitForExistence(timeout: 5), "in-progress task missing")
     // Files changed is a drawer, closed until tapped; context is pinned below the list.
     XCTAssertTrue(app.staticTexts["1 file changed"].waitForExistence(timeout: 5), "files drawer missing")
@@ -372,7 +376,7 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(item.exists, "item closed while Claude was asking")
     // Answer the question, then tick again.
     // From full height a swipe only lowers the sheet: swipe until it's gone.
-    for _ in 0..<3 where item.exists {
+    for _ in 0..<3 where isSheet && item.exists {
       app.swipeDown(velocity: .fast)
       _ = item.waitForNonExistence(timeout: 2)
     }
@@ -380,11 +384,12 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(blue.waitForExistence(timeout: 5), "question card missing after closing the panel")
     blue.tap()
     XCTAssertTrue(app.staticTexts["You picked Blue"].waitForExistence(timeout: 10))
-    app.buttons["side-panel-toggle"].tap()
-    XCTAssertTrue(app.buttons["Sheet Grabber"].waitForExistence(timeout: 10), "panel never reopened")
-    // It reopens at half height, with Your move below Jira and Drafts: open it fully again.
-    let regrab = app.buttons["Sheet Grabber"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-    regrab.press(forDuration: 0.1, thenDragTo: regrab.withOffset(CGVector(dx: 0, dy: -350)))
+    if isSheet {
+      app.buttons["side-panel-toggle"].tap()
+      XCTAssertTrue(grabber.waitForExistence(timeout: 10), "panel never reopened")
+      // It reopens at half height, with Your move below Jira and Drafts: open it fully again.
+      dragUp(grabber)
+    }
     XCTAssertTrue(item.waitForExistence(timeout: 10), "Your move item missing after reopening")
     item.tap()
     XCTAssertTrue(waitForNonExistence(item, timeout: 15), "item stayed open after the tick")
@@ -395,6 +400,11 @@ final class FakeMacUITests: XCTestCase {
     tab("shell").tap()
     XCTAssertTrue(app.buttons["pager-page-shell"].waitForExistence(timeout: 5), "pager never opened")
     XCTAssertTrue(app.buttons["pager-page-shell"].isSelected, "opened on the wrong page")
+  }
+
+  private func dragUp(_ grabber: XCUIElement) {
+    let start = grabber.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 0, dy: -350)))
   }
 
   private func tab(_ title: String) -> XCUIElement {
