@@ -29,6 +29,10 @@ public struct ActivityDigest: Equatable, Sendable {
       for kind in ["unclean-exit", "crash", "hang"] where name.hasPrefix(kind) { return kind }
       return "diagnostic"
     }
+
+    /// Written by a simulator install (`DiagnosticsStore.uncleanExitReportPrefix`);
+    /// Xcode kills those to relaunch, so they stay out of the digest.
+    public var isSimulator: Bool { name.contains("-simulator-") }
   }
 
   /// Warnings, errors and failed outcomes that read the same once ids, numbers
@@ -139,7 +143,7 @@ public struct ActivityDigest: Equatable, Sendable {
     for event in inWindow { counts[event.event, default: 0] += 1 }
     eventCounts = counts
     sources = Array(Set(inWindow.map(\.source))).sorted()
-    self.reports = reports.filter { window.contains($0.modified) }.sorted { $0.modified < $1.modified }
+    self.reports = reports.filter { window.contains($0.modified) && !$0.isSimulator }.sorted { $0.modified < $1.modified }
     problems = Self.findProblems(inWindow: inWindow, before: before)
     slow = Self.findSlow(inWindow: inWindow, before: before)
     storms = Self.findStorms(inWindow)

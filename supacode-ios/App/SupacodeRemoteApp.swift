@@ -65,13 +65,14 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     if let surfaceID = UITestMode.openSurfaceID {
       store.send(.pushTapped(RemotePushPayload(kind: .notification, worktreeID: nil, surfaceID: surfaceID)))
     }
-    // Background is a clean stop; only a session that dies in the foreground
-    // counts as a crash on the next launch.
+    // Background is a clean stop; only a session that dies while active counts
+    // as a crash on the next launch. A prewarm or background launch that iOS
+    // reclaims never became active, so it leaves no marker.
     NotificationCenter.default.addObserver(
       forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: nil
     ) { _ in DiagnosticsStore.markBackground() }
     NotificationCenter.default.addObserver(
-      forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil
+      forName: UIApplication.didBecomeActiveNotification, object: nil, queue: nil
     ) { _ in DiagnosticsStore.markForeground() }
     let center = UNUserNotificationCenter.current()
     center.delegate = self
