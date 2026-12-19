@@ -186,6 +186,16 @@ struct ActivityDigestTests {
     #expect(!digest.isQuiet)
   }
 
+  @Test func leavesSimulatorReportsOut() {
+    let name = "unclean-exit-simulator-2026-12-16T080000Z-AB12.txt"
+    let report = ActivityDigest.Report(source: "iPhone-SIM", name: name, modified: Self.at(4))
+    #expect(report.kind == "unclean-exit")
+    #expect(ActivityDigest.Report.date(fromName: name) != nil)
+    let digest = ActivityDigest(events: [], reports: [report], window: Self.window)
+    #expect(digest.reports.isEmpty)
+    #expect(digest.isQuiet)
+  }
+
   @Test func readsTheTimeInAReportName() {
     let date = ActivityDigest.Report.date(fromName: "unclean-exit-2026-12-05T012611Z-4AFE.txt")
     #expect(date == (try? Date("2026-12-05T01:26:11Z", strategy: .iso8601)))

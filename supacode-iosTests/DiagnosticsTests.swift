@@ -7,6 +7,28 @@ import Testing
 
 @MainActor
 struct DiagnosticsTests {
+  @Test func noMarkerIsACleanEnd() {
+    #expect(DiagnosticsStore.previousSessionEnd(previousMarker: nil, currentFingerprint: "a") == .clean)
+  }
+
+  @Test func aMarkerFromThisInstallIsAnUncleanEnd() {
+    let marker = DiagnosticsStore.SessionMarker(build: "1.0 (1) Debug", started: "t", fingerprint: "a")
+    #expect(DiagnosticsStore.previousSessionEnd(previousMarker: marker, currentFingerprint: "a") == .unclean)
+  }
+
+  @Test func aMarkerFromAnotherInstallIsAReinstall() {
+    let marker = DiagnosticsStore.SessionMarker(build: "1.0 (1) Debug", started: "t", fingerprint: "a")
+    #expect(DiagnosticsStore.previousSessionEnd(previousMarker: marker, currentFingerprint: "b") == .reinstall)
+  }
+
+  @Test func aPlainTextMarkerFromAnOlderBuildIsAReinstall() throws {
+    let legacy = DiagnosticsStore.SessionMarker.decode(Data("1.0 (1) Debug, started 2026-12-10T08:22:00Z".utf8))
+    #expect(legacy.fingerprint == nil)
+    #expect(DiagnosticsStore.previousSessionEnd(previousMarker: legacy, currentFingerprint: "a") == .reinstall)
+    let marker = DiagnosticsStore.SessionMarker(build: "1.0 (1) Debug", started: "t", fingerprint: "a")
+    #expect(DiagnosticsStore.SessionMarker.decode(try JSONEncoder().encode(marker)) == marker)
+  }
+
   @Test func largeFilesSplitIntoAppendedChunksThatReassemble() throws {
     let data = Data((0..<100_000).map { UInt8($0 % 251) })
     let item = DiagnosticsShipper.Item(name: "crash-1.json", data: data, localURL: nil)
