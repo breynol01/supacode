@@ -39,4 +39,24 @@ nonisolated enum SocketDiscovery {
       return "\(directory)/\(entry)"
     }
   }
+
+  /// Fork (remote companion): the sockets owned by the app this CLI is bundled
+  /// in (`<app>/Contents/Resources/bin/supacode` → `<app>/Contents/MacOS/`).
+  /// Empty when the CLI runs from outside an app bundle.
+  static func ownedByOwnBundle(_ sockets: [String]) -> [String] {
+    guard let executable = Bundle.main.executablePath,
+      let cliPath = ProcessLiveness.resolved(executable)
+    else { return [] }
+    let bundleSuffix = ".app/Contents/Resources/bin/"
+    guard let range = cliPath.range(of: bundleSuffix, options: .backwards),
+      !cliPath[range.upperBound...].contains("/" as Character)
+    else { return [] }
+    let appExecutables = String(cliPath[..<range.lowerBound]) + ".app/Contents/MacOS/"
+    return sockets.filter { socket in
+      guard let pid = ProcessLiveness.pid(fromSocketFilename: URL(fileURLWithPath: socket).lastPathComponent),
+        let owner = ProcessLiveness.executablePath(of: pid)
+      else { return false }
+      return owner.hasPrefix(appExecutables)
+    }
+  }
 }

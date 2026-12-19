@@ -23,4 +23,18 @@ nonisolated enum ProcessLiveness {
     let probeErrno = errno
     return probeSucceeded || probeErrno == EPERM
   }
+
+  /// Fork (remote companion): the PID's executable with symlinks resolved, or
+  /// nil when the process is gone or cannot be inspected.
+  static func executablePath(of pid: pid_t) -> String? {
+    var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+    guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+    return resolved(String(cString: buffer))
+  }
+
+  static func resolved(_ path: String) -> String? {
+    guard let real = realpath(path, nil) else { return nil }
+    defer { free(real) }
+    return String(cString: real)
+  }
 }
