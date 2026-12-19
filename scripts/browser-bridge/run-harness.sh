@@ -16,6 +16,7 @@ server=$!
 for _ in $(seq 20); do curl -fs "http://localhost:$port/home" >/dev/null && break; sleep 0.25; done
 
 swiftc -O -o "$work/harness" \
-  "$repo/supacode/Features/Browser/ChromeCookieBridge.swift" "$here/main.swift" 2>"$work/build.log" \
+  "$repo/supacode/Features/Browser/ChromeCookieBridge.swift" \
+  "$repo/supacode/Features/Browser/BrowserUserAgent.swift" "$here/main.swift" 2>"$work/build.log" \
   || { cat "$work/build.log"; exit 1; }
 if [ "${1:-}" = popup ]; then "$work/harness" popup "${2:?url}"; else "$work/harness" "$port"; fi

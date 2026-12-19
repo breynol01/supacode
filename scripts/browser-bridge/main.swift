@@ -91,6 +91,7 @@ enum Harness {
     }
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
+    configuration.applicationNameForUserAgent = BrowserUserAgent.applicationName
     let view = WKWebView(frame: .zero, configuration: configuration)
     await configuration.websiteDataStore.httpCookieStore.setCookie(cookie)
     let loader = Loader()
