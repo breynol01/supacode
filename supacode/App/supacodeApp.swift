@@ -494,6 +494,8 @@ struct SupacodeApp: App {
     case "panes":
       handlePanesQuery(
         params: params, repos: repos, clientFD: clientFD, terminalManager: terminalManager)
+    case "owner":
+      handleOwnerQuery(params: params, repos: repos, clientFD: clientFD, terminalManager: terminalManager)
     case "surfaces":
       guard let worktreeID = params["worktreeID"], let tabID = params["tabID"] else {
         AgentHookSocketServer.sendCommandResponse(
@@ -562,6 +564,27 @@ struct SupacodeApp: App {
       }
     }
     AgentHookSocketServer.sendQueryResponse(clientFD: clientFD, data: panes ?? [])
+  }
+
+  /// Answers which worktree owns a tab or pane token, so the CLI can address a
+  /// tab by id alone instead of assuming the focused worktree. Empty when none does.
+  private static func handleOwnerQuery(
+    params: [String: String],
+    repos: IdentifiedArrayOf<Repository>,
+    clientFD: Int32,
+    terminalManager: WorktreeTerminalManager
+  ) {
+    guard let token = params["id"].flatMap(UUID.init(uuidString:)) else {
+      AgentHookSocketServer.sendCommandResponse(
+        clientFD: clientFD, ok: false, error: "Missing or malformed id for owner lookup.")
+      return
+    }
+    let owner = repos.lazy.flatMap(\.worktrees).first { worktree in
+      terminalManager.tabExists(worktreeID: worktree.id, tabID: TabID(rawValue: token))
+        || terminalManager.paneExists(worktreeID: worktree.id, token: token)
+    }
+    let data = owner.map { [["id": WorktreeStatusQueryResponse.encoded(id: $0.id.rawValue)]] } ?? []
+    AgentHookSocketServer.sendQueryResponse(clientFD: clientFD, data: data)
   }
 
   private static func handleWorktreeStatusQuery(

@@ -42,6 +42,24 @@ enum IDResolvers {
       noneFocused: "No worktree is focused. Pass -w <id> (see `supacode worktree list`).")
   }
 
+  /// Resolves the worktree for a command addressing a tab or pane: the explicit
+  /// flag, else the worktree owning the explicit tab / pane id, else the app's
+  /// focused worktree. Ids are unique across worktrees, so an agent addressing
+  /// its own tab must not land on whichever worktree the user is looking at.
+  nonisolated static func resolveOwningWorktreeID(
+    _ explicit: String?, of id: String?, timeoutSeconds: Int
+  ) throws -> String {
+    if let worktreeID = Self.nonEmpty(explicit) { return worktreeID }
+    guard let id = Self.nonEmpty(id) else {
+      return try Self.resolveFocusedWorktreeID(nil, timeoutSeconds: timeoutSeconds)
+    }
+    let owners = try QueryDispatcher.query(resource: "owner", params: ["id": id], timeoutSeconds: timeoutSeconds)
+    guard let owner = owners.first?["id"] else {
+      throw ValidationError("No worktree has a tab or pane with ID \(id). It may have been closed.")
+    }
+    return owner
+  }
+
   /// Resolves the pane token for a go-forward command: the explicit flag, else the
   /// app's focused pane. Never reads a session env var.
   nonisolated static func resolveFocusedPaneToken(
