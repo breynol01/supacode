@@ -160,6 +160,17 @@ final class PaneWindowManager {
     }
   }
 
+  enum MissingLayoutOutcome: Equatable {
+    case detached
+    case leakedWindows(count: Int)
+  }
+
+  /// A reconcile without a layout is the expected detach race unless windows
+  /// are still open for the worktree, which is a leak.
+  nonisolated static func missingLayoutOutcome(openWindowCount: Int) -> MissingLayoutOutcome {
+    openWindowCount > 0 ? .leakedWindows(count: openWindowCount) : .detached
+  }
+
   /// Opens missing windows and closes stale ones for the worktree. A window
   /// that fails to open returns its pane inline, so it never strands behind
   /// an unreachable placeholder.
@@ -171,7 +182,17 @@ final class PaneWindowManager {
     guard let layout = terminalManager?.layoutState(for: worktreeID) else {
       // An unreadable layout is not "no windowed panes"; tearing down here
       // would destroy live windows. Real teardown goes through `closeAll`.
-      Self.logger.error("Skipping pane-window reconcile: no layout state for \(worktreeID).")
+      let openWindowCount = controllers.keys.count(where: { $0.worktreeID == worktreeID })
+      switch Self.missingLayoutOutcome(openWindowCount: openWindowCount) {
+      case .detached:
+        // A layout action's change hook can run after the worktree detached;
+        // `closeAll` already covered its windows.
+        Self.logger.debug("Skipping pane-window reconcile: layout for \(worktreeID) is detached.")
+      case .leakedWindows(let count):
+        Self.logger.error(
+          "Skipping pane-window reconcile: no layout state for \(worktreeID) with \(count) pane window(s) open."
+        )
+      }
       return
     }
     let windowed = layout.windowedPaneIDs
