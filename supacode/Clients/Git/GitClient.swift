@@ -659,7 +659,8 @@ struct GitClient {
       let objectType = try await runGit(
         operation: .supaignoreLookup,
         arguments: ["-C", path, "cat-file", "-t", objectSpec],
-        localePinned: true
+        localePinned: true,
+        isExpectedFailure: { Self.isAbsentSupaignore(stderr: $0.stderr) }
       ).trimmingCharacters(in: .whitespacesAndNewlines)
       guard objectType == "blob" else { return nil }
       let data = try await runGitData(
@@ -684,13 +685,16 @@ struct GitClient {
         stderr = "\(error)"
       }
       // Match git's full absent-file phrasing; any other failure throws (fails safe).
-      guard stderr.contains("does not exist in") || stderr.contains("exists on disk, but not in")
-      else {
+      guard Self.isAbsentSupaignore(stderr: stderr) else {
         gitLogger.error("supaignore lookup failed at \(reference) in \(path): \(stderr)")
         throw error
       }
       return nil
     }
+  }
+
+  nonisolated private static func isAbsentSupaignore(stderr: String) -> Bool {
+    stderr.contains("does not exist in") || stderr.contains("exists on disk, but not in")
   }
 
   /// The ignored / untracked files that survive `supaignore` filtering.
@@ -1150,13 +1154,24 @@ struct GitClient {
     return arguments
   }
 
-  /// Resolve the current branch via `git rev-parse --abbrev-ref HEAD` so it
-  /// works over any transport (local or SSH). Returns the short branch name,
-  /// `"HEAD"` for a detached head, or `nil` on error (not a repo / unreachable
-  /// host). Replaces the former local-HEAD-file read, which couldn't resolve a
-  /// remote worktree's branch.
+  /// Resolve the current branch through git so it works over any transport
+  /// (local or SSH). `git symbolic-ref` goes first because it also names an
+  /// unborn branch (no commit yet), where `rev-parse` exits 128. Returns the
+  /// short branch name, `"HEAD"` for a detached head, or `nil` on error (not a
+  /// repo / unreachable host).
   nonisolated func symbolicHeadBranch(at worktreeURL: URL) async -> String? {
     let path = worktreeURL.path(percentEncoded: false)
+    // A detached head fails this probe by design, so it never logs.
+    if let symbolic = try? await runGit(
+      operation: .symbolicHeadRef,
+      arguments: ["-C", path, "symbolic-ref", "--short", "HEAD"],
+      isExpectedFailure: { _ in true }
+    ) {
+      let branch = symbolic.trimmingCharacters(in: .whitespacesAndNewlines)
+      if !branch.isEmpty {
+        return branch
+      }
+    }
     guard
       let output = try? await runGit(
         operation: .symbolicHeadRef,
@@ -1169,16 +1184,32 @@ struct GitClient {
     return trimmed.isEmpty ? nil : trimmed
   }
 
+  nonisolated private static let emptyTreeObjectID = "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+
   nonisolated func lineChanges(at worktreeURL: URL) async -> (added: Int, removed: Int)? {
     if await isWorktreeIndexLocked(worktreeURL) {
       return nil
     }
     let path = worktreeURL.path(percentEncoded: false)
     do {
-      let diff = try await runGit(
-        operation: .lineChanges,
-        arguments: ["-C", path, "--no-optional-locks", "diff", "HEAD", "--shortstat"]
-      )
+      let diff: String
+      do {
+        diff = try await runGit(
+          operation: .lineChanges,
+          arguments: ["-C", path, "--no-optional-locks", "diff", "HEAD", "--shortstat"],
+          isExpectedFailure: { GitFailureCause(output: $0.stderr) == .unbornHead }
+        )
+      } catch GitClientError.commandFailed(_, let message)
+        where GitFailureCause(output: message) == .unbornHead
+      {
+        // No commit yet: everything staged is an addition against the empty tree.
+        diff = try await runGit(
+          operation: .lineChanges,
+          arguments: [
+            "-C", path, "--no-optional-locks", "diff", "--cached", "--shortstat", Self.emptyTreeObjectID,
+          ]
+        )
+      }
       let changes = parseShortstat(diff)
       return (added: changes.added, removed: changes.removed)
     } catch {
@@ -1492,7 +1523,8 @@ struct GitClient {
   nonisolated private func runGit(
     operation: GitOperation,
     arguments: [String],
-    localePinned: Bool = false
+    localePinned: Bool = false,
+    isExpectedFailure: (ShellClientError) -> Bool = { _ in false }
   ) async throws -> String {
     let env = URL(fileURLWithPath: "/usr/bin/env")
     // Pin the C locale for the environment probe so its diagnostics stay English
@@ -1502,7 +1534,8 @@ struct GitClient {
     do {
       return try await shell.run(env, invocation, nil).stdout
     } catch {
-      throw wrapShellError(error, operation: operation, command: command)
+      let isExpected = (error as? ShellClientError).map(isExpectedFailure) ?? false
+      throw wrapShellError(error, operation: operation, command: command, isLogged: !isExpected)
     }
   }
 
@@ -1741,12 +1774,15 @@ nonisolated private func shouldFallbackToLoginShell(_ error: Error) -> Bool {
 nonisolated private func wrapShellError(
   _ error: Error,
   operation: GitOperation,
-  command: String
+  command: String,
+  isLogged: Bool = true
 ) -> GitClientError {
   let gitError: GitClientError
   var exitCode: Int32 = -1
+  var cause = GitFailureCause.unknown
   if let shellError = error as? ShellClientError {
     exitCode = shellError.exitCode
+    cause = GitFailureCause(output: shellError.stderr)
     var messageParts: [String] = []
     if !shellError.stdout.isEmpty {
       messageParts.append("stdout:\n\(shellError.stdout)")
@@ -1759,17 +1795,44 @@ nonisolated private func wrapShellError(
   } else {
     gitError = .commandFailed(command: command, message: error.localizedDescription)
   }
-  gitLogger.warning("git command failed operation=\(operation.rawValue) exit_code=\(exitCode)")
+  guard isLogged else {
+    return gitError
+  }
+  gitLogger.warning(
+    "git command failed operation=\(operation.rawValue) exit_code=\(exitCode) cause=\(cause.rawValue)")
   #if !DEBUG
     SentrySDK.logger.error(
       "git command failed",
       attributes: [
         "operation": operation.rawValue,
         "exit_code": Int(exitCode),
+        "cause": cause.rawValue,
       ]
     )
   #endif
   return gitError
+}
+
+/// A fixed label for why a git command failed, read from git's diagnostics, so
+/// the failure log can tell causes apart without carrying paths or raw stderr.
+nonisolated enum GitFailureCause: String {
+  case unbornHead = "unborn_head"
+  case notARepo = "not_a_repo"
+  case missingPath = "missing_path"
+  case unknown = "unknown"
+
+  init(output: String) {
+    let text = output.lowercased()
+    if text.contains("ambiguous argument 'head'") || text.contains("invalid object name 'head'") {
+      self = .unbornHead
+    } else if text.contains("not a git repository") {
+      self = .notARepo
+    } else if text.contains("cannot change to") {
+      self = .missingPath
+    } else {
+      self = .unknown
+    }
+  }
 }
 
 struct GitWtWorktreeEntry: Decodable, Equatable {
