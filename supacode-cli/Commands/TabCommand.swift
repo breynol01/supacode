@@ -50,7 +50,7 @@ extension TabCommand {
   struct Focus: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Focus a tab.")
 
-    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the focused worktree.")
+    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the tab's worktree, else the focused one.")
     var worktree: String?
 
     @Option(name: [.short, .long], help: "Tab ID. Defaults to the focused tab.")
@@ -59,7 +59,7 @@ extension TabCommand {
     @OptionGroup var timeoutOption: TimeoutOption
 
     func run() throws {
-      let wID = try IDResolvers.resolveFocusedWorktreeID(worktree, timeoutSeconds: timeoutOption.timeout)
+      let wID = try IDResolvers.resolveOwningWorktreeID(worktree, of: tab, timeoutSeconds: timeoutOption.timeout)
       let tID = try IDResolvers.resolveFocusedTabID(tab, worktreeID: wID, timeoutSeconds: timeoutOption.timeout)
       try Dispatcher.dispatch(
         deeplinkURL: DeeplinkURLBuilder.tabFocus(worktreeID: wID, tabID: tID),
@@ -71,7 +71,7 @@ extension TabCommand {
   struct New: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Create a new tab.")
 
-    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the focused worktree.")
+    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the pane's worktree, else the focused one.")
     var worktree: String?
 
     @Option(name: [.short, .long], help: "Command to run in the new tab.")
@@ -103,7 +103,7 @@ extension TabCommand {
     }
 
     func run() throws {
-      let wID = try IDResolvers.resolveFocusedWorktreeID(worktree, timeoutSeconds: timeoutOption.timeout)
+      let wID = try IDResolvers.resolveOwningWorktreeID(worktree, of: pane, timeoutSeconds: timeoutOption.timeout)
       let resolvedID = newID ?? UUID().uuidString
       try Dispatcher.dispatch(
         deeplinkURL: backgroundOption.applied(
@@ -123,7 +123,7 @@ extension TabCommand {
   struct Rename: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Rename a tab.")
 
-    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the focused worktree.")
+    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the tab's worktree, else the focused one.")
     var worktree: String?
 
     @Option(name: [.short, .long], help: "Tab ID. Defaults to the focused tab.")
@@ -135,7 +135,7 @@ extension TabCommand {
     @OptionGroup var timeoutOption: TimeoutOption
 
     func run() throws {
-      let wID = try IDResolvers.resolveFocusedWorktreeID(worktree, timeoutSeconds: timeoutOption.timeout)
+      let wID = try IDResolvers.resolveOwningWorktreeID(worktree, of: tab, timeoutSeconds: timeoutOption.timeout)
       let tID = try IDResolvers.resolveFocusedTabID(tab, worktreeID: wID, timeoutSeconds: timeoutOption.timeout)
       try Dispatcher.dispatch(
         deeplinkURL: DeeplinkURLBuilder.tabRename(worktreeID: wID, tabID: tID, title: title),
@@ -148,7 +148,7 @@ extension TabCommand {
     static let configuration = CommandConfiguration(
       abstract: "Type text into a tab's terminal and press Return.")
 
-    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the focused worktree.")
+    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the tab's worktree, else the focused one.")
     var worktree: String?
 
     @Option(name: [.short, .long], help: "Tab ID. Defaults to the focused tab.")
@@ -168,7 +168,7 @@ extension TabCommand {
     }
 
     func run() throws {
-      let wID = try IDResolvers.resolveFocusedWorktreeID(worktree, timeoutSeconds: timeoutOption.timeout)
+      let wID = try IDResolvers.resolveOwningWorktreeID(worktree, of: tab, timeoutSeconds: timeoutOption.timeout)
       let tID = try IDResolvers.resolveFocusedTabID(tab, worktreeID: wID, timeoutSeconds: timeoutOption.timeout)
       try Dispatcher.dispatch(
         deeplinkURL: backgroundOption.applied(
@@ -181,7 +181,7 @@ extension TabCommand {
   struct Move: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Move a tab into a new split.")
 
-    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the focused worktree.")
+    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the tab's worktree, else the focused one.")
     var worktree: String?
 
     @Option(name: [.short, .long], help: "Tab ID. Defaults to the focused tab.")
@@ -195,7 +195,7 @@ extension TabCommand {
     @OptionGroup var timeoutOption: TimeoutOption
 
     func run() throws {
-      let wID = try IDResolvers.resolveFocusedWorktreeID(worktree, timeoutSeconds: timeoutOption.timeout)
+      let wID = try IDResolvers.resolveOwningWorktreeID(worktree, of: tab, timeoutSeconds: timeoutOption.timeout)
       let tID = try IDResolvers.resolveFocusedTabID(tab, worktreeID: wID, timeoutSeconds: timeoutOption.timeout)
       try Dispatcher.dispatch(
         deeplinkURL: backgroundOption.applied(
@@ -208,7 +208,7 @@ extension TabCommand {
   struct Close: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Close a tab.")
 
-    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the focused worktree.")
+    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the tab's worktree, else the focused one.")
     var worktree: String?
 
     @Option(name: [.short, .long], help: "Tab ID. Defaults to the focused tab.")
@@ -219,7 +219,7 @@ extension TabCommand {
     @OptionGroup var timeoutOption: TimeoutOption
 
     func run() throws {
-      let wID = try IDResolvers.resolveFocusedWorktreeID(worktree, timeoutSeconds: timeoutOption.timeout)
+      let wID = try IDResolvers.resolveOwningWorktreeID(worktree, of: tab, timeoutSeconds: timeoutOption.timeout)
       let tID = try IDResolvers.resolveFocusedTabID(tab, worktreeID: wID, timeoutSeconds: timeoutOption.timeout)
       try Dispatcher.dispatch(
         deeplinkURL: backgroundOption.applied(

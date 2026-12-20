@@ -52,7 +52,7 @@ extension PaneCommand {
     static let configuration = CommandConfiguration(
       abstract: "Focus a pane by id (-p) or its neighbor by direction (-d).")
 
-    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the focused worktree.")
+    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the pane's worktree, else the focused one.")
     var worktree: String?
 
     @Option(
@@ -75,7 +75,7 @@ extension PaneCommand {
     }
 
     func run() throws {
-      let wID = try IDResolvers.resolveFocusedWorktreeID(worktree, timeoutSeconds: timeoutOption.timeout)
+      let wID = try IDResolvers.resolveOwningWorktreeID(worktree, of: pane, timeoutSeconds: timeoutOption.timeout)
       let url: String
       if let direction {
         url = DeeplinkURLBuilder.paneFocusDirection(worktreeID: wID, direction: direction.rawValue)
@@ -90,7 +90,7 @@ extension PaneCommand {
     static let configuration = CommandConfiguration(
       abstract: "Split a pane into a new pane. Prints the new tab UUID to stdout.")
 
-    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the focused worktree.")
+    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the pane's worktree, else the focused one.")
     var worktree: String?
 
     @Option(
@@ -116,7 +116,7 @@ extension PaneCommand {
     }
 
     func run() throws {
-      let wID = try IDResolvers.resolveFocusedWorktreeID(worktree, timeoutSeconds: timeoutOption.timeout)
+      let wID = try IDResolvers.resolveOwningWorktreeID(worktree, of: pane, timeoutSeconds: timeoutOption.timeout)
       let token = try IDResolvers.resolveFocusedPaneToken(pane, worktreeID: wID, timeoutSeconds: timeoutOption.timeout)
       let resolvedID = newID ?? UUID().uuidString
       try Dispatcher.dispatch(
@@ -135,7 +135,7 @@ extension PaneCommand {
   struct Close: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Close a pane and all its tabs.")
 
-    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the focused worktree.")
+    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the pane's worktree, else the focused one.")
     var worktree: String?
 
     @Option(
@@ -148,7 +148,7 @@ extension PaneCommand {
     @OptionGroup var timeoutOption: TimeoutOption
 
     func run() throws {
-      let wID = try IDResolvers.resolveFocusedWorktreeID(worktree, timeoutSeconds: timeoutOption.timeout)
+      let wID = try IDResolvers.resolveOwningWorktreeID(worktree, of: pane, timeoutSeconds: timeoutOption.timeout)
       let token = try IDResolvers.resolveFocusedPaneToken(pane, worktreeID: wID, timeoutSeconds: timeoutOption.timeout)
       try Dispatcher.dispatch(
         deeplinkURL: backgroundOption.applied(
@@ -161,7 +161,7 @@ extension PaneCommand {
   struct Zoom: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Toggle a pane's zoom.")
 
-    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the focused worktree.")
+    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the pane's worktree, else the focused one.")
     var worktree: String?
 
     @Option(
@@ -172,7 +172,7 @@ extension PaneCommand {
     @OptionGroup var timeoutOption: TimeoutOption
 
     func run() throws {
-      let wID = try IDResolvers.resolveFocusedWorktreeID(worktree, timeoutSeconds: timeoutOption.timeout)
+      let wID = try IDResolvers.resolveOwningWorktreeID(worktree, of: pane, timeoutSeconds: timeoutOption.timeout)
       let token = try IDResolvers.resolveFocusedPaneToken(pane, worktreeID: wID, timeoutSeconds: timeoutOption.timeout)
       try Dispatcher.dispatch(
         deeplinkURL: DeeplinkURLBuilder.paneZoom(worktreeID: wID, paneToken: token),
@@ -184,7 +184,7 @@ extension PaneCommand {
   struct Resize: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Move a pane's divider toward a direction.")
 
-    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the focused worktree.")
+    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the pane's worktree, else the focused one.")
     var worktree: String?
 
     @Option(
@@ -217,7 +217,7 @@ extension PaneCommand {
     }
 
     func run() throws {
-      let wID = try IDResolvers.resolveFocusedWorktreeID(worktree, timeoutSeconds: timeoutOption.timeout)
+      let wID = try IDResolvers.resolveOwningWorktreeID(worktree, of: pane, timeoutSeconds: timeoutOption.timeout)
       let token = try IDResolvers.resolveFocusedPaneToken(pane, worktreeID: wID, timeoutSeconds: timeoutOption.timeout)
       try Dispatcher.dispatch(
         deeplinkURL: DeeplinkURLBuilder.paneResize(
@@ -247,7 +247,7 @@ extension PaneCommand {
   struct Window: ParsableCommand {
     static let configuration = CommandConfiguration(abstract: "Toggle a pane's window mode.")
 
-    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the focused worktree.")
+    @Option(name: [.short, .long], help: "Worktree ID. Defaults to the pane's worktree, else the focused one.")
     var worktree: String?
 
     @Option(
@@ -258,7 +258,7 @@ extension PaneCommand {
     @OptionGroup var timeoutOption: TimeoutOption
 
     func run() throws {
-      let wID = try IDResolvers.resolveFocusedWorktreeID(worktree, timeoutSeconds: timeoutOption.timeout)
+      let wID = try IDResolvers.resolveOwningWorktreeID(worktree, of: pane, timeoutSeconds: timeoutOption.timeout)
       let token = try IDResolvers.resolveFocusedPaneToken(pane, worktreeID: wID, timeoutSeconds: timeoutOption.timeout)
       try Dispatcher.dispatch(
         deeplinkURL: DeeplinkURLBuilder.paneWindow(worktreeID: wID, paneToken: token),

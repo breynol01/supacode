@@ -469,7 +469,7 @@ struct AppFeatureCommandAckTests {
         source: .socket, responseFD: writeFD, timeoutSeconds: 0))
     await store.finish()
 
-    #expect(store.state.alert != nil)
+    #expect(store.state.alert == nil)
     #expect(store.state.pendingCommandAcks[id: writeFD] == nil)
     #expect(readPipeJSON(readFD)?["ok"] as? Bool == false)
   }
@@ -657,7 +657,7 @@ struct AppFeatureCommandAckTests {
       #expect(response?["ok"] as? Bool == false)
       #expect((response?["error"] as? String)?.localizedCaseInsensitiveContains("locked") == true)
     }
-    #expect(store.state.alert != nil)
+    #expect(store.state.alert == nil)
     #expect(sent.value.isEmpty)
   }
 
@@ -831,18 +831,9 @@ struct AppFeatureCommandAckTests {
     let store = makeStore(worktree: worktree, tabExists: true) {
       $0.terminalClient.tabCanRename = { _, _ in true }
     }
-    let (failReadFD, failWriteFD) = makePipe()
-    defer { close(failReadFD) }
-    await store.send(
-      .deeplink(
-        .worktree(id: "/tmp/gone/", action: .select),
-        source: .socket,
-        responseFD: failWriteFD,
-        timeoutSeconds: 0
-      )
-    )
+    // A URL-scheme deeplink has no socket caller to answer, so its failure alerts.
+    await store.send(.deeplink(.worktree(id: "/tmp/gone/", action: .select)))
     await store.finish()
-    #expect(readPipeJSON(failReadFD)?["ok"] as? Bool == false)
     let raisedAlert = store.state.alert
     #expect(raisedAlert != nil)
 
@@ -1151,7 +1142,7 @@ struct AppFeatureCommandAckTests {
     )
     await store.finish()
     #expect(readPipeJSON(priorReadFD)?["ok"] as? Bool == false)
-    #expect(store.state.alert != nil)
+    #expect(store.state.alert == nil)
 
     tabExists.withValue { $0 = true }
     let (closeReadFD, closeWriteFD) = makePipe()
@@ -1306,7 +1297,7 @@ struct AppFeatureCommandAckTests {
     await store.finish()
 
     #expect(store.state.pendingCommandAcks.isEmpty)
-    #expect(store.state.alert != nil)
+    #expect(store.state.alert == nil)
     #expect(readPipeJSON(readFD)?["ok"] as? Bool == false)
   }
 
@@ -1831,7 +1822,7 @@ struct AppFeatureCommandAckTests {
     await store.finish()
 
     #expect(store.state.pendingCommandAcks.isEmpty)
-    #expect(store.state.alert != nil)
+    #expect(store.state.alert == nil)
     #expect(readPipeJSON(readFD)?["ok"] as? Bool == false)
   }
 
