@@ -107,4 +107,127 @@ struct GitClientLineChangesTests {
     let calls = await store.calls
     #expect(calls.isEmpty)
   }
+
+  private static let unbornHeadStderr =
+    "fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree."
+
+  @Test func lineChangesDiffsAgainstEmptyTreeOnUnbornHead() async {
+    let store = LineChangesShellCallStore()
+    let shell = ShellClient(
+      run: { _, arguments, _ in
+        await store.record(arguments)
+        guard arguments.contains("--cached") else {
+          throw ShellClientError(
+            command: "git diff", stdout: "", stderr: Self.unbornHeadStderr, exitCode: 128)
+        }
+        return ShellOutput(stdout: " 2 files changed, 7 insertions(+)\n", stderr: "", exitCode: 0)
+      },
+      runLoginImpl: { _, _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) }
+    )
+    let client = GitClient(shell: shell)
+
+    let changes = await client.lineChanges(at: URL(fileURLWithPath: "/tmp/repo"))
+
+    #expect(changes?.added == 7)
+    #expect(changes?.removed == 0)
+    let calls = await store.calls
+    #expect(calls.count == 2)
+    #expect(calls.last?.contains("4b825dc642cb6eb9a060e54bf8d69288fbee4904") == true)
+    #expect(calls.last?.contains("--no-optional-locks") == true)
+  }
+
+  @Test func lineChangesStillFailsOutsideARepository() async {
+    let store = LineChangesShellCallStore()
+    let shell = ShellClient(
+      run: { _, arguments, _ in
+        await store.record(arguments)
+        throw ShellClientError(
+          command: "git diff",
+          stdout: "",
+          stderr: "fatal: not a git repository (or any of the parent directories): .git",
+          exitCode: 128
+        )
+      },
+      runLoginImpl: { _, _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) }
+    )
+    let client = GitClient(shell: shell)
+
+    let changes = await client.lineChanges(at: URL(fileURLWithPath: "/tmp/repo"))
+
+    #expect(changes == nil)
+    let calls = await store.calls
+    #expect(calls.count == 1)
+  }
+
+  @Test func symbolicHeadBranchNamesAnUnbornBranch() async {
+    let shell = ShellClient(
+      run: { _, arguments, _ in
+        guard arguments.contains("symbolic-ref") else {
+          throw ShellClientError(
+            command: "git rev-parse", stdout: "HEAD", stderr: Self.unbornHeadStderr, exitCode: 128)
+        }
+        return ShellOutput(stdout: "main\n", stderr: "", exitCode: 0)
+      },
+      runLoginImpl: { _, _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) }
+    )
+    let client = GitClient(shell: shell)
+
+    let branch = await client.symbolicHeadBranch(at: URL(fileURLWithPath: "/tmp/repo"))
+
+    #expect(branch == "main")
+  }
+
+  @Test func symbolicHeadBranchKeepsDetachedHeadResult() async {
+    let shell = ShellClient(
+      run: { _, arguments, _ in
+        if arguments.contains("symbolic-ref") {
+          throw ShellClientError(
+            command: "git symbolic-ref",
+            stdout: "",
+            stderr: "fatal: ref HEAD is not a symbolic ref",
+            exitCode: 128
+          )
+        }
+        return ShellOutput(stdout: "HEAD\n", stderr: "", exitCode: 0)
+      },
+      runLoginImpl: { _, _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) }
+    )
+    let client = GitClient(shell: shell)
+
+    let branch = await client.symbolicHeadBranch(at: URL(fileURLWithPath: "/tmp/repo"))
+
+    #expect(branch == "HEAD")
+  }
+
+  @Test func symbolicHeadBranchIsNilOutsideARepository() async {
+    let shell = ShellClient(
+      run: { _, _, _ in
+        throw ShellClientError(
+          command: "git",
+          stdout: "",
+          stderr: "fatal: not a git repository (or any of the parent directories): .git",
+          exitCode: 128
+        )
+      },
+      runLoginImpl: { _, _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) }
+    )
+    let client = GitClient(shell: shell)
+
+    let branch = await client.symbolicHeadBranch(at: URL(fileURLWithPath: "/tmp/repo"))
+
+    #expect(branch == nil)
+  }
+
+  @Test func failureCauseClassifiesGitDiagnostics() {
+    #expect(GitFailureCause(output: Self.unbornHeadStderr) == .unbornHead)
+    #expect(GitFailureCause(output: "fatal: invalid object name 'HEAD'.") == .unbornHead)
+    #expect(
+      GitFailureCause(output: "fatal: not a git repository (or any of the parent directories): .git")
+        == .notARepo)
+    #expect(
+      GitFailureCause(output: "fatal: cannot change to '/tmp/gone': No such file or directory")
+        == .missingPath)
+    #expect(GitFailureCause(output: "fatal: ref HEAD is not a symbolic ref") == .unknown)
+    #expect(GitFailureCause(output: "") == .unknown)
+  }
 }
