@@ -127,4 +127,21 @@ struct GitEnvironmentProbeTests {
     let result = await GitClient(shell: Self.shell(throwing: notFound)).gitEnvironmentError()
     #expect(result == .developerToolsUnavailable)
   }
+
+  private static let cancelledShell = ShellClient(
+    run: { _, _, _ in throw CancellationError() },
+    runLoginImpl: { _, _, _, _ in throw CancellationError() }
+  )
+
+  @Test func cancelledProbeReportsNoEnvironmentError() async {
+    let result = await GitClient(shell: Self.cancelledShell).gitEnvironmentError()
+    #expect(result == nil)
+  }
+
+  @Test func cancelledGitCallSurfacesCancellationError() async {
+    let repoRoot = URL(fileURLWithPath: "/tmp/repo")
+    await #expect(throws: CancellationError.self) {
+      _ = try await GitClient(shell: Self.cancelledShell).upstreamBranchExists("main", for: repoRoot)
+    }
+  }
 }

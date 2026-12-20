@@ -452,6 +452,8 @@ nonisolated private func collectOutput(
     }
   }
   guard let finalOutput else {
+    // A cancelled consumer ends the iteration early; that is not a process failure.
+    try Task.checkCancellation()
     throw ShellClientError(command: command, stdout: "", stderr: "", exitCode: -1)
   }
   return finalOutput

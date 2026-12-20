@@ -254,6 +254,8 @@ struct GitClient {
     let entries: [WorktreeAdminEntry]
     do {
       entries = try await worktreeAdminEntries(for: repoRoot)
+    } catch is CancellationError {
+      return
     } catch {
       gitLogger.warning(
         "Failed to enumerate admin entries for \(repoRoot.lastPathComponent): \(error)"
@@ -1476,6 +1478,9 @@ struct GitClient {
     do {
       _ = try await runGit(operation: .version, arguments: ["--version"], localePinned: true)
       return nil
+    } catch is CancellationError {
+      // A cancelled probe says nothing about git: unknown, not blocked.
+      return nil
     } catch {
       // `git --version` failing at all means git is unusable. Classify the known
       // gates; otherwise fall back to the command-line-tools remedy (covers a
@@ -1742,7 +1747,11 @@ nonisolated private func wrapShellError(
   _ error: Error,
   operation: GitOperation,
   command: String
-) -> GitClientError {
+) -> any Error {
+  // A cancelled call is not a git failure: keep it out of the logs and Sentry.
+  if error is CancellationError {
+    return error
+  }
   let gitError: GitClientError
   var exitCode: Int32 = -1
   if let shellError = error as? ShellClientError {
