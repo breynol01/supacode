@@ -46,6 +46,17 @@ nonisolated final class LoginStreamCallRecorder: @unchecked Sendable {
 }
 
 struct ShellClientStreamingTests {
+  @Test func runConsumedByCancelledTaskThrowsCancellationError() async {
+    let shell = ShellClient.liveValue
+    let task = Task {
+      try await shell.run(URL(fileURLWithPath: "/bin/sleep"), ["30"], nil)
+    }
+    task.cancel()
+    await #expect(throws: CancellationError.self) {
+      _ = try await task.value
+    }
+  }
+
   @Test func runStreamYieldsStdoutAndStderrLines() async throws {
     let shell = ShellClient.liveValue
     let commandURL = URL(fileURLWithPath: "/bin/sh")
