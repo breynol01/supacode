@@ -121,6 +121,8 @@ struct AgentPresenceFeature {
     case livenessSweepTick
     case livenessSweepResult(snapshot: [PresenceKey: Set<pid_t>], alive: [PresenceKey: Set<pid_t>])
     case backgroundWorkResult([UUID: [String]])
+    /// Live Claude Code pids on surfaces that had no Claude record at the sweep.
+    case agentProcessesFound([UUID: Set<pid_t>])
     case start
     case stop
     case surfaceClosed(UUID)
@@ -223,12 +225,17 @@ struct AgentPresenceFeature {
           knownPids[key.surfaceID, default: []].formUnion(pids)
         }
         let previousWork = state.backgroundWork
+        let claudeSurfaces = Set(state.records.keys.filter { $0.agent == .claude }.map(\.surfaceID))
         return .run { [knownPids] send in
           if !snapshot.isEmpty {
             let alive = Self.liveness(forSnapshot: snapshot)
             if !alive.isEmpty {
               await send(.livenessSweepResult(snapshot: snapshot, alive: alive))
             }
+          }
+          let unrecorded = backgroundWorkClient.agentProcesses().filter { !claudeSurfaces.contains($0.key) }
+          if !unrecorded.isEmpty {
+            await send(.agentProcessesFound(unrecorded))
           }
           let work = backgroundWorkClient.commands(busySurfaces, knownPids)
           // Only a change is worth an action: the sweep ticks every two seconds.
@@ -242,6 +249,10 @@ struct AgentPresenceFeature {
           work[$0] != state.backgroundWork[$0]
         }
         state.backgroundWork = work
+        return Self.surfacesChangedEffect(changed)
+
+      case .agentProcessesFound(let processes):
+        let changed = Self.seedAgentProcesses(processes, into: &state)
         return Self.surfacesChangedEffect(changed)
 
       case .livenessSweepResult(let snapshot, let alive):
@@ -352,7 +363,15 @@ struct AgentPresenceFeature {
     let replaced = state.records.filter { entry in
       entry.key.surfaceID == surfaceID && entry.key.agent != agent && entry.value.source.isProgramStatus
     }.keys
-    for key in replaced { state.records.removeValue(forKey: key) }
+    for key in replaced {
+      // A record with a live local pid stays for the liveness sweep and only
+      // drops to idle; removing it would have the sweep seed it straight back.
+      if let pids = state.records[key]?.pids, !pids.isEmpty {
+        state.records[key] = PresenceRecord(pids: pids)
+      } else {
+        state.records.removeValue(forKey: key)
+      }
+    }
     var changed = !replaced.isEmpty
     if let agent, let activity = Activity(programStatus: report.state) {
       let key = PresenceKey(agent: agent, surfaceID: surfaceID)
@@ -368,6 +387,22 @@ struct AgentPresenceFeature {
     guard changed else { return [] }
     rebuildPresence(forSurface: surfaceID, in: &state)
     return [surfaceID]
+  }
+
+  /// Seeds an idle, pid-bearing Claude record for a live `claude` the app holds
+  /// no record of: one that never sent OSC 7501 (see `AgentEnvironmentScrub`),
+  /// or whose pid-less record was lost. The liveness sweep then owns it, and a
+  /// later report updates it in place.
+  private static func seedAgentProcesses(_ processes: [UUID: Set<pid_t>], into state: inout State) -> Set<UUID> {
+    var changed: Set<UUID> = []
+    for (surfaceID, pids) in processes where !pids.isEmpty {
+      let key = PresenceKey(agent: .claude, surfaceID: surfaceID)
+      guard state.records[key] == nil else { continue }
+      state.records[key] = PresenceRecord(pids: pids)
+      rebuildPresence(forSurface: surfaceID, in: &state)
+      changed.insert(surfaceID)
+    }
+    return changed
   }
 
   /// The specification ends `working` and `blocked` records when a new shell
