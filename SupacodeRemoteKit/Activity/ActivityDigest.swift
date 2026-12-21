@@ -123,7 +123,7 @@ public struct ActivityDigest: Equatable, Sendable {
   /// Events that repeat by design, so they never count as a storm.
   public static let stormExempt: Set<String> = [
     ActivityEvent.logEvent, "app_launched", "connect", heartbeatEvent, "cli_query_slow", "cli_query_abandoned",
-    "remote_snapshot_served_stale",
+    "remote_snapshot_served_stale", "cli_step_slow",
   ]
 
   // MARK: Building.
