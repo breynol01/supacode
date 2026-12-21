@@ -208,6 +208,40 @@ struct RemoteCommandCLITests {
     }
   }
 
+  /// #113: a wedged zmx must not hold a one-shot read past its `--timeout`.
+  @Test(.timeLimit(.minutes(3)))
+  func claudeGivesUpOnAWedgedZmxWithinItsTimeout() async throws {
+    let directory = URL(fileURLWithPath: "/tmp/supacode-zmx-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: directory) }
+    let pidFile = directory.appending(path: "pid")
+    let fakeZmx = directory.appending(path: "zmx")
+    let script = "#!/bin/sh\necho $$ > '\(pidFile.path(percentEncoded: false))'\nexec /bin/sleep 300\n"
+    try Data(script.utf8).write(to: fakeZmx)
+    try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeZmx.path(percentEncoded: false))
+    let attachInfo = try JSONSerialization.data(withJSONObject: [
+      "zmxPath": fakeZmx.path(percentEncoded: false),
+      "zmxDir": directory.path(percentEncoded: false),
+      "sessionName": "wedged",
+    ])
+
+    try await withFixture(
+      reply: .json(attachInfo),
+      environment: ["CLAUDE_CONFIG_DIR": directory.path(percentEncoded: false)]
+    ) { cli, _, _ in
+      let started = ContinuousClock.now
+      let run = try await cli(["remote", "claude", "--surface", UUID().uuidString, "--timeout", "1"])
+      let elapsed = ContinuousClock.now - started
+
+      #expect(run.exitCode == 75, "stderr: \(run.standardError)")
+      #expect(run.standardError.contains("zmx screen"))
+      #expect(elapsed < .seconds(10))
+      let pidText = try String(contentsOf: pidFile, encoding: .utf8).trimmingCharacters(in: .whitespacesAndNewlines)
+      let pid = try #require(Int32(pidText))
+      #expect(kill(pid, 0) == -1)
+    }
+  }
+
   // MARK: - Fixture.
 
   private func withFixture(
@@ -256,7 +290,7 @@ struct RemoteCommandCLITests {
     let output = Pipe()
     let error = Pipe()
     process.executableURL = executableURL
-    process.arguments = arguments + ["--timeout", "30"]
+    process.arguments = arguments.contains("--timeout") ? arguments : arguments + ["--timeout", "30"]
     process.environment = ProcessInfo.processInfo.environment.merging(
       environment.merging(["SUPACODE_SOCKET_PATH": socketPath], uniquingKeysWith: { _, fixture in fixture }),
       uniquingKeysWith: { _, fixture in fixture }
