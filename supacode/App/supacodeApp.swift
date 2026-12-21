@@ -138,6 +138,7 @@ struct SupacodeApp: App {
   @State private var store: StoreOf<AppFeature>
 
   @MainActor init() {
+    AgentEnvironmentScrub.scrubProcessEnvironment()
     NSWindow.allowsAutomaticWindowTabbing = false
     UserDefaults.standard.set(200, forKey: "NSInitialToolTipDelay")
     // Relocate config out of `~/.supacode` into `~/.config/supacode` and move
