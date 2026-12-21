@@ -1,6 +1,7 @@
 import ArgumentParser
 import Darwin
 import Foundation
+import SupacodeRemoteKit
 
 /// Fork (remote companion): the native Claude view's back end.
 ///
@@ -50,15 +51,27 @@ extension RemoteCommand {
     }
 
     func run() throws {
+      // A one-shot read gets one budget for the whole run (#113); the stream
+      // only bounds each zmx call, so it can outlive `--timeout`.
+      let timeout = timeoutOption.timeout
+      let budget = CommandStepBudget(
+        command: "remote claude",
+        deadline: follow || timeout <= 0 ? nil : Date().addingTimeInterval(Double(timeout))
+      )
+      budget.startWatchdog()
       var follower = ClaudeFollower(
         surface: surface,
-        timeout: timeoutOption.timeout,
+        timeout: timeout,
         offset: since,
         heartbeatInterval: heartbeat,
-        maxLifetime: lifetime
+        maxLifetime: lifetime,
+        budget: budget
       )
       follower.refresh()
+      try budget.check()
       let first = follower.frame() ?? [:]
+      try budget.check()
+      budget.finish()
       try follower.write(first)
       guard follow else { return }
       try follower.run()
@@ -99,11 +112,11 @@ extension RemoteCommand {
       if let text {
         // Bracketed paste keeps newlines inside the prompt; Return goes on its
         // own write, or the TUI can take it as part of the paste.
-        try session.send(Array("\u{1B}[200~\(text)\u{1B}[201~".utf8))
+        try session.send(Array("\u{1B}[200~\(text)\u{1B}[201~".utf8), timeout: timeoutOption.timeout)
         usleep(150_000)
-        try session.send([0x0D])
+        try session.send([0x0D], timeout: timeoutOption.timeout)
       } else if let key {
-        try session.send(key.bytes)
+        try session.send(key.bytes, timeout: timeoutOption.timeout)
       }
     }
   }
@@ -155,6 +168,7 @@ nonisolated struct ClaudeFollower {
   var offset: Int?
   let heartbeatInterval: TimeInterval
   let maxLifetime: TimeInterval
+  let budget: CommandStepBudget
 
   private var session: ClaudeSessionFinder.Session?
   private var lastSessionID: String?
@@ -171,7 +185,11 @@ nonisolated struct ClaudeFollower {
     var attachmentCount: Int
   }
 
-  init(surface: String, timeout: Int, offset: Int?, heartbeatInterval: TimeInterval, maxLifetime: TimeInterval) {
+  init(
+    surface: String, timeout: Int, offset: Int?, heartbeatInterval: TimeInterval, maxLifetime: TimeInterval,
+    budget: CommandStepBudget
+  ) {
+    self.budget = budget
     self.surface = surface
     self.timeout = timeout
     self.offset = offset
@@ -181,7 +199,9 @@ nonisolated struct ClaudeFollower {
 
   /// Looks up what's too costly to check on every tick.
   mutating func refresh() {
-    let found = ClaudeSessionFinder.session(surfaceID: surface)
+    let surface = surface
+    let timeout = timeout
+    let found = budget.step("session lookup") { ClaudeSessionFinder.session(surfaceID: surface) }
     if let found {
       if found.sessionID != lastSessionID {
         // A new transcript (`/clear`, a restart): read it from its tail. The
@@ -190,15 +210,19 @@ nonisolated struct ClaudeFollower {
         lastSessionID = found.sessionID
         transcript = nil
       }
-      if transcript == nil { transcript = ClaudeSessionFinder.transcriptPath(sessionID: found.sessionID) }
+      if transcript == nil {
+        transcript = budget.step("session lookup") { ClaudeSessionFinder.transcriptPath(sessionID: found.sessionID) }
+      }
     } else {
       transcript = nil
     }
     session = found
-    if zmx == nil { zmx = try? ZmxSession.fetch(surface: surface, timeout: timeout) }
+    if zmx == nil {
+      zmx = budget.step("app query") { try? ZmxSession.fetch(surface: surface, timeout: timeout) }
+    }
     // Fork (remote send): files sent to this tab's chat, oldest first.
     if let surfaceID = UUID(uuidString: surface) {
-      attachments = RemoteOutbox().attachments(surfaceID: surfaceID)
+      attachments = budget.step("attachments") { RemoteOutbox().attachments(surfaceID: surfaceID) }
     }
   }
 
@@ -210,7 +234,8 @@ nonisolated struct ClaudeFollower {
       output["sessionID"] = session.sessionID
       output["status"] = session.status
       if let transcript {
-        let chunk = ClaudeTranscriptReader.read(path: transcript, since: offset)
+        let since = offset
+        let chunk = budget.step("transcript read") { ClaudeTranscriptReader.read(path: transcript, since: since) }
         offset = chunk.offset
         output["offset"] = chunk.offset
         output["lines"] = chunk.lines
@@ -219,13 +244,22 @@ nonisolated struct ClaudeFollower {
     }
     if session?.sessionID != written?.sessionID || session?.status != written?.status { changed = true }
     if readingScreen || changed {
-      screen = zmx?.screen()
+      if let zmx {
+        let deadline = budget.deadline ?? ZmxSession.deadline(timeout: timeout)
+        screen = budget.step("zmx screen") { zmx.screen(deadline: deadline) }
+      } else {
+        screen = nil
+      }
       // An empty screen can be a closed tab or a zmx session that moved.
       if screen?.isEmpty == true { zmx = nil }
     }
     if written == nil ? screen != nil : (screen ?? []) != written?.screen {
-      output["screen"] = screen ?? []
-      if let plan = ClaudePlanReader.plan(screen: screen ?? [], transcript: transcript) { output["plan"] = plan }
+      let lines = screen ?? []
+      let transcript = transcript
+      output["screen"] = lines
+      if let plan = budget.step("plan read", { ClaudePlanReader.plan(screen: lines, transcript: transcript) }) {
+        output["plan"] = plan
+      }
       changed = true
     }
     if written == nil ? !attachments.isEmpty : attachments.count != written?.attachmentCount {
@@ -354,18 +388,28 @@ nonisolated struct ZmxSession {
   }
 
   /// The visible screen, trailing blank lines dropped.
-  func screen() -> [String] {
-    guard let data = try? run(["history", "--screen", sessionName], input: nil) else { return [] }
+  func screen(deadline: Date?) -> [String] {
+    guard let data = try? run(["history", "--screen", sessionName], input: nil, deadline: deadline) else { return [] }
     var lines = (String(bytes: data, encoding: .utf8) ?? "").components(separatedBy: "\n")
     while let last = lines.last, last.trimmingCharacters(in: .whitespaces).isEmpty { lines.removeLast() }
     return Array(lines.suffix(60))
   }
 
-  func send(_ bytes: [UInt8]) throws {
-    _ = try run(["send", sessionName], input: Data(bytes))
+  func send(_ bytes: [UInt8], timeout: Int) throws {
+    _ = try run(["send", sessionName], input: Data(bytes), deadline: Self.deadline(timeout: timeout))
   }
 
-  private func run(_ arguments: [String], input: Data?) throws -> Data {
+  /// `--timeout` from now; nil (no bound) for 0.
+  static func deadline(timeout: Int) -> Date? {
+    timeout > 0 ? Date().addingTimeInterval(Double(timeout)) : nil
+  }
+
+  /// How long a zmx child gets to exit after SIGTERM before SIGKILL.
+  static let terminationGrace: TimeInterval = 0.5
+
+  /// Runs zmx and returns its output. Past `deadline` the child is terminated
+  /// and `CommandStepTimeout` thrown: a wedged session must not hold the CLI (#113).
+  private func run(_ arguments: [String], input: Data?, deadline: Date?) throws -> Data {
     let process = Process()
     process.executableURL = URL(fileURLWithPath: zmxPath)
     process.arguments = arguments
@@ -378,15 +422,155 @@ nonisolated struct ZmxSession {
     process.standardError = FileHandle.nullDevice
     let stdin = Pipe()
     process.standardInput = stdin
+    let exited = DispatchSemaphore(value: 0)
+    process.terminationHandler = { _ in exited.signal() }
     try process.run()
     if let input { stdin.fileHandleForWriting.write(input) }
     try stdin.fileHandleForWriting.close()
-    let data = stdout.fileHandleForReading.readDataToEndOfFile()
+    guard let deadline else {
+      let data = stdout.fileHandleForReading.readDataToEndOfFile()
+      process.waitUntilExit()
+      return try Self.checked(process, arguments: arguments, data: data)
+    }
+    // Poll the pipe on this thread, so the read itself honors the deadline.
+    let descriptor = stdout.fileHandleForReading.fileDescriptor
+    var data = Data()
+    var buffer = [UInt8](repeating: 0, count: 65_536)
+    var reachedEnd = false
+    while !reachedEnd {
+      let remaining = deadline.timeIntervalSinceNow
+      guard remaining > 0 else { break }
+      var poller = pollfd(fd: descriptor, events: Int16(POLLIN), revents: 0)
+      let ready = poll(&poller, 1, Int32(min(remaining * 1000, 60_000).rounded(.up)))
+      if ready < 0, errno != EINTR { break }
+      guard ready > 0 else { continue }
+      let count = buffer.withUnsafeMutableBytes { Darwin.read(descriptor, $0.baseAddress, $0.count) }
+      if count > 0 {
+        data.append(contentsOf: buffer.prefix(count))
+      } else if count == 0 || errno != EINTR {
+        reachedEnd = true
+      }
+    }
+    if exited.wait(timeout: .now() + max(0, deadline.timeIntervalSinceNow)) == .timedOut {
+      process.terminate()
+      if exited.wait(timeout: .now() + Self.terminationGrace) == .timedOut {
+        kill(process.processIdentifier, SIGKILL)
+      }
+      process.waitUntilExit()
+      throw CommandStepTimeout(step: "zmx \(arguments.first ?? "")")
+    }
     process.waitUntilExit()
+    return try Self.checked(process, arguments: arguments, data: data)
+  }
+
+  private static func checked(_ process: Process, arguments: [String], data: Data) throws -> Data {
     guard process.terminationStatus == 0 else {
       throw SocketClient.Error.responseError("zmx \(arguments.first ?? "") failed (\(process.terminationStatus)).")
     }
     return data
+  }
+}
+
+// MARK: - Step budget.
+
+/// A CLI step that ran past the command's `--timeout`. Exits 75 like an app
+/// that never answered, so the phone reports the Mac as not answering (#113).
+nonisolated struct CommandStepTimeout: Error, LocalizedError {
+  let step: String
+
+  var errorDescription: String? { "Supacode CLI timed out in step: \(step)." }
+}
+
+/// Times a command's steps: one that takes over `slowSeconds` is logged to the
+/// Mac's activity log as `cli_step_slow`, and with a `deadline` the whole run
+/// is bounded. Steps that can't be interrupted (file and process walks) are
+/// cut off by a watchdog that exits the process.
+nonisolated final class CommandStepBudget: @unchecked Sendable {
+  static let slowSeconds: TimeInterval = 5
+  /// The watchdog waits this long past the deadline, so a step that honors
+  /// the deadline itself (zmx, which must reap its child) reports first.
+  static let watchdogGrace: TimeInterval = 1
+
+  let command: String
+  let deadline: Date?
+
+  private let lock = NSLock()
+  // Guarded by `lock`.
+  private var current: (name: String, started: Date)?
+  private var overrun: String?
+  private var finished = false
+
+  init(command: String, deadline: Date?) {
+    self.command = command
+    self.deadline = deadline
+  }
+
+  func step<T>(_ name: String, _ body: () -> T) -> T {
+    let started = Date()
+    lock.withLock { current = (name, started) }
+    let value = body()
+    let ended = Date()
+    let timedOut = deadline.map { ended >= $0 } ?? false
+    lock.withLock {
+      current = nil
+      if timedOut, overrun == nil { overrun = name }
+    }
+    if timedOut || ended.timeIntervalSince(started) >= Self.slowSeconds {
+      Self.logSlow(command: command, step: name, started: started, timedOut: timedOut)
+    }
+    return value
+  }
+
+  /// Throws once a step has ended past the deadline.
+  func check() throws {
+    if let step = lock.withLock({ overrun }) { throw CommandStepTimeout(step: step) }
+  }
+
+  /// The steps are done: the watchdog stands down.
+  func finish() {
+    lock.withLock { finished = true }
+  }
+
+  func startWatchdog() {
+    guard let deadline else { return }
+    let wait = deadline.timeIntervalSinceNow + Self.watchdogGrace
+    DispatchQueue.global().asyncAfter(deadline: .now() + wait) { [self] in
+      let (done, stuck, late) = lock.withLock { (finished, current, overrun) }
+      guard !done else { return }
+      if let stuck { Self.logSlow(command: command, step: stuck.name, started: stuck.started, timedOut: true) }
+      let error = CommandStepTimeout(step: stuck?.name ?? late ?? "output")
+      FileHandle.standardError.write(Data("Error: \(error.localizedDescription)\n".utf8))
+      _exit(SocketClient.Error.appNotAnsweringExitCode)
+    }
+  }
+
+  /// Same rule as the app's `ActivityLog`: Release builds, or wherever
+  /// `SUPACODE_ACTIVITY_LOG_DIR` points.
+  private static let activityLog: ActivityLogWriter? = {
+    let environment = ProcessInfo.processInfo.environment
+    let directory = ActivitySources(environment: environment).macDirectory
+    if let override = environment["SUPACODE_ACTIVITY_LOG_DIR"], !override.isEmpty {
+      return ActivityLogWriter(directory: directory, source: "mac")
+    }
+    #if DEBUG
+      return nil
+    #else
+      return ActivityLogWriter(directory: directory, source: "mac")
+    #endif
+  }()
+
+  private static func logSlow(command: String, step: String, started: Date, timedOut: Bool) {
+    guard let activityLog else { return }
+    activityLog.record(
+      ActivityEvent(
+        source: activityLog.source,
+        event: "cli_step_slow",
+        level: .warning,
+        outcome: timedOut ? .failed : nil,
+        durationMs: Int(Date().timeIntervalSince(started) * 1000),
+        attributes: ["command": command, "step": step]
+      ))
+    activityLog.flush()
   }
 }
 
