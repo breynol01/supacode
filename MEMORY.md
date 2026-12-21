@@ -200,3 +200,11 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - The "+" is a `Menu` with a `primaryAction`. A `.contextMenu` on the List section-header button never opened under XCUITest.
 - Lesson: `sync.sh --rebuild` without `--target` syncs to the newest upstream tag. On 2026-12-14 that started a v0.11.11 sync, which conflicted in `fork/link-routing`. For a feature-only rebuild, pass `--target <current base tag>`.
 - QA passed on the iPhone (https://github.com/breynol01/supacode/issues/56#issuecomment-7709656245).
+
+## 2026-12-21: agent presence survives an inherited agent environment (#107)
+
+- Root cause: the app launched by `open` from inside a Claude Code session inherits `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`, Ghostty passes it to every tab, and a `claude` that sees it skips its OSC 7501 probe. No report means no presence record, so no badge and no Claude inspector.
+- `AgentEnvironmentScrub` unsets the leaked variables first thing in `SupacodeApp.init()`. Ghostty's `env =` can override a key but can't unset one.
+- The liveness sweep seeds an idle, pid-bearing Claude record for a live `claude` (found by `SUPACODE_SURFACE_ID`) on a surface with no Claude record. A root `clear` idles a pid-bearing record instead of removing it; otherwise the sweep would seed it straight back and log a session end and start each time.
+- Agent-run relaunches use `env -i HOME="$HOME" USER="$USER" open -a supacode` (FORK.md).
+

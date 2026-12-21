@@ -134,12 +134,23 @@ nonisolated enum BackgroundWorkProbe {
 /// agent running the suite).
 nonisolated struct BackgroundWorkClient: Sendable {
   var commands: @Sendable (_ busySurfaces: Set<UUID>, _ knownAgentPids: [UUID: Set<pid_t>]) -> [UUID: [String]]
+  /// Live Claude Code pids per surface, for seeding presence the program never reported.
+  var agentProcesses: @Sendable () -> [UUID: Set<pid_t>] = { [:] }
 }
 
 nonisolated extension BackgroundWorkClient: DependencyKey {
-  nonisolated static let liveValue = BackgroundWorkClient { busy, known in
-    BackgroundWorkProbe.commands(excludingSurfaces: busy, knownAgentPids: known)
-  }
+  nonisolated static let liveValue = BackgroundWorkClient(
+    commands: { busy, known in
+      BackgroundWorkProbe.commands(excludingSurfaces: busy, knownAgentPids: known)
+    },
+    agentProcesses: {
+      var result: [UUID: Set<pid_t>] = [:]
+      for (surface, pid) in BackgroundWorkProbe.agentProcesses() {
+        result[surface, default: []].insert(pid)
+      }
+      return result
+    }
+  )
   nonisolated static let testValue = BackgroundWorkClient { _, _ in [:] }
 }
 
