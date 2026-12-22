@@ -173,6 +173,11 @@ public struct ActivityDigest: Equatable, Sendable {
       case "main_thread_stall":
         let start = event.attributes["started_at"].flatMap { try? Date($0, strategy: .iso8601) } ?? event.timestamp
         result.append(Stall(start: start, durationMs: nil, capture: event.attributes["capture"]))
+      case "main_thread_stall_sampled":
+        // A long stall sampled late, past the rate limit (#114).
+        if let index = result.lastIndex(where: { $0.durationMs == nil }), result[index].capture == nil {
+          result[index].capture = event.attributes["capture"]
+        }
       case "main_thread_stall_recovered":
         if let index = result.lastIndex(where: { $0.durationMs == nil }) {
           result[index].durationMs = event.durationMs
