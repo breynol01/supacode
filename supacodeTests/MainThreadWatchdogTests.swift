@@ -45,6 +45,57 @@ struct MainThreadWatchdogTests {
     #expect(detector.tick(now: third + .seconds(6)) == [.stallStarted(waited: .seconds(6), capture: true)])
   }
 
+  @Test func aLongStallInsideTheRateLimitIsSampledOnce() {
+    var detector = StallDetector()
+    _ = detector.tick(now: zero)
+    _ = detector.tick(now: zero + .seconds(6))
+    _ = detector.pong(sentAt: zero, now: zero + .seconds(7))
+
+    // Under 10 s inside the window: no sample.
+    let short = zero + .seconds(60)
+    _ = detector.tick(now: short)
+    #expect(detector.tick(now: short + .seconds(6)) == [.stallStarted(waited: .seconds(6), capture: false)])
+    #expect(detector.tick(now: short + .seconds(10)).isEmpty)
+    #expect(detector.pong(sentAt: short, now: short + .seconds(10)) == [.recovered(duration: .seconds(10))])
+
+    // Over 10 s: exactly one, for each such stall.
+    for start in [zero + .seconds(120), zero + .seconds(180)] {
+      _ = detector.tick(now: start)
+      #expect(detector.tick(now: start + .seconds(6)) == [.stallStarted(waited: .seconds(6), capture: false)])
+      #expect(detector.tick(now: start + .seconds(11)) == [.longStallCapture(waited: .seconds(11))])
+      #expect(detector.tick(now: start + .seconds(12)).isEmpty)
+      #expect(detector.tick(now: start + .seconds(40)).isEmpty)
+      _ = detector.pong(sentAt: start, now: start + .seconds(41))
+    }
+
+    // The regular limit is untouched: still one per 10 min from the first.
+    let later = zero + .seconds(11 * 60)
+    _ = detector.tick(now: later)
+    #expect(detector.tick(now: later + .seconds(6)) == [.stallStarted(waited: .seconds(6), capture: true)])
+  }
+
+  @Test func aStallSampledAtItsStartTakesNoSecondSample() {
+    var detector = StallDetector()
+    _ = detector.tick(now: zero)
+    #expect(detector.tick(now: zero + .seconds(6)) == [.stallStarted(waited: .seconds(6), capture: true)])
+    #expect(detector.tick(now: zero + .seconds(11)).isEmpty)
+    #expect(detector.tick(now: zero + .seconds(60)).isEmpty)
+  }
+
+  @Test func digestAttachesALateSampleToItsStall() {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    func event(_ name: String, at offset: TimeInterval, _ properties: [String: Any]) -> ActivityEvent {
+      ActivityEvent.fromProperties(name, properties: properties, source: "mac", timestamp: start + offset)
+    }
+    let events = [
+      event("main_thread_stall", at: 100, ["started_at": (start + 94).ISO8601Format()]),
+      event("main_thread_stall_sampled", at: 105, ["capture": "hangs/late"]),
+      event("main_thread_stall_recovered", at: 113, ["duration_ms": 19_000]),
+    ]
+    let digest = ActivityDigest(events: events, reports: [], window: DateInterval(start: start, duration: 3600))
+    #expect(digest.stalls == [.init(start: start + 94, durationMs: 19_000, capture: "hangs/late")])
+  }
+
   @Test func aLatePongForAnOldPingIsIgnored() {
     var detector = StallDetector()
     _ = detector.tick(now: zero)
