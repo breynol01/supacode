@@ -60,7 +60,7 @@ actor RemoteConnection {
     client = nil
     connectedConfig = nil
     connectedHost = nil
-    let connected = try await dials.run(config) {
+    let connected = try await dials.run(config, staleAfter: Self.dialStaleAfter(config)) {
       try? await stale?.close()
       return try await Self.connect(config)
     }
@@ -77,33 +77,93 @@ actor RemoteConnection {
       .joined(separator: " ")
   }
 
-  /// Tries each candidate address in order.
+  static let connectTimeout: Duration = .seconds(10)
+
+  /// Citadel 0.12.1 gives the handshake and login their own fixed 10 s after
+  /// the TCP connect, so one address can honestly take both.
+  static let loginTimeout: Duration = .seconds(10)
+
+  /// The longest one address can take while the app is running.
+  static let dialTimeout: Duration = connectTimeout + loginTimeout
+
+  /// How long a dial can legitimately be in flight: every candidate address
+  /// timing out, plus a margin. Past it the app was suspended mid-dial (#116).
+  static func dialStaleAfter(_ config: HostConfig) -> Duration {
+    dialTimeout * max(config.candidateHosts.count, 1) + .seconds(2)
+  }
+
+  /// A dial can't take longer than its timeouts unless iOS suspended the app
+  /// under it; such a time is tagged so the digest keeps it out of the connect
+  /// latency (#116).
+  static func connectAttributes(host: String, elapsed: Duration) -> [String: String] {
+    var attributes = ["host": host]
+    if elapsed > dialTimeout + .seconds(2) {
+      attributes[ActivityDigest.spannedBackgroundAttribute] = "true"
+    }
+    return attributes
+  }
+
+  /// What the address loop needs from outside, so tests can stand in for SSH.
+  nonisolated struct Dialer<Client: Sendable>: Sendable {
+    var dial: @Sendable (_ host: String) async throws -> Client
+    var close: @Sendable (Client) async -> Void
+    var now: @Sendable () -> ContinuousClock.Instant = { .now }
+    var record: ActivityRecorder = .liveValue
+  }
+
   private static func connect(_ config: HostConfig) async throws -> Connected {
     let identity = try SSHIdentity.loadOrCreate()
+    let dialer = Dialer<SSHClient>(
+      dial: { host in
+        DiagnosticsStore.log(
+          "ssh", "dialing \(host):\(config.port) as \(config.username) (\(identity.kind.rawValue) key)")
+        return try await dial(host: host, config: config, identity: identity)
+      },
+      close: { try? await $0.close() }
+    )
+    let connected = try await connect(hosts: config.candidateHosts, using: dialer)
+    return Connected(client: connected.client, host: connected.host)
+  }
+
+  /// Tries each candidate address in order.
+  static func connect<Client: Sendable>(
+    hosts: [String], using dialer: Dialer<Client>
+  ) async throws -> (client: Client, host: String) {
     var primaryError: (any Error)?
-    for host in config.candidateHosts {
-      let started = ContinuousClock.now
-      DiagnosticsStore.log(
-        "ssh", "dialing \(host):\(config.port) as \(config.username) (\(identity.kind.rawValue) key)")
+    for host in hosts {
+      let started = dialer.now()
       do {
-        let newClient = try await dial(host: host, config: config, identity: identity)
-        let elapsed = started.duration(to: .now)
+        let newClient = try await dialer.dial(host)
+        let elapsed = started.duration(to: dialer.now())
+        guard !Task.isCancelled else {
+          // Abandoned (backgrounded or stale): nobody holds this client.
+          await dialer.close(newClient)
+          throw CancellationError()
+        }
         DiagnosticsStore.log("ssh", "connected to \(host) in \(elapsed)")
-        DiagnosticsStore.event("connect", outcome: .ok, duration: elapsed, attributes: ["host": host])
-        return Connected(client: newClient, host: host)
+        dialer.record(
+          "connect", outcome: .ok, duration: elapsed, attributes: connectAttributes(host: host, elapsed: elapsed))
+        return (newClient, host)
       } catch SSHClientError.allAuthenticationOptionsFailed {
         DiagnosticsStore.log("ssh", "\(host) rejected this device's key", level: .error)
-        DiagnosticsStore.event("connect", outcome: .failed, message: "key rejected", attributes: ["host": host])
+        dialer.record("connect", outcome: .failed, message: "key rejected", attributes: ["host": host])
         // Also what sshd's StrictModes produces when the home folder or ~/.ssh is
         // writable by others: the key is listed but sshd won't read the file.
         throw RemoteConnectionError.authenticationRejected
       } catch {
         // The Mac answered and refused (pin mismatch, cancelled): say so, don't
         // quietly try another address.
-        let elapsed = started.duration(to: .now)
+        let elapsed = started.duration(to: dialer.now())
+        guard !Task.isCancelled else {
+          // An abandoned dial's late error is neither a failure nor a reason
+          // to try the next address.
+          DiagnosticsStore.log("ssh", "abandoned dial to \(host) ended after \(elapsed)")
+          throw CancellationError()
+        }
         DiagnosticsStore.log("ssh", "\(host) failed after \(elapsed): \(String(describing: error))", level: .warning)
-        DiagnosticsStore.event(
-          "connect", outcome: .failed, duration: elapsed, message: String(describing: error), attributes: ["host": host])
+        dialer.record(
+          "connect", outcome: .failed, duration: elapsed, message: String(describing: error),
+          attributes: connectAttributes(host: host, elapsed: elapsed))
         guard shouldTryNextHost(after: error) else { throw error }
         primaryError = primaryError ?? error
       }
@@ -134,7 +194,7 @@ actor RemoteConnection {
       ),
       hostKeyValidator: .custom(PinningHostKeyValidator(pinKey: config.pinKey(for: host))),
       reconnect: .never,
-      connectTimeout: .seconds(10)
+      connectTimeout: .seconds(connectTimeout.components.seconds)
     )
   }
 

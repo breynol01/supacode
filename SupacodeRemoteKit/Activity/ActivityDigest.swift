@@ -120,6 +120,10 @@ public struct ActivityDigest: Equatable, Sendable {
   public static let heartbeatGap: TimeInterval = 30 * 60
   public static let heartbeatEvent = "heartbeat"
 
+  /// Set to "true" on a timed event whose duration includes time the app spent
+  /// suspended, so it stays out of the latency percentiles (#116).
+  public static let spannedBackgroundAttribute = "spanned_background"
+
   /// Events that repeat by design, so they never count as a storm.
   public static let stormExempt: Set<String> = [
     ActivityEvent.logEvent, "app_launched", "connect", heartbeatEvent, "cli_query_slow", "cli_query_abandoned",
@@ -278,7 +282,9 @@ public struct ActivityDigest: Equatable, Sendable {
     func durations(_ events: [ActivityEvent]) -> [String: [Int]] {
       var result: [String: [Int]] = [:]
       for event in events {
-        guard let duration = event.durationMs, event.outcome != .failed else { continue }
+        guard let duration = event.durationMs, event.outcome != .failed,
+          event.attributes[spannedBackgroundAttribute] != "true"
+        else { continue }
         result[event.event, default: []].append(duration)
       }
       return result.mapValues { $0.sorted() }
