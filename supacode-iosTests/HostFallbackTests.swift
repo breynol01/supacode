@@ -47,6 +47,20 @@ struct HostFallbackTests {
     #expect(!RemoteConnection.shouldTryNextHost(after: CancellationError()))
   }
 
+  @Test func aDialMayLastUntilEveryAddressTimedOut() {
+    #expect(RemoteConnection.dialStaleAfter(Self.host("mac.example.ts.net")) == .seconds(22))
+    #expect(RemoteConnection.dialStaleAfter(Self.host("mac.example.ts.net", fallback: "mac.local")) == .seconds(42))
+  }
+
+  @Test func connectTimesPastTheTimeoutAreTaggedAsSpanningTheBackground() {
+    #expect(RemoteConnection.connectAttributes(host: "mac.local", elapsed: .milliseconds(241)) == ["host": "mac.local"])
+    // TCP connect and login can each run to their own 10 s in the foreground.
+    #expect(RemoteConnection.connectAttributes(host: "mac.local", elapsed: .seconds(19)) == ["host": "mac.local"])
+    #expect(
+      RemoteConnection.connectAttributes(host: "mac.local", elapsed: .seconds(44.5))
+        == ["host": "mac.local", ActivityDigest.spannedBackgroundAttribute: "true"])
+  }
+
   @Test func testConnectionNamesTheAddressThatAnswered() async {
     let store = TestStore(initialState: RemoteSettingsFeature.State()) {
       RemoteSettingsFeature()
@@ -87,5 +101,146 @@ struct SingleFlightTests {
     #expect(runs.value == 1)
     // Once it finishes, the next call runs again.
     #expect(try await flight.run("mac") { 3 } == 3)
+  }
+
+  /// #116: a dial left over from before a suspension is replaced, not awaited.
+  @Test func aDialPastItsTimeoutIsCancelledAndReplaced() async throws {
+    let now = LockIsolated(ContinuousClock.now)
+    let flight = SingleFlight<String, Int>(now: { now.value })
+    let runs = LockIsolated(0)
+    let started = AsyncStream<Void>.makeStream()
+    let never = AsyncStream<Never>.makeStream()
+    let hung = Task {
+      try await flight.run("mac", staleAfter: .seconds(22)) {
+        runs.withValue { $0 += 1 }
+        started.continuation.yield()
+        for await _ in never.stream {}
+        try Task.checkCancellation()
+        return 1
+      }
+    }
+    for await _ in started.stream { break }
+    now.withValue { $0 = $0.advanced(by: .seconds(3_374)) }
+    let fresh = try await flight.run("mac", staleAfter: .seconds(22)) {
+      runs.withValue { $0 += 1 }
+      return 2
+    }
+    #expect(fresh == 2)
+    #expect(runs.value == 2)
+    await #expect(throws: CancellationError.self) { try await hung.value }
+    never.continuation.finish()
+  }
+}
+
+/// #116: the address loop with a fake dialer standing in for SSH.
+@MainActor
+struct AbandonedDialTests {
+  struct SocketNotConnected: Error {}
+
+  /// A dial that ignores cancellation until released, as one does while iOS
+  /// holds the app suspended.
+  nonisolated final class FakeDialer: Sendable {
+    let now = LockIsolated(ContinuousClock.now)
+    let dialed = LockIsolated<[String]>([])
+    let closed = LockIsolated<[String]>([])
+    let events = LockIsolated<[ActivityEvent]>([])
+    let hangFirstDial: Bool
+    let hungOutcome = LockIsolated<Result<String, any Error>>(.failure(SocketNotConnected()))
+    let hung = AsyncStream<Void>.makeStream()
+    let release = AsyncStream<Void>.makeStream()
+
+    init(hangFirstDial: Bool = true) {
+      self.hangFirstDial = hangFirstDial
+    }
+
+    var dialer: RemoteConnection.Dialer<String> {
+      RemoteConnection.Dialer(
+        dial: { host in
+          let isFirst = self.dialed.withValue {
+            $0.append(host)
+            return $0.count == 1
+          }
+          guard self.hangFirstDial, isFirst else { return "fresh client on \(host)" }
+          self.hung.continuation.yield()
+          await Task { for await _ in self.release.stream { break } }.value
+          return try self.hungOutcome.value.get()
+        },
+        close: { client in self.closed.withValue { $0.append(client) } },
+        now: { self.now.value },
+        record: ActivityRecorder { event in self.events.withValue { $0.append(event) } }
+      )
+    }
+
+    func connect(on flight: SingleFlight<String, String>) async throws -> String {
+      let dialer = self.dialer
+      return try await flight.run("mac", staleAfter: .seconds(42)) {
+        try await RemoteConnection.connect(hosts: ["mac.example.ts.net", "mac.local"], using: dialer).client
+      }
+    }
+
+    /// Starts a dial, backgrounds the app under it (`disconnect()` cancels the
+    /// flight), and comes back 56 minutes later to dial again.
+    func dialAcrossASuspension() async throws -> (stale: Task<String, any Error>, fresh: String) {
+      let flight = SingleFlight<String, String>(now: { self.now.value })
+      let stale = Task { try await self.connect(on: flight) }
+      for await _ in hung.stream { break }
+      await flight.cancel()
+      now.withValue { $0 = $0.advanced(by: .seconds(3_374)) }
+      let fresh = try await connect(on: flight)
+      return (stale, fresh)
+    }
+  }
+
+  @Test func aDialPendingAcrossTheBackgroundIsReplacedAndItsLateErrorIsDropped() async throws {
+    let fake = FakeDialer()
+    let (stale, fresh) = try await fake.dialAcrossASuspension()
+    #expect(fresh == "fresh client on mac.example.ts.net")
+
+    fake.release.continuation.yield()
+    await #expect(throws: CancellationError.self) { try await stale.value }
+    // One replacement dial, and the stale dial's errno 57 didn't fall back.
+    #expect(fake.dialed.value == ["mac.example.ts.net", "mac.example.ts.net"])
+    #expect(fake.events.value.map(\.event) == ["connect"])
+    #expect(fake.events.value.allSatisfy { $0.outcome == .ok && ($0.durationMs ?? 0) < 10_000 })
+    #expect(fake.closed.value.isEmpty)
+  }
+
+  @Test func aClientThatArrivesAfterItsDialWasAbandonedIsClosed() async throws {
+    let fake = FakeDialer()
+    fake.hungOutcome.setValue(.success("stale client"))
+    let (stale, fresh) = try await fake.dialAcrossASuspension()
+    #expect(fresh == "fresh client on mac.example.ts.net")
+
+    fake.release.continuation.yield()
+    await #expect(throws: CancellationError.self) { try await stale.value }
+    #expect(fake.closed.value == ["stale client"])
+    #expect(fake.events.value.count == 1)
+    #expect(fake.events.value.allSatisfy { ($0.durationMs ?? 0) < 10_000 })
+  }
+
+  @Test func aDialStillInFlightPastEveryTimeoutIsReplacedWhenJoined() async throws {
+    let fake = FakeDialer()
+    let flight = SingleFlight<String, String>(now: { fake.now.value })
+    let stale = Task { try await fake.connect(on: flight) }
+    for await _ in fake.hung.stream { break }
+    fake.now.withValue { $0 = $0.advanced(by: .seconds(5_543)) }
+    #expect(try await fake.connect(on: flight) == "fresh client on mac.example.ts.net")
+
+    fake.release.continuation.yield()
+    await #expect(throws: CancellationError.self) { try await stale.value }
+    #expect(fake.dialed.value == ["mac.example.ts.net", "mac.example.ts.net"])
+    #expect(fake.events.value.count == 1)
+    #expect(fake.events.value.allSatisfy { $0.attributes[ActivityDigest.spannedBackgroundAttribute] == nil })
+  }
+
+  @Test func aLiveDialThatFailsStillFallsBack() async throws {
+    let fake = FakeDialer()
+    let stale = Task {
+      try await RemoteConnection.connect(hosts: ["mac.example.ts.net", "mac.local"], using: fake.dialer)
+    }
+    for await _ in fake.hung.stream { break }
+    fake.release.continuation.yield()
+    #expect(try await stale.value.host == "mac.local")
+    #expect(fake.events.value.map(\.outcome) == [.failed, .ok])
   }
 }

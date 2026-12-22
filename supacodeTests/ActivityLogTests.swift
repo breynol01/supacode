@@ -171,6 +171,17 @@ struct ActivityDigestTests {
     #expect(digest.slow.first?.p95Ms == 2_000)
   }
 
+  @Test func timesThatSpannedTheBackgroundStayOutOfSlow() {
+    let today = [240, 250, 260].enumerated().map {
+      Self.event("connect", Self.at(Double($0.offset + 1)), durationMs: $0.element)
+    }
+    let suspended = ActivityEvent(
+      timestamp: Self.at(4), source: "mac", event: "connect", durationMs: 3_374_150,
+      attributes: [ActivityDigest.spannedBackgroundAttribute: "true"])
+    let digest = ActivityDigest(events: today + [suspended], reports: [], window: Self.window)
+    #expect(digest.slow.isEmpty)
+  }
+
   @Test func listsReportsInTheWindowAndQuietFeatures() {
     let reports = [
       ActivityDigest.Report(source: "iPhone-1", name: "unclean-exit-2026-12-16T080000Z-AB12.txt", modified: Self.at(4)),
