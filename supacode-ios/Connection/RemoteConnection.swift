@@ -36,38 +36,36 @@ enum RemoteConnectionError: LocalizedError, Equatable {
 actor RemoteConnection {
   static let shared = RemoteConnection()
 
-  private var client: SSHClient?
-  private var connectedConfig: HostConfig?
-  /// The address the live connection used (primary or fallback).
-  private(set) var connectedHost: String?
-
   /// Concurrent callers share one dial (#34): two dials at once used to
   /// replace each other's client and fail the command running on the first.
-  private let dials = SingleFlight<HostConfig, Connected>()
+  /// The dialed client is stored before the dial counts as finished, so a
+  /// caller arriving just then reuses it instead of dialing again (#115).
+  private let connection = SharedConnection<HostConfig, Connected>()
 
   private struct Connected: Sendable {
     let client: SSHClient
     let host: String
   }
 
+  /// The address the live connection used (primary or fallback).
+  var connectedHost: String? {
+    get async { await connection.current?.host }
+  }
+
   /// Returns a live client for `config`, dialing if needed.
   func client(for config: HostConfig) async throws -> SSHClient {
     guard config.isComplete else { throw RemoteConnectionError.notConfigured }
-    if let client, client.isConnected, connectedConfig == config {
-      return client
+    return try await connection.value(for: config, isLive: { $0.client.isConnected }) { stale in
+      try? await stale?.client.close()
+      let connected = try await Self.connect(config)
+      if Task.isCancelled {
+        // `disconnect()` gave up on this dial: don't leave its session open.
+        try? await connected.client.close()
+        throw CancellationError()
+      }
+      return connected
     }
-    let stale = client
-    client = nil
-    connectedConfig = nil
-    connectedHost = nil
-    let connected = try await dials.run(config) {
-      try? await stale?.close()
-      return try await Self.connect(config)
-    }
-    client = connected.client
-    connectedConfig = config
-    connectedHost = connected.host
-    return connected.client
+    .client
   }
 
   /// Fork (activity log): the leading words of a command line, up to the
@@ -179,12 +177,27 @@ actor RemoteConnection {
     return output.stdout
   }
 
-  private struct ExecOutput: Sendable {
+  struct ExecOutput: Sendable {
     var stdout = Data()
     var stderr = Data()
     var exitCode: Int?
     /// The read stopped because the task was cancelled (deadline or caller).
     var cancelled = false
+    /// The inbound stream ran to its end (with or without an exit status), so
+    /// nothing more was coming on this channel.
+    var inboundEnded = false
+  }
+
+  /// What `withExec` throws when sshd closed the channel before it did.
+  static let channelAlreadyClosed: any Error = ChannelError.alreadyClosed
+
+  /// Whether `error`, thrown while closing an exec channel, still leaves
+  /// `output` complete: sshd closed the channel first, after the inbound
+  /// stream ended. That holds with no output at all (a fast command) and with
+  /// an exit status, which `run` then reports as the command's failure (#115).
+  static func execCompleted(_ output: ExecOutput, despite error: any Error) -> Bool {
+    guard case ChannelError.alreadyClosed = error else { return false }
+    return output.inboundEnded
   }
 
   /// One exec channel. `withExec` closes the channel when the body returns,
@@ -194,18 +207,26 @@ actor RemoteConnection {
   /// it is not a failure.
   private static func exec(_ command: String, on client: SSHClient) async throws -> ExecOutput {
     var output = ExecOutput()
-    var finishedReading = false
     do {
-      try await runExec(command, on: client, into: &output, finishedReading: &finishedReading)
-    } catch ChannelError.alreadyClosed where finishedReading {
+      try await runExec(command, on: client, into: &output)
+    } catch let error where execCompleted(output, despite: error) {
       // The command's own close beat ours; see above.
+    } catch {
+      if RemoteFailure(error) == .channelFailed {
+        // Tells "the command failed fast" from "the channel dropped" (#115).
+        let exit = output.exitCode.map(String.init) ?? "none"
+        DiagnosticsStore.log(
+          "ssh",
+          "channel failed: \(commandSummary(command)) (exit \(exit), stdout \(output.stdout.count) B, "
+            + "stderr \(output.stderr.count) B, inbound ended: \(output.inboundEnded))",
+          level: .warning)
+      }
+      throw error
     }
     return output
   }
 
-  private static func runExec(
-    _ command: String, on client: SSHClient, into output: inout ExecOutput, finishedReading: inout Bool
-  ) async throws {
+  private static func runExec(_ command: String, on client: SSHClient, into output: inout ExecOutput) async throws {
     try await client.withExec(command) { inbound, _ in
       do {
         for try await chunk in inbound {
@@ -217,8 +238,8 @@ actor RemoteConnection {
       } catch let error as SSHClient.CommandFailed {
         output.exitCode = error.exitCode
       }
+      output.inboundEnded = true
       output.cancelled = Task.isCancelled
-      finishedReading = true
     }
   }
 
@@ -249,10 +270,6 @@ actor RemoteConnection {
   }
 
   func disconnect() async {
-    await dials.cancel()
-    try? await client?.close()
-    client = nil
-    connectedConfig = nil
-    connectedHost = nil
+    try? await connection.drop()?.client.close()
   }
 }

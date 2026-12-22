@@ -295,8 +295,17 @@ struct RemoteAppFeature {
       case .snapshotResponse(.failure(let error)):
         state.snapshotInFlight = false
         let failure = RemoteFailure(error)
+        let isFirstOfLaunch = state.snapshot == nil && state.consecutiveSnapshotFailures == 0
         state.consecutiveSnapshotFailures += 1
         state.pollTicksToSkip = Self.backoffTicks(afterFailures: state.consecutiveSnapshotFailures)
+        if failure == .channelFailed, isFirstOfLaunch {
+          // The first exec on a fresh session can lose its channel (#115): ask
+          // again now, once. A second failure backs off like any other.
+          DiagnosticsStore.log(
+            "app", "first snapshot failed (\(failure.kind)), retrying now: \(String(reflecting: error))",
+            level: .warning)
+          return .send(.refresh)
+        }
         if state.lastFailure != failure {
           // `String(reflecting:)`: NIOSSH's errors are structs whose
           // `localizedDescription` is only "NIOSSHError error 1".
