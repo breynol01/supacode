@@ -200,3 +200,8 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - The "+" is a `Menu` with a `primaryAction`. A `.contextMenu` on the List section-header button never opened under XCUITest.
 - Lesson: `sync.sh --rebuild` without `--target` syncs to the newest upstream tag. On 2026-12-14 that started a v0.11.11 sync, which conflicted in `fork/link-routing`. For a feature-only rebuild, pass `--target <current base tag>`.
 - QA passed on the iPhone (https://github.com/breynol01/supacode/issues/56#issuecomment-7709656245).
+
+## 2026-12-22: long main-thread stalls always carry a sample, issue #114
+
+- Five stalls of 7–19 s on Dec 18 were blocked in WindowServer surface allocation (`RB::SharedSurfaceGroup::add_subsurface`), with no Supacode frame on the stack; only the first had a sample. The watchdog now samples any stall that started unsampled and passes 10 s, outside the one-per-10-min limit (`main_thread_stall_sampled`, which the digest attaches to the open stall).
+- Not changed, on purpose: the animated views (ping dots, shimmer, badges) and `ghostty_surface_free` on the main queue. The trigger is unconfirmed, `ShimmerHost` already animates in Core Animation, and the free was moved off the reducer turn but kept on main by upstream. Change them only after a reproduction (iOS UI tests looping in a simulator, Mac app visible with active agents) shows which one it is.
