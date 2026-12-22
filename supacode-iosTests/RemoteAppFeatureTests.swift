@@ -135,6 +135,70 @@ struct RemoteAppFeatureTests {
     #expect(RemoteAppFeature.backoffTicks(afterFailures: 9) == 9)
   }
 
+  /// #115: the first snapshot of a launch lost its channel right after connect.
+  @Test func firstSnapshotChannelFailureRetriesOnceImmediately() async {
+    let snapshots = LockIsolated(0)
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.snapshot = { _ in
+        let attempt = snapshots.withValue {
+          $0 += 1
+          return $0
+        }
+        if attempt == 1 { throw RemoteConnection.channelAlreadyClosed }
+        return Self.snapshot()
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    await store.send(.refresh)
+    await store.receive(\.snapshotResponse.failure) {
+      $0.consecutiveSnapshotFailures = 1
+      $0.pollTicksToSkip = 0
+      // Not shown as a failure: the retry is already on its way.
+      $0.connection = .connecting
+      $0.lastFailure = nil
+    }
+    await store.receive(\.refresh)
+    await store.receive(\.snapshotResponse.success) {
+      $0.connection = .connected
+      $0.consecutiveSnapshotFailures = 0
+      $0.pollTicksToSkip = 0
+    }
+    #expect(snapshots.value == 2)
+  }
+
+  @Test func repeatedChannelFailureBacksOff() async {
+    let snapshots = LockIsolated(0)
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.snapshot = { _ in
+        snapshots.withValue { $0 += 1 }
+        throw RemoteConnection.channelAlreadyClosed
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    await store.send(.refresh)
+    await store.receive(\.snapshotResponse.failure)
+    await store.receive(\.refresh)
+    await store.receive(\.snapshotResponse.failure) {
+      $0.consecutiveSnapshotFailures = 2
+      $0.pollTicksToSkip = 1
+      $0.lastFailure = .channelFailed
+      $0.connection = .failed(RemoteFailure.channelFailed.message)
+    }
+    // No third attempt until the poll comes round: one tick is skipped first.
+    await store.send(.pollTick) {
+      $0.pollTicksToSkip = 0
+    }
+    #expect(snapshots.value == 2)
+  }
+
   @Test func pollTickNeverStacksOnAnInFlightSnapshot() async {
     var state = RemoteAppFeature.State()
     state.$host.withLock { $0 = Self.host }
@@ -238,6 +302,7 @@ struct RemoteAppFeatureTests {
       Issue.record("auth rejection should classify as sshRejected")
     }
     #expect(RemoteFailure(URLError(.timedOut)) == .networkUnreachable)
+    #expect(RemoteFailure(RemoteConnection.channelAlreadyClosed) == .channelFailed)
     #expect(RemoteFailure.macAppNotAnswering.reachedMac)
     #expect(!RemoteFailure.networkUnreachable.reachedMac)
   }

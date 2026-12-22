@@ -37,3 +37,66 @@ actor SingleFlight<Key: Equatable & Sendable, Value: Sendable> {
     inFlight = nil
   }
 }
+
+/// The one live connection, dialed through a `SingleFlight`. The dialed value
+/// is stored inside the flight, before it counts as finished: storing it after
+/// left a gap in which a caller that arrived just as the flight ended found
+/// neither a connection nor a dial to join, and dialed a second time (#115).
+actor SharedConnection<Key: Equatable & Sendable, Value: Sendable> {
+  private var live: (key: Key, value: Value)?
+  /// Replaced by `drop()`, so a dropped dial can't store its late value and a
+  /// caller arriving during the drop starts a dial the drop doesn't cancel.
+  private var dials = SingleFlight<Key, Value>()
+
+  var current: Value? { live?.value }
+
+  func liveValue(for key: Key, isLive: @Sendable (Value) -> Bool) -> Value? {
+    guard let live, live.key == key, isLive(live.value) else { return nil }
+    return live.value
+  }
+
+  /// Returns the live value for `key`, or dials one after closing the value it
+  /// replaces (dead, or for another key). A dial older than `staleAfter` is
+  /// replaced instead of joined (#116). `close` also gets a value whose dial
+  /// was abandoned before it finished.
+  func value(
+    for key: Key,
+    staleAfter: Duration? = nil,
+    isLive: @Sendable (Value) -> Bool,
+    close: @escaping @Sendable (Value) async -> Void = { _ in },
+    dial: @escaping @Sendable () async throws -> Value
+  ) async throws -> Value {
+    if let value = liveValue(for: key, isLive: isLive) { return value }
+    let stale = live?.value
+    live = nil
+    let flight = dials
+    return try await flight.run(key, staleAfter: staleAfter) {
+      if let stale { await close(stale) }
+      let value = try await dial()
+      guard await self.store(value, for: key, from: flight) else {
+        await close(value)
+        throw CancellationError()
+      }
+      return value
+    }
+  }
+
+  /// False when the dial was cancelled (dropped or replaced) meanwhile.
+  private func store(_ value: Value, for key: Key, from flight: SingleFlight<Key, Value>) -> Bool {
+    guard !Task.isCancelled, flight === dials else { return false }
+    live = (key, value)
+    return true
+  }
+
+  /// Forgets and closes the connection, and any dial under way. What to close
+  /// is taken before the first suspension: iOS can suspend the app right here,
+  /// and finishing after resume used to close the next connection (#115).
+  func drop(close: @Sendable (Value) async -> Void = { _ in }) async {
+    let dropped = live?.value
+    let abandoned = dials
+    live = nil
+    dials = SingleFlight()
+    await abandoned.cancel()
+    if let dropped { await close(dropped) }
+  }
+}
