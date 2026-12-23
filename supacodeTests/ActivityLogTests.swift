@@ -119,6 +119,54 @@ struct ActivityDigestTests {
     #expect(ActivityDigest.id(of: "abc").count == 8)
   }
 
+  @Test func pointersCollapseIntoOneSignature() {
+    let first = ActivityEvent.log(
+      .warning, category: "View", message: "released <NSView: 0x707b44bd0> twice", source: "mac",
+      timestamp: Self.at(2))
+    let second = ActivityEvent.log(
+      .warning, category: "View", message: "released <NSView: 0x7FAB01c2e> twice", source: "mac",
+      timestamp: Self.at(1))
+    #expect(ActivityDigest.signature(of: first) == "[View] released <NSView: <ptr>> twice")
+    #expect(ActivityDigest.signature(of: first) == ActivityDigest.signature(of: second))
+  }
+
+  @Test func nsErrorsThatDifferOnlyInPointersAreOneProblem() {
+    let prefix =
+      "Unable to read repository settings for /Users/me/repo: Error Domain=NSCocoaErrorDomain Code=260 "
+      + "\"The file doesn’t exist.\" UserInfo={NSFilePath=/Users/me/repo/supacode.json, NSUnderlyingError="
+    let suffix = " {Error Domain=NSPOSIXErrorDomain Code=2 \"No such file or directory\"}}"
+    let first = ActivityEvent.log(
+      .warning, category: "Settings", message: prefix + "0x707b44bd0" + suffix, source: "mac", timestamp: Self.at(2))
+    let second = ActivityEvent.log(
+      .warning, category: "Settings", message: prefix + "0x7FAB01c2e" + suffix, source: "mac", timestamp: Self.at(1))
+    let signature = ActivityDigest.signature(of: first)
+
+    #expect(
+      signature
+        == "[Settings] Unable to read repository settings for <path>: "
+        + "Error Domain=NSCocoaErrorDomain Code=260 \"…\" <userinfo>")
+    #expect(signature == ActivityDigest.signature(of: second))
+    #expect(ActivityDigest.id(of: signature) == ActivityDigest.id(of: ActivityDigest.signature(of: second)))
+
+    let digest = ActivityDigest(events: [first, second], reports: [], window: Self.window)
+    #expect(digest.problems.count == 1)
+    #expect(digest.problems.first?.count == 2)
+  }
+
+  @Test func userInfoCutOffByTheMessageCapKeepsTheSignature() {
+    let prefix = "Unable to read: Error Domain=NSCocoaErrorDomain Code=260 \"Missing.\" UserInfo={NSFilePath="
+    let whole = ActivityEvent.log(
+      .warning, category: "Settings", message: prefix + "/x, NSUnderlyingError=0x707b44bd0 {Error Code=2}}",
+      source: "mac")
+    let capped = ActivityEvent.log(
+      .warning, category: "Settings",
+      message: prefix + "/" + String(repeating: "a", count: ActivityEvent.maxMessageLength) + ", NSDebug=0xab1",
+      source: "mac")
+    #expect(capped.message?.hasSuffix("…") == true)
+    #expect(ActivityDigest.signature(of: whole) == ActivityDigest.signature(of: capped))
+    #expect(ActivityDigest.signature(of: whole).hasSuffix("Code=260 \"…\" <userinfo>"))
+  }
+
   @Test func newProblemsComeFirstAndKnownOnesAreNotNew() {
     let old = ActivityEvent.log(.error, category: "Git", message: "fetch failed", source: "mac", timestamp: Self.at(30))
     let again = ActivityEvent.log(

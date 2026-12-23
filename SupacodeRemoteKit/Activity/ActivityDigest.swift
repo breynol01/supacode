@@ -211,16 +211,46 @@ public struct ActivityDigest: Equatable, Sendable {
     return detail.isEmpty ? head : "\(head) \(detail)"
   }
 
-  /// Masks UUIDs, long hex, paths, quoted text and numbers.
+  /// Masks pointers, `NSError` `UserInfo` blocks, UUIDs, long hex, paths, quoted text and numbers.
+  /// An error's `Code=` survives, so the signature keys on the error kind.
   public static func mask(_ text: String) -> String {
     var masked = text
+    masked.replace(/0x[0-9A-Fa-f]+/, with: "<ptr>")
+    masked = collapseUserInfo(masked)
     masked.replace(/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/, with: "<id>")
     masked.replace(/(~|\/)[^\s'":,)]+/, with: "<path>")
     masked.replace(/"[^"]*"/, with: "\"…\"")
     masked.replace(/'[^']*'/, with: "'…'")
     masked.replace(/\b[0-9a-f]{7,}\b/, with: "<hex>")
-    masked.replace(/\d+(\.\d+)?/, with: "<n>")
+    masked.replace(/(Code=-?)?\d+(\.\d+)?/) { match in match.output.1 == nil ? "<n>" : String(match.output.0) }
     return masked
+  }
+
+  /// Replaces each `UserInfo={…}` with `<userinfo>`. Braces nest, and a block cut off by the
+  /// message cap has no closing brace, so it runs to the end.
+  private static func collapseUserInfo(_ text: String) -> String {
+    var result = ""
+    var rest = text[...]
+    while let open = rest.firstRange(of: "UserInfo={") {
+      result += rest[..<open.lowerBound]
+      result += "<userinfo>"
+      var depth = 0
+      var end = rest.endIndex
+      for index in rest[open.lowerBound...].indices {
+        if rest[index] == "{" {
+          depth += 1
+        } else if rest[index] == "}" {
+          depth -= 1
+          if depth == 0 {
+            end = rest.index(after: index)
+            break
+          }
+        }
+      }
+      rest = rest[end...]
+    }
+    result += rest
+    return result
   }
 
   /// FNV-1a, 32 bits: stable across runs and platforms, unlike `hashValue`.
