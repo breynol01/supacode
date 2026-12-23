@@ -621,7 +621,8 @@ extension RepositoriesFeature.Action {
 
     // Palette items rebuild on demand; no row-derived cache reads the forge.
     // Teardown clears rows via per-row dispatches that declare their own.
-    case .repositoryForgeResolved, .forgeIntegrationDisabled:
+    case .repositoryForgeResolved, .forgeIntegrationDisabled,
+      .repositoryPullRequestRefreshPreflightResolved:
       return []
 
     // Selection changes refresh both selection-derived caches.
