@@ -135,6 +135,61 @@ struct RepositorySettingsKeyTests {
     #expect(!RepositoryLocalSettingsStorage.isMissingFile(CocoaError(.fileReadNoPermission)))
   }
 
+  /// A file error's description embeds the underlying error's pointer, so two
+  /// occurrences of the same failure never compare equal on it.
+  @Test func failureLogDedupesErrorsDifferingOnlyInUnderlyingErrorPointer() {
+    func unreadable(posixCode: Int = 1) -> NSError {
+      NSError(
+        domain: NSCocoaErrorDomain,
+        code: NSFileReadUnknownError,
+        userInfo: [
+          NSFilePathKey: "/tmp/repo/supacode.json",
+          NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: posixCode),
+        ]
+      )
+    }
+    let log = RepositorySettingsFailureLog()
+
+    #expect(log.shouldReport(unreadable(), .read, for: "/tmp/repo"))
+    #expect(!log.shouldReport(unreadable(), .read, for: "/tmp/repo"))
+    #expect(log.shouldReport(unreadable(posixCode: 60), .read, for: "/tmp/repo"))
+    #expect(
+      RepositorySettingsFailureLog.reason(for: unreadable())
+        == "NSCocoaErrorDomain Code=256 (underlying NSPOSIXErrorDomain Code=1)"
+    )
+  }
+
+  /// Only a file that could not be read backs a repository off. One that read but did
+  /// not decode is a broken file in a reachable folder.
+  @Test(.dependencies) func readCurrentSettingsFlagsOnlyAnUnreadableLocalFile() throws {
+    let rootURL = URL(fileURLWithPath: "/tmp/repo-read-outcome")
+    let corruptStorage = RepositoryLocalSettingsTestStorage()
+    try corruptStorage.save(
+      Data(#"{ "setupScript": "echo local",, }"#.utf8),
+      at: SupacodePaths.repositorySettingsURL(for: rootURL)
+    )
+
+    let corrupt = withDependencies {
+      $0.settingsFileStorage = SettingsTestStorage().storage
+      $0.repositoryLocalSettingsStorage = corruptStorage.storage
+    } operation: {
+      RepositorySettingsKey(rootURL: rootURL, host: nil).readCurrentSettings()
+    }
+    let unreadable = withDependencies {
+      $0.settingsFileStorage = SettingsTestStorage().storage
+      $0.repositoryLocalSettingsStorage = RepositoryLocalSettingsStorage(
+        load: { _ in throw CocoaError(.fileReadNoPermission) },
+        save: { _, _ in }
+      )
+    } operation: {
+      RepositorySettingsKey(rootURL: rootURL, host: nil).readCurrentSettings()
+    }
+
+    #expect(!corrupt.isLocalFileUnreadable)
+    #expect(corrupt.settings == RepositorySettings.default)
+    #expect(unreadable.isLocalFileUnreadable)
+  }
+
   /// An undecodable `supacode.json` (merge markers, a stray comma) must survive a
   /// save. `load` falls back to the global settings, so encoding those defaults over
   /// the file would replace the user's scripts with the values its own failed decode

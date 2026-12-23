@@ -103,6 +103,8 @@ nonisolated struct GitClientDependency: Sendable {
   var remoteNames: @Sendable (_ repoRoot: URL) async throws -> [String]
   var fetchRemote: @Sendable (_ remote: String, _ repoRoot: URL) async throws -> Void
   var remoteInfo: @Sendable (_ repositoryRoot: URL) async -> GithubRemoteInfo?
+  /// Whether git exits 128 on the repository root, i.e. cannot open it at all.
+  var isRepositoryUnreadable: @Sendable (_ repositoryRoot: URL) async -> Bool
   /// Forge-blind first remote (origin preferred): host, port, namespace path.
   var gitRemote: @Sendable (_ repositoryRoot: URL) async -> GitRemote?
   var setUpstreamBranch: @Sendable (_ branch: String, _ upstream: String, _ repoRoot: URL) async throws -> Void
@@ -298,6 +300,7 @@ nonisolated extension GitClientDependency: DependencyKey {
       remoteInfo: { repositoryRoot in
         await GitClient(shell: shell).remoteInfo(for: repositoryRoot)
       },
+      isRepositoryUnreadable: { await GitClient(shell: shell).isRepositoryUnreadable($0) },
       gitRemote: { repositoryRoot in
         await GitClient(shell: shell).remote(for: repositoryRoot)
       },
@@ -334,6 +337,8 @@ nonisolated extension GitClientDependency: DependencyKey {
     // No git status probe by default: fixtures with fake `/tmp/...` paths get a
     // no-op (nil) so the reducer never decorates. Status tests override this.
     value.fileStatus = { _ in nil }
+    // Fixtures use fake `/tmp/...` roots, where a real `git rev-parse` exits 128.
+    value.isRepositoryUnreadable = { _ in false }
     // `liveValue` shells out to real `git clone`; a no-op default keeps an
     // unstubbed test from cloning over the network. Clone tests override this.
     value.cloneStream = { _, _, _, _ in

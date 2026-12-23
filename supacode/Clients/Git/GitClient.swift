@@ -1337,6 +1337,20 @@ struct GitClient {
     return nil
   }
 
+  /// Whether git itself cannot open the repository (exit 128: unreadable folder, lost
+  /// file access). Runs the shell directly so a repository already known to be failing
+  /// does not add another `git command failed` report per probe.
+  nonisolated func isRepositoryUnreadable(_ repositoryRoot: URL) async -> Bool {
+    let env = URL(fileURLWithPath: "/usr/bin/env")
+    let path = repositoryRoot.path(percentEncoded: false)
+    do {
+      _ = try await shell.run(env, ["git", "-C", path, "rev-parse", "--git-dir"], nil)
+      return false
+    } catch {
+      return (error as? ShellClientError)?.exitCode == 128
+    }
+  }
+
   nonisolated func removeWorktree(_ worktree: Worktree, deleteBranch: Bool) async throws -> URL {
     let rootPath = worktree.repositoryRootURL.path(percentEncoded: false)
     // `gitWorktreeURL` feeds the git command, which runs over `shell` (ssh for a

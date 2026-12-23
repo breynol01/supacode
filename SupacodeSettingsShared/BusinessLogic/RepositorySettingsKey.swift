@@ -74,15 +74,25 @@ public nonisolated struct RepositorySettingsKey: SharedKey {
   /// so nothing ever re-loads it: read through the cache and a `supacode.json` edited
   /// out of band stays invisible for the lifetime of that terminal.
   public func currentSettings(initialValue: RepositorySettings? = nil) -> RepositorySettings {
+    readCurrentSettings(initialValue: initialValue).settings
+  }
+
+  /// `currentSettings`, plus whether the local `supacode.json` could not be read at all,
+  /// so a periodic caller can back off a repository whose folder went unreadable.
+  public func readCurrentSettings(initialValue: RepositorySettings? = nil) -> RepositorySettingsRead {
+    var isLocalFileUnreadable = false
     switch loadLocalSettings() {
     case .success(let settings):
       RepositorySettingsFailureLog.shared.clear(repositoryID)
-      return settings
+      return RepositorySettingsRead(settings: settings, isLocalFileUnreadable: false)
     case .failure(let error):
+      // A file that read but did not decode is a broken file, not an unreadable folder.
+      isLocalFileUnreadable = !(error is DecodingError)
       if RepositorySettingsFailureLog.shared.shouldReport(error, .read, for: repositoryID) {
         let path = SupacodePaths.repositorySettingsURL(for: rootURL).path(percentEncoded: false)
+        let reason = RepositorySettingsFailureLog.reason(for: error)
         SupaLogger("Settings").warning(
-          "Unable to read repository settings at \(path): \(error); falling back to global settings."
+          "Unable to read repository settings at \(path): \(reason); falling back to global settings."
         )
       }
     case nil:
@@ -95,7 +105,10 @@ public nonisolated struct RepositorySettingsKey: SharedKey {
     // reader that observes `settingsFile` then re-renders, re-loads, and loops.
     // `save` still creates the entry on the first real change.
     @Shared(.settingsFile) var settingsFile: SettingsFile
-    return settingsFile.repositories[repositoryID] ?? initialValue ?? .default
+    return RepositorySettingsRead(
+      settings: settingsFile.repositories[repositoryID] ?? initialValue ?? .default,
+      isLocalFileUnreadable: isLocalFileUnreadable
+    )
   }
 
   public func load(
@@ -158,6 +171,15 @@ public nonisolated struct RepositorySettingsKey: SharedKey {
     continuation.resume()
   }
 }
+
+/// A repository's resolved settings and how the local read went.
+public nonisolated struct RepositorySettingsRead: Sendable {
+  public let settings: RepositorySettings
+  /// The local `supacode.json` exists as far as anyone can tell but could not be read
+  /// (permissions, a stalled mount). False for a missing or undecodable file.
+  public let isLocalFileUnreadable: Bool
+}
+
 /// Remembers which repository's `supacode.json` last failed, and why.
 ///
 /// Every repository is re-read on the periodic refresh, on activation, and on every
@@ -180,13 +202,32 @@ nonisolated final class RepositorySettingsFailureLog: @unchecked Sendable {
   /// Whether this failure is worth logging, meaning it is not the one already reported
   /// for that repository and operation.
   func shouldReport(_ error: any Error, _ operation: Operation, for repositoryID: String) -> Bool {
-    let reason = String(describing: error)
+    let reason = Self.reason(for: error)
     lock.lock()
     defer { lock.unlock() }
     let key = "\(operation.rawValue):\(repositoryID)"
     guard reasonByKey[key] != reason else { return false }
     reasonByKey[key] = reason
     return true
+  }
+
+  /// A failure's stable identity: domain and code, plus the underlying error's.
+  ///
+  /// Never the error's `description`. For a file error that string embeds the
+  /// `NSUnderlyingError` pointer, so it differs on every failure and never dedupes, and
+  /// building it stats the path for a display name, which blocks for tens of seconds on a
+  /// folder the process can no longer reach.
+  static func reason(for error: any Error) -> String {
+    // A decoding failure carries no file URL, and its description names the bad key.
+    if error is DecodingError {
+      return String(describing: error)
+    }
+    let nsError = error as NSError
+    var reason = "\(nsError.domain) Code=\(nsError.code)"
+    if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? NSError {
+      reason += " (underlying \(underlying.domain) Code=\(underlying.code))"
+    }
+    return reason
   }
 
   /// Forgets the repository's last failure, so breaking again after a clean read is

@@ -229,6 +229,9 @@ struct RepositoriesFeature {
     /// so `pullRequestChanged.branchAtQueryTime` matches the branch the watermark armed.
     var inFlightPullRequestBranchSnapshotsByRepositoryID: [Repository.ID: [Worktree.ID: String]] = [:]
     var queuedPullRequestRefreshByRepositoryID: [Repository.ID: PendingPullRequestRefresh] = [:]
+    /// Repositories whose root went unreadable, and when their automatic pull request
+    /// refresh may next run. Cleared by the first refresh that reads the root again.
+    var unreadableRepositoryRefreshBackoffByRepositoryID: [Repository.ID: UnreadableRepositoryRefreshBackoff] = [:]
     /// Worktrees with an in-flight open-fetch; dedups repeated presses to one query.
     var inFlightPullRequestOpenFetchWorktreeIDs: Set<Worktree.ID> = []
     /// Fork (defer merged archive): merged worktrees whose archive/delete waits for
@@ -350,6 +353,24 @@ struct RepositoriesFeature {
     case available
     case unavailable
     case disabled
+  }
+
+  struct UnreadableRepositoryRefreshBackoff: Equatable {
+    var failureCount: Int
+    var retryAfter: Date
+
+    /// One minute, doubling per consecutive failure, capped at half an hour.
+    static func delay(afterFailures failureCount: Int) -> TimeInterval {
+      min(60 * pow(2, Double(max(failureCount, 1) - 1)), 1800)
+    }
+  }
+
+  /// What a pull request refresh learned from the repository's settings before it
+  /// touched git or the forge.
+  nonisolated enum PullRequestRefreshPreflight: Equatable, Sendable {
+    case rootUnreadable
+    case rootReadable
+    case forgeDisabled
   }
 
   struct PendingPullRequestRefresh: Equatable {
@@ -577,6 +598,7 @@ struct RepositoriesFeature {
     case repositoryPullRequestRefreshCompleted(Repository.ID)
     case worktreePullRequestDetailLoaded(Worktree.ID, pullRequestNumber: Int, ForgePullRequestDetail)
     case repositoryForgeResolved(Repository.ID, ForgeID)
+    case repositoryPullRequestRefreshPreflightResolved(Repository.ID, PullRequestRefreshPreflight)
     case forgeIntegrationDisabled(ForgeID)
     case repositoryPullRequestsLoaded(
       repositoryID: Repository.ID,
@@ -2792,6 +2814,32 @@ struct RepositoriesFeature {
         state.resolvedForgeByRepositoryID[repositoryID] = forgeID
         return .none
 
+      case .repositoryPullRequestRefreshPreflightResolved(let repositoryID, let preflight):
+        switch preflight {
+        case .rootUnreadable:
+          let failureCount =
+            (state.unreadableRepositoryRefreshBackoffByRepositoryID[repositoryID]?.failureCount ?? 0) + 1
+          let delay = UnreadableRepositoryRefreshBackoff.delay(afterFailures: failureCount)
+          state.unreadableRepositoryRefreshBackoffByRepositoryID[repositoryID] =
+            UnreadableRepositoryRefreshBackoff(
+              failureCount: failureCount,
+              retryAfter: now.addingTimeInterval(delay)
+            )
+          if failureCount == 1 {
+            repositoriesLogger.warning(
+              "Repository \(repositoryID) is unreadable; backing off its automatic pull request refresh."
+            )
+          }
+        case .rootReadable:
+          state.unreadableRepositoryRefreshBackoffByRepositoryID.removeValue(forKey: repositoryID)
+        case .forgeDisabled:
+          // A per-repo forge override of "none" disables forge integration for this
+          // repository; the effect clears any lingering rows right after.
+          state.unreadableRepositoryRefreshBackoffByRepositoryID.removeValue(forKey: repositoryID)
+          state.resolvedForgeByRepositoryID.removeValue(forKey: repositoryID)
+        }
+        return .none
+
       case .worktreePullRequestDetailLoaded(let worktreeID, let pullRequestNumber, let detail):
         // The detail fetch outlives worktree deletion; a missing row is a no-op.
         guard state.sidebarItems[id: worktreeID] != nil else { return .none }
@@ -3677,23 +3725,21 @@ struct RepositoriesFeature {
           guard !branches.isEmpty else {
             return .none
           }
-          // A per-repo forge override of "none" disables forge integration for
-          // this repository; clear any lingering rows instead of refreshing.
-          let repositoryForgeSettings = RepositorySettingsKey(
-            rootURL: repositoryRootURL,
-            host: state.repositories[id: repositoryID]?.host
-          ).currentSettings()
-          if repositoryForgeSettings.forgeID == ForgeResolver.noneSettingsID {
-            state.resolvedForgeByRepositoryID.removeValue(forKey: repositoryID)
-            var clearedPullRequests: [Worktree.ID: ForgePullRequest?] = [:]
-            for worktree in worktrees {
-              clearedPullRequests[worktree.id] = ForgePullRequest?.none
-            }
-            return .send(
-              .repositoryPullRequestsLoaded(
-                repositoryID: repositoryID,
-                pullRequestsByWorktreeID: clearedPullRequests
-              )
+          // An unreadable root fails every read and every git call; a manual refresh
+          // still tries, an automatic one waits out the backoff.
+          let unreadableBackoff = state.unreadableRepositoryRefreshBackoffByRepositoryID[repositoryID]
+          if trigger == .automatic, let unreadableBackoff, now < unreadableBackoff.retryAfter {
+            return .none
+          }
+          // Outside `.available` nothing refreshes, but a per-repo forge override of
+          // "none" still clears lingering rows; the read stays off the main actor.
+          let settingsPreflight: Effect<Action> = .run { send in
+            _ = await Self.resolvePullRequestRefreshSettings(
+              repositoryID: repositoryID,
+              repositoryRootURL: repositoryRootURL,
+              repositoryHost: nil,
+              worktrees: worktrees,
+              send: send
             )
           }
           switch state.githubIntegrationAvailability {
@@ -3732,7 +3778,8 @@ struct RepositoriesFeature {
                 repositoryRootURL: repositoryRootURL,
                 repositoryHost: state.repositories[id: repositoryID]?.host,
                 worktrees: worktrees,
-                branches: branches
+                branches: branches,
+                wasBackedOff: unreadableBackoff != nil
               )
             )
           case .unknown:
@@ -3742,7 +3789,7 @@ struct RepositoriesFeature {
               worktreeIDs: worktreeIDs,
               trigger: trigger,
             )
-            return .send(.refreshGithubIntegrationAvailability)
+            return .merge(settingsPreflight, .send(.refreshGithubIntegrationAvailability))
           case .checking:
             state.pendingPullRequestRefreshByRepositoryID.queuePullRequestRefresh(
               repositoryID: repositoryID,
@@ -3750,7 +3797,7 @@ struct RepositoriesFeature {
               worktreeIDs: worktreeIDs,
               trigger: trigger,
             )
-            return .none
+            return settingsPreflight
           case .unavailable:
             state.pendingPullRequestRefreshByRepositoryID.queuePullRequestRefresh(
               repositoryID: repositoryID,
@@ -3758,9 +3805,9 @@ struct RepositoriesFeature {
               worktreeIDs: worktreeIDs,
               trigger: trigger,
             )
-            return .none
+            return settingsPreflight
           case .disabled:
-            return .none
+            return settingsPreflight
           }
         }
       default:
@@ -4842,6 +4889,7 @@ struct RepositoriesFeature {
       case .refreshGithubIntegrationAvailability, .githubIntegrationAvailabilityUpdated,
         .repositoryPullRequestRefreshCompleted, .worktreeBranchNameLoaded, .worktreeLineChangesLoaded,
         .repositoryPullRequestsLoaded, .repositoryForgeResolved, .worktreePullRequestDetailLoaded,
+        .repositoryPullRequestRefreshPreflightResolved,
         .forgeIntegrationDisabled, .pullRequestAction, .setGithubIntegrationEnabled, .setMergedWorktreeAction,
         .openSelectedWorktreePullRequest, .pullRequestOpenFetchLoaded, .pullRequestOpenFetchFailed,
         .setAutoDeleteArchivedWorktreesAfterDays, .autoDeleteExpiredArchivedWorktrees, .setMoveNotifiedWorktreeToTop,
@@ -5177,28 +5225,91 @@ struct RepositoriesFeature {
     .cancellable(id: CancelID.pullRequestDetail, cancelInFlight: true)
   }
 
+  /// Reads the repository's settings for a pull request refresh and reports what stops
+  /// it: an unreadable root, or a per-repo forge override of "none" (whose lingering rows
+  /// are cleared). Returns whether the refresh may go on.
+  ///
+  /// The read is disk I/O on a path that may have gone unreachable, so this only ever
+  /// runs inside an effect, never in the reducer.
+  private nonisolated static func resolvePullRequestRefreshSettings(
+    repositoryID: Repository.ID,
+    repositoryRootURL: URL,
+    repositoryHost: RemoteHost?,
+    worktrees: [Worktree],
+    send: Send<Action>
+  ) async -> Bool {
+    let settingsRead = RepositorySettingsKey(rootURL: repositoryRootURL, host: repositoryHost)
+      .readCurrentSettings()
+    if settingsRead.isLocalFileUnreadable {
+      await send(.repositoryPullRequestRefreshPreflightResolved(repositoryID, .rootUnreadable))
+      return false
+    }
+    guard settingsRead.settings.forgeID == ForgeResolver.noneSettingsID else {
+      return true
+    }
+    var clearedPullRequests: [Worktree.ID: ForgePullRequest?] = [:]
+    for worktree in worktrees {
+      clearedPullRequests[worktree.id] = ForgePullRequest?.none
+    }
+    await send(.repositoryPullRequestRefreshPreflightResolved(repositoryID, .forgeDisabled))
+    await send(
+      .repositoryPullRequestsLoaded(
+        repositoryID: repositoryID,
+        pullRequestsByWorktreeID: clearedPullRequests
+      )
+    )
+    return false
+  }
+
   private func refreshRepositoryPullRequests(
     repositoryID: Repository.ID,
     repositoryRootURL: URL,
     repositoryHost: RemoteHost?,
     worktrees: [Worktree],
-    branches: [String]
+    branches: [String],
+    wasBackedOff: Bool
   ) -> Effect<Action> {
     let forgeRegistry = forgeRegistry
+    let gitClient = gitClient
     return .run { send in
+      guard
+        await Self.resolvePullRequestRefreshSettings(
+          repositoryID: repositoryID,
+          repositoryRootURL: repositoryRootURL,
+          repositoryHost: repositoryHost,
+          worktrees: worktrees,
+          send: send
+        )
+      else {
+        await send(.repositoryPullRequestRefreshCompleted(repositoryID))
+        return
+      }
+      // Nothing resolves when git cannot open the root (exit 128): that backs the
+      // repository off exactly like an unreadable settings file.
+      let finishUnresolved = {
+        if await gitClient.isRepositoryUnreadable(repositoryRootURL) {
+          await send(.repositoryPullRequestRefreshPreflightResolved(repositoryID, .rootUnreadable))
+        } else if wasBackedOff {
+          await send(.repositoryPullRequestRefreshPreflightResolved(repositoryID, .rootReadable))
+        }
+        await send(.repositoryPullRequestRefreshCompleted(repositoryID))
+      }
       guard
         let forgeID = await forgeRegistry.resolveForgeID(repositoryRootURL, repositoryHost),
         let forge = forgeRegistry.client(forgeID)
       else {
         repositoriesLogger.debug("No forge resolved for \(repositoryID); skipping refresh")
-        await send(.repositoryPullRequestRefreshCompleted(repositoryID))
+        await finishUnresolved()
         return
       }
       await send(.repositoryForgeResolved(repositoryID, forgeID))
       guard let project = await forge.resolveProject(repositoryRootURL) else {
         repositoriesLogger.debug("No project resolved for \(repositoryID); skipping refresh")
-        await send(.repositoryPullRequestRefreshCompleted(repositoryID))
+        await finishUnresolved()
         return
+      }
+      if wasBackedOff {
+        await send(.repositoryPullRequestRefreshPreflightResolved(repositoryID, .rootReadable))
       }
       do {
         let prsByBranch = try await forge.fetchSummaries(project, branches)
