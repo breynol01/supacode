@@ -7819,6 +7819,271 @@ struct RepositoriesFeatureTests {
     #expect(batchCalls.value.count == 1)
   }
 
+  @Test(.dependencies) func unreadableRepositoryRootBacksOffAutomaticPullRequestRefresh() async {
+    let repoRoot = "/tmp/repo"
+    let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [mainWorktree])
+    var initialState = makeState(repositories: [repository])
+    initialState.githubIntegrationAvailability = .available
+    let start = Date(timeIntervalSince1970: 1_000)
+    let settingsReads = LockIsolated(0)
+    let forgeCalls = LockIsolated(0)
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.date = .constant(start)
+      $0.repositoryLocalSettingsStorage = RepositoryLocalSettingsStorage(
+        load: { _ in
+          settingsReads.withValue { $0 += 1 }
+          throw CocoaError(.fileReadNoPermission)
+        },
+        save: { _, _ in }
+      )
+      $0.githubCLI.resolveRemoteInfo = { _ in
+        forgeCalls.withValue { $0 += 1 }
+        return nil
+      }
+      $0.gitClient.remoteInfo = { _ in
+        forgeCalls.withValue { $0 += 1 }
+        return nil
+      }
+    }
+    store.exhaustivity = .off
+    let refresh: (WorktreeInfoWatcherClient.RefreshTrigger) -> RepositoriesFeature.Action = { trigger in
+      .worktreeInfoEvent(
+        .repositoryPullRequestRefresh(
+          repositoryRootURL: URL(fileURLWithPath: repoRoot),
+          worktreeIDs: [mainWorktree.id],
+          trigger: trigger
+        )
+      )
+    }
+
+    // The failed read comes back as an action: it ran in the effect, not the reducer.
+    await store.send(refresh(.automatic))
+    await store.receive(\.repositoryPullRequestRefreshPreflightResolved)
+    await store.receive(\.repositoryPullRequestRefreshCompleted)
+    await store.finish()
+    #expect(settingsReads.value == 1)
+    #expect(forgeCalls.value == 0)
+    #expect(
+      store.state.unreadableRepositoryRefreshBackoffByRepositoryID[repository.id]
+        == RepositoriesFeature.UnreadableRepositoryRefreshBackoff(
+          failureCount: 1,
+          retryAfter: start.addingTimeInterval(60)
+        )
+    )
+
+    // Inside the backoff window an automatic refresh reads nothing.
+    await store.send(refresh(.automatic))
+    await store.finish()
+    #expect(settingsReads.value == 1)
+    #expect(store.state.inFlightPullRequestRefreshRepositoryIDs.isEmpty)
+
+    // A manual refresh still tries, and a second failure doubles the wait.
+    await store.send(refresh(.manual))
+    await store.receive(\.repositoryPullRequestRefreshPreflightResolved)
+    await store.receive(\.repositoryPullRequestRefreshCompleted)
+    await store.finish()
+    #expect(settingsReads.value == 2)
+    #expect(forgeCalls.value == 0)
+    #expect(
+      store.state.unreadableRepositoryRefreshBackoffByRepositoryID[repository.id]
+        == RepositoriesFeature.UnreadableRepositoryRefreshBackoff(
+          failureCount: 2,
+          retryAfter: start.addingTimeInterval(120)
+        )
+    )
+  }
+
+  @Test(.dependencies) func readableRepositoryRootClearsPullRequestRefreshBackoff() async {
+    let repoRoot = "/tmp/repo"
+    let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [mainWorktree])
+    var initialState = makeState(repositories: [repository])
+    initialState.githubIntegrationAvailability = .available
+    let start = Date(timeIntervalSince1970: 1_000)
+    initialState.unreadableRepositoryRefreshBackoffByRepositoryID[repository.id] =
+      RepositoriesFeature.UnreadableRepositoryRefreshBackoff(
+        failureCount: 3,
+        retryAfter: start.addingTimeInterval(-1)
+      )
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.date = .constant(start)
+      $0.githubCLI.resolveRemoteInfo = { _ in
+        GithubRemoteInfo(host: "github.com", owner: "upstream", repo: "project")
+      }
+      $0.githubCLI.batchPullRequests = { _, _, _, _ in [:] }
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .worktreeInfoEvent(
+        .repositoryPullRequestRefresh(
+          repositoryRootURL: URL(fileURLWithPath: repoRoot),
+          worktreeIDs: [mainWorktree.id],
+          trigger: .automatic
+        )
+      )
+    )
+    await store.receive(\.repositoryPullRequestRefreshPreflightResolved)
+    await store.receive(\.repositoryPullRequestRefreshCompleted)
+    await store.finish()
+    #expect(store.state.unreadableRepositoryRefreshBackoffByRepositoryID.isEmpty)
+  }
+
+  @Test(.dependencies) func forgeNoneOverrideResolvedInEffectClearsForgeWithoutRefreshing() async throws {
+    let repoRoot = "/tmp/repo"
+    let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [mainWorktree])
+    var initialState = makeState(repositories: [repository])
+    initialState.githubIntegrationAvailability = .available
+    let localStorage = RepositoryLocalSettingsTestStorage()
+    var settings = RepositorySettings.default
+    settings.forgeID = ForgeResolver.noneSettingsID
+    try localStorage.save(
+      JSONEncoder().encode(settings),
+      at: SupacodePaths.repositorySettingsURL(for: URL(fileURLWithPath: repoRoot))
+    )
+    let forgeCalls = LockIsolated(0)
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.repositoryLocalSettingsStorage = localStorage.storage
+      $0.githubCLI.resolveRemoteInfo = { _ in
+        forgeCalls.withValue { $0 += 1 }
+        return nil
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .worktreeInfoEvent(
+        .repositoryPullRequestRefresh(
+          repositoryRootURL: URL(fileURLWithPath: repoRoot),
+          worktreeIDs: [mainWorktree.id],
+          trigger: .automatic
+        )
+      )
+    )
+    await store.receive(\.repositoryPullRequestRefreshPreflightResolved)
+    await store.receive(\.repositoryPullRequestsLoaded)
+    await store.receive(\.repositoryPullRequestRefreshCompleted)
+    await store.finish()
+    #expect(store.state.resolvedForgeByRepositoryID[repository.id] == nil)
+    #expect(forgeCalls.value == 0)
+  }
+
+  @Test(.dependencies) func gitExit128BacksOffAutomaticPullRequestRefresh() async {
+    let repoRoot = "/tmp/repo"
+    let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [mainWorktree])
+    var initialState = makeState(repositories: [repository])
+    initialState.githubIntegrationAvailability = .available
+    let start = Date(timeIntervalSince1970: 1_000)
+    let remoteReads = LockIsolated(0)
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.date = .constant(start)
+      $0.repositoryLocalSettingsStorage = RepositoryLocalSettingsTestStorage().storage
+      $0.githubCLI.resolveRemoteInfo = { _ in nil }
+      $0.gitClient.remoteInfo = { _ in
+        remoteReads.withValue { $0 += 1 }
+        return nil
+      }
+      $0.gitClient.isRepositoryUnreadable = { _ in true }
+    }
+    store.exhaustivity = .off
+    let refresh: (WorktreeInfoWatcherClient.RefreshTrigger) -> RepositoriesFeature.Action = { trigger in
+      .worktreeInfoEvent(
+        .repositoryPullRequestRefresh(
+          repositoryRootURL: URL(fileURLWithPath: repoRoot),
+          worktreeIDs: [mainWorktree.id],
+          trigger: trigger
+        )
+      )
+    }
+
+    await store.send(refresh(.automatic))
+    await store.receive(\.repositoryPullRequestRefreshPreflightResolved)
+    await store.receive(\.repositoryPullRequestRefreshCompleted)
+    await store.finish()
+    #expect(remoteReads.value == 1)
+    #expect(
+      store.state.unreadableRepositoryRefreshBackoffByRepositoryID[repository.id]
+        == RepositoriesFeature.UnreadableRepositoryRefreshBackoff(
+          failureCount: 1,
+          retryAfter: start.addingTimeInterval(60)
+        )
+    )
+
+    // Inside the backoff window an automatic refresh runs no git.
+    await store.send(refresh(.automatic))
+    await store.finish()
+    #expect(remoteReads.value == 1)
+
+    // A repeat failure doubles the wait instead of resetting it.
+    await store.send(refresh(.manual))
+    await store.receive(\.repositoryPullRequestRefreshPreflightResolved)
+    await store.receive(\.repositoryPullRequestRefreshCompleted)
+    await store.finish()
+    #expect(
+      store.state.unreadableRepositoryRefreshBackoffByRepositoryID[repository.id]
+        == RepositoriesFeature.UnreadableRepositoryRefreshBackoff(
+          failureCount: 2,
+          retryAfter: start.addingTimeInterval(120)
+        )
+    )
+  }
+
+  @Test func unreadableRepositoryRefreshBackoffCapsAtThirtyMinutes() {
+    typealias Backoff = RepositoriesFeature.UnreadableRepositoryRefreshBackoff
+    #expect(Backoff.delay(afterFailures: 1) == 60)
+    #expect(Backoff.delay(afterFailures: 5) == 960)
+    #expect(Backoff.delay(afterFailures: 6) == 1800)
+    #expect(Backoff.delay(afterFailures: 500) == 1800)
+  }
+
+  @Test(.dependencies) func forgeNoneOverrideClearsForgeWhileIntegrationUnavailable() async throws {
+    let repoRoot = "/tmp/repo"
+    let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [mainWorktree])
+    var initialState = makeState(repositories: [repository])
+    initialState.githubIntegrationAvailability = .unavailable
+    initialState.resolvedForgeByRepositoryID[repository.id] = .github
+    let localStorage = RepositoryLocalSettingsTestStorage()
+    var settings = RepositorySettings.default
+    settings.forgeID = ForgeResolver.noneSettingsID
+    try localStorage.save(
+      JSONEncoder().encode(settings),
+      at: SupacodePaths.repositorySettingsURL(for: URL(fileURLWithPath: repoRoot))
+    )
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.repositoryLocalSettingsStorage = localStorage.storage
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .worktreeInfoEvent(
+        .repositoryPullRequestRefresh(
+          repositoryRootURL: URL(fileURLWithPath: repoRoot),
+          worktreeIDs: [mainWorktree.id],
+          trigger: .automatic
+        )
+      )
+    )
+    await store.receive(\.repositoryPullRequestRefreshPreflightResolved)
+    await store.receive(\.repositoryPullRequestsLoaded)
+    await store.finish()
+    #expect(store.state.resolvedForgeByRepositoryID[repository.id] == nil)
+    #expect(store.state.inFlightPullRequestRefreshRepositoryIDs.isEmpty)
+  }
+
   @Test(.dependencies) func manualRefreshQueuedWhileUnknownStillRunsWhenBackgroundRefreshDisabled() async {
     @Shared(.settingsFile) var settingsFile
     $settingsFile.withLock { $0.global.automaticRepositoryRefreshEnabled = false }
