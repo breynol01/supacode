@@ -122,10 +122,10 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - To ship, the work still has to move to a `fork/*` branch listed in `.fork/branches.txt`; a merge into `personal` alone is lost at the next sync.
 
 ## 2026-12-06: Claude chat color and formatting
-- **What the Mac shows that the chat dropped** ([#22](https://github.com/breynol01/supacode/issues/22)): Edit/Write diffs, TodoWrite lists, tables, block quotes, nested and numbered lists, rules, colored tool status, and syntax highlighting in code blocks. All but highlighting now render natively.
+- **What the Mac shows that the chat dropped** ([#22](https://github.com/breynol01/supacode/issues/22)): Edit/Write diffs, TodoWrite lists, tables, block quotes, nested and numbered lists, rules, colored tool status, and syntax highlighting in code blocks. All now render natively.
 - **Diffs:** `remote claude` passes a compact `toolUseResult` (only `structuredPatch`, capped at 400 lines) on the user line that carries the `tool_result`. Until the result lands, and against an older Mac CLI, the phone builds the diff from the call's own `old_string` / `new_string` / `content`, without line numbers.
 - **Markdown:** `ChatMarkdown` (`SupacodeRemoteKit`) splits a reply into blocks; inline syntax still goes through `AttributedString(markdown:)`. The plan sheet uses the same renderer.
-- **Not done:** syntax highlighting. It needs a tokenizer per language; build over buy says no highlighter dependency for it yet.
+- **Syntax highlighting (2026-12-25):** `ChatCodeHighlighter` (`SupacodeRemoteKit`) colors keywords, strings, comments and numbers in fenced code. One scanner with a small table per language family instead of a tokenizer per language, so still no highlighter dependency; a fence with no known language stays plain. Written in the Linux harness with no Swift toolchain: not compiled or run yet.
 
 ## 2026-12-11: actionable pushes (answer from the iPhone or the watch), issue #74 phase 1
 - **No watch target yet.** An iPhone notification with actions mirrors to the paired watch, which runs the actions on the phone. Phase 2 (a watchOS app with real option labels, a "Waiting on you" list, multi-select) is still open in [#74](https://github.com/breynol01/supacode/issues/74).

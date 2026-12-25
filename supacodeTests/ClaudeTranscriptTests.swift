@@ -156,8 +156,99 @@ struct ClaudeTranscriptTests {
         .listItem(depth: 0, marker: "2.", text: "second"),
         .rule,
         .table(header: ["Name", "Value"], rows: [["a | b", "1"], ["c", ""]]),
-        .code("let x = 1\n- not a list"),
+        .code("let x = 1\n- not a list", language: "swift"),
         .paragraph("after"),
+      ])
+  }
+
+  @Test func codeFenceWithoutALanguageHasNone() {
+    #expect(ChatMarkdown.blocks("```\nplain\n```") == [.code("plain")])
+  }
+
+  @Test func highlightsKeywordsStringsCommentsAndNumbers() {
+    #expect(
+      ChatCodeHighlighter.tokens("let x = 1.5 // one\nprint(\"hi\")", language: "swift") == [
+        ChatCodeToken(kind: .keyword, text: "let"),
+        ChatCodeToken(kind: .plain, text: " x = "),
+        ChatCodeToken(kind: .number, text: "1.5"),
+        ChatCodeToken(kind: .plain, text: " "),
+        ChatCodeToken(kind: .comment, text: "// one"),
+        ChatCodeToken(kind: .plain, text: "\nprint("),
+        ChatCodeToken(kind: .string, text: "\"hi\""),
+        ChatCodeToken(kind: .plain, text: ")"),
+      ])
+    #expect(
+      ChatCodeHighlighter.tokens("# note\nx = 'it' if y else None", language: "python") == [
+        ChatCodeToken(kind: .comment, text: "# note"),
+        ChatCodeToken(kind: .plain, text: "\nx = "),
+        ChatCodeToken(kind: .string, text: "'it'"),
+        ChatCodeToken(kind: .plain, text: " "),
+        ChatCodeToken(kind: .keyword, text: "if"),
+        ChatCodeToken(kind: .plain, text: " y "),
+        ChatCodeToken(kind: .keyword, text: "else"),
+        ChatCodeToken(kind: .plain, text: " "),
+        ChatCodeToken(kind: .keyword, text: "None"),
+      ])
+    #expect(
+      ChatCodeHighlighter.tokens("SELECT id /* all */", language: "sql") == [
+        ChatCodeToken(kind: .keyword, text: "SELECT"),
+        ChatCodeToken(kind: .plain, text: " id "),
+        ChatCodeToken(kind: .comment, text: "/* all */"),
+      ])
+  }
+
+  @Test func highlightingLeavesLookalikesPlain() {
+    // No language, an unknown one, a shell's `$#`, a flag, an apostrophe, a member, a variable and a
+    // string cut off after a backslash.
+    for (code, language) in [
+      ("let x = 1", nil), ("let x = 1", "text"), ("echo $# --for", "sh"), ("name: don't", "yaml"),
+      ("x.default", "swift"), ("echo $in", "sh"), ("\"a\\", "swift"),
+    ] as [(String, String?)] {
+      #expect(ChatCodeHighlighter.tokens(code, language: language) == [ChatCodeToken(kind: .plain, text: code)])
+    }
+    #expect(ChatCodeHighlighter.tokens("", language: "swift").isEmpty)
+  }
+
+  @Test func highlightsEachLanguageFamilysOwnKeywords() {
+    for (code, language, keywords) in [
+      ("object A { fun f() { val x = y } }", "kotlin", ["object", "fun", "val"]),
+      ("use std::io;\nmod a;\nloop {}", "rust", ["use", "mod", "loop"]),
+      ("type T int\nfor i := range xs { go f(i) }", "go", ["type", "for", "range", "go"]),
+      ("FROM node AS build\nRUN npm run build\nCOPY . /app", "dockerfile", ["FROM", "AS", "RUN", "COPY"]),
+      ("let type = range", "swift", ["let"]),
+    ] as [(String, String, [String])] {
+      let found = ChatCodeHighlighter.tokens(code, language: language).filter { $0.kind == .keyword }.map(\.text)
+      #expect(found == keywords)
+    }
+  }
+
+  @Test func highlightsStringsAndCommentsAcrossLines() {
+    #expect(
+      ChatCodeHighlighter.tokens("x = \"\"\"a\n'b' # c\n\"\"\"\ny", language: "python") == [
+        ChatCodeToken(kind: .plain, text: "x = "),
+        ChatCodeToken(kind: .string, text: "\"\"\"a\n'b' # c\n\"\"\""),
+        ChatCodeToken(kind: .plain, text: "\ny"),
+      ])
+    #expect(
+      ChatCodeHighlighter.tokens("\"\"\"abc", language: "python") == [
+        ChatCodeToken(kind: .string, text: "\"\"\"abc")
+      ])
+    #expect(
+      ChatCodeHighlighter.tokens("const s = `a\nb`;", language: "js") == [
+        ChatCodeToken(kind: .keyword, text: "const"),
+        ChatCodeToken(kind: .plain, text: " s = "),
+        ChatCodeToken(kind: .string, text: "`a\nb`"),
+        ChatCodeToken(kind: .plain, text: ";"),
+      ])
+    #expect(
+      ChatCodeHighlighter.tokens("\"a\\\"b\" c", language: "swift") == [
+        ChatCodeToken(kind: .string, text: "\"a\\\"b\""),
+        ChatCodeToken(kind: .plain, text: " c"),
+      ])
+    #expect(
+      ChatCodeHighlighter.tokens("x /* open\nmore", language: "swift") == [
+        ChatCodeToken(kind: .plain, text: "x "),
+        ChatCodeToken(kind: .comment, text: "/* open\nmore"),
       ])
   }
 

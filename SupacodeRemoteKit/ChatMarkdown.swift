@@ -5,7 +5,8 @@ import Foundation
 public enum ChatMarkdownBlock: Equatable, Sendable {
   case paragraph(String)
   case heading(level: Int, text: String)
-  case code(String)
+  /// `language` is the fence's info word ("swift"), for `ChatCodeHighlighter`.
+  case code(String, language: String? = nil)
   case quote(String)
   /// `marker` is "•", the item's own number ("2."), or a task box ("☐" / "☑").
   case listItem(depth: Int, marker: String, text: String)
@@ -45,6 +46,7 @@ public enum ChatMarkdown {
       if trimmed.hasPrefix("```") {
         flush()
         listIndents = []
+        let language = trimmed.drop { $0 == "`" }.split(separator: " ").first.map(String.init)
         var code: [String] = []
         while index < lines.count {
           let next = lines[index]
@@ -53,7 +55,7 @@ public enum ChatMarkdown {
           code.append(next)
         }
         let body = code.joined(separator: "\n").trimmingCharacters(in: .newlines)
-        if !body.isEmpty { blocks.append(.code(body)) }
+        if !body.isEmpty { blocks.append(.code(body, language: language)) }
         continue
       }
 
