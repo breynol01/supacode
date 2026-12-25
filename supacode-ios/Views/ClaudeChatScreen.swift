@@ -399,9 +399,9 @@ private struct MarkdownBlocks: View {
           Text(Self.inline(text))
             .font(level == 1 ? .title3.bold() : level == 2 ? .headline : .body.bold())
             .textSelection(.enabled)
-        case .code(let code):
+        case .code(let code, let language):
           ScrollView(.horizontal) {
-            Text(code)
+            Text(Self.highlighted(code, language: language))
               .font(.footnote.monospaced())
               .textSelection(.enabled)
               .padding(10)
@@ -435,6 +435,22 @@ private struct MarkdownBlocks: View {
   static func inline(_ text: String) -> AttributedString {
     let options = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
     return (try? AttributedString(markdown: text, options: options)) ?? AttributedString(text)
+  }
+
+  static func highlighted(_ code: String, language: String?) -> AttributedString {
+    var result = AttributedString()
+    for token in ChatCodeHighlighter.tokens(code, language: language) {
+      var run = AttributedString(token.text)
+      switch token.kind {
+      case .plain: break
+      case .keyword: run.swiftUI.foregroundColor = Color.purple
+      case .string: run.swiftUI.foregroundColor = Color.orange
+      case .comment: run.swiftUI.foregroundColor = Color.secondary
+      case .number: run.swiftUI.foregroundColor = Color.teal
+      }
+      result.append(run)
+    }
+    return result
   }
 }
 
