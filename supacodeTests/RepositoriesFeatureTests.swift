@@ -7061,6 +7061,203 @@ struct RepositoriesFeatureTests {
     }
   }
 
+  @Test func worktreeDeletedDefersReloadUntilLastBatchDeleteSettles() async {
+    let batch = makeDeleteBatch()
+    let store = TestStore(initialState: batch.state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.gitClient.worktrees = { _ in [batch.main] }
+    }
+
+    await store.send(batch.deleted(batch.first)) {
+      $0.sidebarItems[id: batch.first.id]?.lifecycle = .idle
+      $0.repositories = [self.makeRepository(id: batch.repository.id.rawValue, worktrees: [batch.main, batch.second])]
+      $0.isReloadPendingAfterDelete = true
+      $0.reconcileSidebarForTesting()
+    }
+    await store.receive(\.delegate.repositoriesChanged)
+
+    await store.send(batch.deleted(batch.second)) {
+      $0.sidebarItems[id: batch.second.id]?.lifecycle = .idle
+      $0.repositories = [self.makeRepository(id: batch.repository.id.rawValue, worktrees: [batch.main])]
+      $0.isReloadPendingAfterDelete = false
+      $0.reconcileSidebarForTesting()
+    }
+    await store.receive(\.delegate.repositoriesChanged)
+    await store.receive(\.reloadRepositories)
+    await store.receive(\.gitEnvironmentChanged)
+    await store.receive(\.repositoriesLoaded) {
+      $0.isInitialLoadComplete = true
+      $0.reconcileSidebarForTesting()
+    }
+    await store.receive(\.openActionsResolved) {
+      $0.openActionByRepositoryID = [batch.repository.id: .finder]
+    }
+  }
+
+  @Test func deleteWorktreeFailedFiresPendingReloadWhenBatchEndsInFailure() async {
+    let batch = makeDeleteBatch()
+    let loads = LockIsolated(0)
+    let store = TestStore(initialState: batch.state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.gitClient.worktrees = { _ in
+        loads.withValue { $0 += 1 }
+        return [batch.main, batch.second]
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(batch.deleted(batch.first)) {
+      $0.isReloadPendingAfterDelete = true
+    }
+    await store.send(.deleteWorktreeFailed("boom", worktreeID: batch.second.id)) {
+      $0.isReloadPendingAfterDelete = false
+    }
+    await store.receive(\.reloadRepositories)
+    await store.receive(\.repositoriesLoaded)
+    await store.finish()
+    #expect(loads.value == 1)
+    #expect(store.state.sidebarItems[id: batch.second.id]?.lifecycle == .idle)
+  }
+
+  @Test func deleteWorktreeFailedMidBatchDoesNotReloadEarly() async {
+    let batch = makeDeleteBatch()
+    let loads = LockIsolated(0)
+    let store = TestStore(initialState: batch.state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.gitClient.worktrees = { _ in
+        loads.withValue { $0 += 1 }
+        return [batch.main, batch.first]
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(.deleteWorktreeFailed("boom", worktreeID: batch.first.id))
+    await store.skipReceivedActions()
+    #expect(loads.value == 0)
+    #expect(store.state.isReloadPendingAfterDelete == false)
+
+    await store.send(batch.deleted(batch.second))
+    await store.receive(\.reloadRepositories)
+    await store.receive(\.repositoriesLoaded)
+    await store.finish()
+    #expect(loads.value == 1)
+  }
+
+  @Test func deleteWorktreeFailedKeepsPendingReloadWhileAnotherDeleteIsRunning() async {
+    let repoRoot = "/tmp/repo"
+    let main = makeWorktree(id: "/tmp/repo/main", name: "main", repoRoot: repoRoot)
+    let first = makeWorktree(id: "/tmp/repo/first", name: "first", repoRoot: repoRoot)
+    let second = makeWorktree(id: "/tmp/repo/second", name: "second", repoRoot: repoRoot)
+    let third = makeWorktree(id: "/tmp/repo/third", name: "third", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [main, first, second, third])
+    var state = makeState(repositories: [repository])
+    state.selection = .worktree(main.id)
+    state.reconcileSidebarForTesting()
+    for worktree in [first, second, third] {
+      state.sidebarItems[id: worktree.id]?.lifecycle = .deleting
+    }
+    let loads = LockIsolated(0)
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.gitClient.worktrees = { _ in
+        loads.withValue { $0 += 1 }
+        return [main, second]
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .worktreeDeleted(first.id, repositoryID: repository.id, selectionWasRemoved: false, nextSelection: nil)
+    ) {
+      $0.isReloadPendingAfterDelete = true
+    }
+    await store.send(.deleteWorktreeFailed("boom", worktreeID: second.id))
+    await store.skipReceivedActions()
+    #expect(loads.value == 0)
+    #expect(store.state.isReloadPendingAfterDelete)
+    #expect(store.state.sidebarItems[id: second.id]?.lifecycle == .idle)
+
+    await store.send(
+      .worktreeDeleted(third.id, repositoryID: repository.id, selectionWasRemoved: false, nextSelection: nil)
+    ) {
+      $0.isReloadPendingAfterDelete = false
+    }
+    await store.receive(\.reloadRepositories)
+    await store.receive(\.repositoriesLoaded)
+    await store.finish()
+    #expect(loads.value == 1)
+  }
+
+  @Test func worktreeDeletedReloadsWhileOnlyAFolderRowIsDeleting() async {
+    let batch = makeDeleteBatch()
+    let folderRoot = "/tmp/folder-delete-batch"
+    let folderURL = URL(fileURLWithPath: folderRoot)
+    let folderWorktree = Worktree(
+      id: Repository.folderWorktreeID(for: folderURL),
+      kind: .folder,
+      name: Repository.name(for: folderURL), detail: "",
+      workingDirectory: folderURL, repositoryRootURL: folderURL
+    )
+    let folderRepo = Repository(
+      id: RepositoryID(folderRoot), rootURL: folderURL, name: Repository.name(for: folderURL),
+      worktrees: IdentifiedArray(uniqueElements: [folderWorktree]),
+      isGitRepository: false
+    )
+    let gitRepository = makeRepository(id: batch.repository.id.rawValue, worktrees: [batch.main, batch.first])
+    var state = makeState(repositories: [gitRepository, folderRepo])
+    state.selection = .worktree(batch.main.id)
+    state.reconcileSidebarForTesting()
+    state.sidebarItems[id: batch.first.id]?.lifecycle = .deleting
+    state.sidebarItems[id: folderWorktree.id]?.lifecycle = .deleting
+    #expect(state.sidebarItems[id: folderWorktree.id]?.lifecycle == .deleting)
+    #expect(!state.hasWorktreeDeleteInFlight(excluding: batch.first.id))
+
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.gitClient.isGitRepository = { $0.path(percentEncoded: false) != folderRoot }
+      $0.gitClient.worktrees = { _ in [batch.main] }
+    }
+    store.exhaustivity = .off
+
+    await store.send(batch.deleted(batch.first))
+    #expect(store.state.isReloadPendingAfterDelete == false)
+    await store.receive(\.reloadRepositories)
+    await store.skipReceivedActions()
+    await store.finish()
+  }
+
+  private struct DeleteBatch {
+    let state: RepositoriesFeature.State
+    let repository: Repository
+    let main: Worktree
+    let first: Worktree
+    let second: Worktree
+
+    func deleted(_ worktree: Worktree) -> RepositoriesFeature.Action {
+      .worktreeDeleted(worktree.id, repositoryID: repository.id, selectionWasRemoved: false, nextSelection: nil)
+    }
+  }
+
+  /// One repository with two rows already in the `.deleting` lifecycle.
+  private func makeDeleteBatch() -> DeleteBatch {
+    let repoRoot = "/tmp/repo"
+    let main = makeWorktree(id: "/tmp/repo/main", name: "main", repoRoot: repoRoot)
+    let first = makeWorktree(id: "/tmp/repo/first", name: "first", repoRoot: repoRoot)
+    let second = makeWorktree(id: "/tmp/repo/second", name: "second", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [main, first, second])
+    var state = makeState(repositories: [repository])
+    state.selection = .worktree(main.id)
+    state.reconcileSidebarForTesting()
+    state.sidebarItems[id: first.id]?.lifecycle = .deleting
+    state.sidebarItems[id: second.id]?.lifecycle = .deleting
+    return DeleteBatch(state: state, repository: repository, main: main, first: first, second: second)
+  }
+
   @Test func createRandomWorktreeSucceededSendsRepositoriesChanged() async {
     let repoRoot = "/tmp/repo"
     let existingWorktree = makeWorktree(id: "/tmp/repo/wt-main", name: "main", repoRoot: repoRoot)

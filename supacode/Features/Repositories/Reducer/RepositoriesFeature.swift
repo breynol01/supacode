@@ -188,6 +188,10 @@ struct RepositoriesFeature {
     /// drains its per-target completion. Presence also drives the sidebar's
     /// "removing" indicator.
     var removingRepositoryIDs: [Repository.ID: RepositoryRemovalRecord] = [:]
+    /// A worktree delete skipped its reload because sibling deletes were still in
+    /// flight. The last delete to settle (success or failure) reloads once, so a
+    /// batch of N deletes doesn't start N full loads that cancel each other.
+    var isReloadPendingAfterDelete = false
     /// Bulk-removal aggregators keyed by batch id, fired as `.repositoriesRemoved`
     /// once `pending` is drained. Dict (not optional) so overlapping batches don't
     /// clobber each other's pending set.
@@ -1585,12 +1589,20 @@ struct RepositoriesFeature {
         if selectionChanged {
           immediateEffects.append(.send(.delegate(.selectedWorktreeChanged(selectedWorktree))))
         }
-        let followupEffects: [Effect<Action>] = [
-          roots.isEmpty ? .none : .send(.reloadRepositories(animated: true))
-        ]
+        let reloadEffect: Effect<Action>
+        if roots.isEmpty {
+          state.isReloadPendingAfterDelete = false
+          reloadEffect = .none
+        } else if state.hasWorktreeDeleteInFlight(excluding: worktreeID) {
+          state.isReloadPendingAfterDelete = true
+          reloadEffect = .none
+        } else {
+          state.isReloadPendingAfterDelete = false
+          reloadEffect = .send(.reloadRepositories(animated: true))
+        }
         return .concatenate(
           .merge(immediateEffects),
-          .merge(followupEffects)
+          reloadEffect
         )
 
       case .repositoriesMoved(let offsets, let destination):
@@ -1648,8 +1660,13 @@ struct RepositoriesFeature {
       case .deleteWorktreeFailed(let message, let worktreeID):
         analyticsClient.capture("worktree_deleted", ["outcome": "failed", "message": message])  // Fork (activity log)
         state.alert = messageAlert(title: "Unable to delete worktree", message: message)
-        guard state.sidebarItems[id: worktreeID]?.lifecycle == .deleting else { return .none }
-        return state.setRowLifecycleEffect(worktreeID, .idle)
+        var pendingReloadEffect: Effect<Action> = .none
+        if state.isReloadPendingAfterDelete, !state.hasWorktreeDeleteInFlight(excluding: worktreeID) {
+          state.isReloadPendingAfterDelete = false
+          pendingReloadEffect = .send(.reloadRepositories(animated: true))
+        }
+        guard state.sidebarItems[id: worktreeID]?.lifecycle == .deleting else { return pendingReloadEffect }
+        return .concatenate(state.setRowLifecycleEffect(worktreeID, .idle), pendingReloadEffect)
 
       case .requestDeleteRepository(let repositoryID):
         // Remote repos aren't on disk locally, so removing one just drops its
@@ -6884,6 +6901,17 @@ extension RepositoriesFeature.State {
       worktrees[id: worktreeID] = worktree.renamed(name)
       repositories[index] = repository.withWorktrees(worktrees)
       return
+    }
+  }
+
+  /// Whether another git worktree row is still mid `git worktree remove`. Folder
+  /// rows also use `.deleting`, but they settle through the repository-removal
+  /// pipeline, not `.worktreeDeleted` / `.deleteWorktreeFailed`.
+  func hasWorktreeDeleteInFlight(excluding worktreeID: Worktree.ID) -> Bool {
+    sidebarItems.contains { item in
+      item.id != worktreeID
+        && item.lifecycle == .deleting
+        && repositories[id: item.repositoryID]?.isGitRepository == true
     }
   }
 
