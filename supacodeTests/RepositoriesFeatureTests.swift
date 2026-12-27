@@ -8561,6 +8561,396 @@ struct RepositoriesFeatureTests {
     await store.finish()
   }
 
+  @Test func offlinePullRequestRefreshParksOtherRepositoriesUntilAProbeSucceeds() async {
+    let repoRootA = "/tmp/offline-repo-a"
+    let repoRootB = "/tmp/offline-repo-b"
+    let worktreeA = makeWorktree(id: repoRootA, name: "main", repoRoot: repoRootA)
+    let worktreeB = makeWorktree(id: repoRootB, name: "main", repoRoot: repoRootB)
+    let repositoryA = makeRepository(id: repoRootA, worktrees: [worktreeA])
+    let repositoryB = makeRepository(id: repoRootB, worktrees: [worktreeB])
+    var initialState = makeState(repositories: [repositoryA, repositoryB])
+    initialState.githubIntegrationAvailability = .available
+    let clock = TestClock()
+    let isOffline = LockIsolated(true)
+    let fetchedRepos = LockIsolated<[String]>([])
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.continuousClock = clock
+      $0.githubCLI.resolveRemoteInfo = { rootURL in
+        GithubRemoteInfo(host: "github.com", owner: "owner", repo: rootURL.lastPathComponent)
+      }
+      $0.githubCLI.batchPullRequests = { _, _, repo, _ in
+        fetchedRepos.withValue { $0.append(repo) }
+        if isOffline.value { throw GithubCLIError.offline }
+        return [:]
+      }
+    }
+    store.exhaustivity = .off
+    let refreshA = WorktreeInfoWatcherClient.Event.repositoryPullRequestRefresh(
+      repositoryRootURL: URL(fileURLWithPath: repoRootA),
+      worktreeIDs: [worktreeA.id],
+      trigger: .automatic
+    )
+    let refreshB = WorktreeInfoWatcherClient.Event.repositoryPullRequestRefresh(
+      repositoryRootURL: URL(fileURLWithPath: repoRootB),
+      worktreeIDs: [worktreeB.id],
+      trigger: .automatic
+    )
+
+    await store.send(.worktreeInfoEvent(refreshA))
+    await store.receive(\.repositoryPullRequestRefreshFailedOffline)
+    #expect(store.state.githubPullRequestRefreshOutage == RepositoriesFeature.PullRequestRefreshOutage())
+    #expect(store.state.inFlightPullRequestRefreshRepositoryIDs.isEmpty)
+    #expect(store.state.pendingPullRequestRefreshByRepositoryID.keys.contains(repositoryA.id))
+
+    // The rest of the sweep parks without spawning `gh`.
+    await store.send(.worktreeInfoEvent(refreshB))
+    #expect(store.state.pendingPullRequestRefreshByRepositoryID.keys.contains(repositoryB.id))
+    #expect(fetchedRepos.value == ["offline-repo-a"])
+
+    // One parked refresh per backoff tick is the network probe.
+    await clock.advance(by: .seconds(15))
+    await store.receive(\.pullRequestRefreshOutageProbeTick)
+    await store.receive(\.repositoryPullRequestRefreshFailedOffline)
+    #expect(fetchedRepos.value == ["offline-repo-a", "offline-repo-a"])
+    #expect(store.state.githubPullRequestRefreshOutage?.attempt == 1)
+    #expect(store.state.pendingPullRequestRefreshByRepositoryID.count == 2)
+
+    isOffline.setValue(false)
+    await clock.advance(by: .seconds(30))
+    await store.receive(\.pullRequestRefreshOutageProbeTick)
+    await store.receive(\.pullRequestRefreshOutageEnded)
+    #expect(store.state.githubPullRequestRefreshOutage == nil)
+    #expect(store.state.pendingPullRequestRefreshByRepositoryID.isEmpty)
+    await store.finish()
+    #expect(fetchedRepos.value == ["offline-repo-a", "offline-repo-a", "offline-repo-b", "offline-repo-a"])
+    #expect(store.state.inFlightPullRequestRefreshRepositoryIDs.isEmpty)
+  }
+
+  @Test func manualPullRequestRefreshStillTriesDuringAnOutage() async {
+    let repoRoot = "/tmp/offline-repo"
+    let worktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [worktree])
+    var initialState = makeState(repositories: [repository])
+    initialState.githubIntegrationAvailability = .available
+    initialState.githubPullRequestRefreshOutage = RepositoriesFeature.PullRequestRefreshOutage()
+    let fetchCount = LockIsolated(0)
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.githubCLI.resolveRemoteInfo = { _ in
+        GithubRemoteInfo(host: "github.com", owner: "owner", repo: "repo")
+      }
+      $0.githubCLI.batchPullRequests = { _, _, _, _ in
+        fetchCount.withValue { $0 += 1 }
+        throw GithubCLIError.offline
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .worktreeInfoEvent(
+        .repositoryPullRequestRefresh(
+          repositoryRootURL: URL(fileURLWithPath: repoRoot),
+          worktreeIDs: [worktree.id],
+          trigger: .manual
+        )
+      )
+    )
+    await store.receive(\.repositoryPullRequestRefreshFailedOffline)
+    await store.finish()
+
+    #expect(fetchCount.value == 1)
+    #expect(store.state.githubPullRequestRefreshOutage == RepositoriesFeature.PullRequestRefreshOutage())
+    #expect(store.state.pendingPullRequestRefreshByRepositoryID[repository.id]?.trigger == .manual)
+  }
+
+  @Test func nonNetworkPullRequestRefreshFailureDoesNotPauseSweeps() async {
+    let repoRoot = "/tmp/failing-repo"
+    let worktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [worktree])
+    var initialState = makeState(repositories: [repository])
+    initialState.githubIntegrationAvailability = .available
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.githubCLI.resolveRemoteInfo = { _ in
+        GithubRemoteInfo(host: "github.com", owner: "owner", repo: "repo")
+      }
+      $0.githubCLI.batchPullRequests = { _, _, _, _ in
+        throw GithubCLIError.commandFailed("gh: HTTP 401")
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .worktreeInfoEvent(
+        .repositoryPullRequestRefresh(
+          repositoryRootURL: URL(fileURLWithPath: repoRoot),
+          worktreeIDs: [worktree.id],
+          trigger: .automatic
+        )
+      )
+    )
+    await store.receive(\.repositoryPullRequestRefreshCompleted)
+    await store.finish()
+
+    #expect(store.state.githubPullRequestRefreshOutage == nil)
+    #expect(store.state.pendingPullRequestRefreshByRepositoryID.isEmpty)
+    #expect(store.state.inFlightPullRequestRefreshRepositoryIDs.isEmpty)
+  }
+
+  @Test func nonNetworkProbeFailureDuringAnOutageKeepsSweepsParked() async {
+    let repoRootA = "/tmp/offline-repo-a"
+    let repoRootB = "/tmp/offline-repo-b"
+    let worktreeA = makeWorktree(id: repoRootA, name: "main", repoRoot: repoRootA)
+    let worktreeB = makeWorktree(id: repoRootB, name: "main", repoRoot: repoRootB)
+    let repositoryA = makeRepository(id: repoRootA, worktrees: [worktreeA])
+    let repositoryB = makeRepository(id: repoRootB, worktrees: [worktreeB])
+    var initialState = makeState(repositories: [repositoryA, repositoryB])
+    initialState.githubIntegrationAvailability = .available
+    initialState.githubPullRequestRefreshOutage = RepositoriesFeature.PullRequestRefreshOutage()
+    for (repository, worktree) in [(repositoryA, worktreeA), (repositoryB, worktreeB)] {
+      initialState.pendingPullRequestRefreshByRepositoryID[repository.id] =
+        RepositoriesFeature.PendingPullRequestRefresh(
+          repositoryRootURL: repository.rootURL,
+          worktreeIDs: [worktree.id],
+          trigger: .automatic
+        )
+    }
+    let fetchedRepos = LockIsolated<[String]>([])
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.continuousClock = TestClock()
+      $0.githubCLI.resolveRemoteInfo = { rootURL in
+        GithubRemoteInfo(host: "github.com", owner: "owner", repo: rootURL.lastPathComponent)
+      }
+      $0.githubCLI.batchPullRequests = { _, _, repo, _ in
+        fetchedRepos.withValue { $0.append(repo) }
+        throw GithubCLIError.commandFailed("gh: HTTP 401")
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(.pullRequestRefreshOutageProbeTick)
+    await store.receive(\.repositoryPullRequestRefreshCompleted)
+
+    #expect(fetchedRepos.value == ["offline-repo-a"])
+    #expect(store.state.githubPullRequestRefreshOutage != nil)
+    #expect(Array(store.state.pendingPullRequestRefreshByRepositoryID.keys) == [repositoryB.id])
+    await store.skipInFlightEffects()
+  }
+
+  @Test func aRepositoryThatKeepsFailingDoesNotStopTheOthersEndingAnOutage() async {
+    let failingRoot = "/tmp/offline-repo-a"
+    let healthyRoot = "/tmp/offline-repo-b"
+    let failingWorktree = makeWorktree(id: failingRoot, name: "main", repoRoot: failingRoot)
+    let healthyWorktree = makeWorktree(id: healthyRoot, name: "main", repoRoot: healthyRoot)
+    let failing = makeRepository(id: failingRoot, worktrees: [failingWorktree])
+    let healthy = makeRepository(id: healthyRoot, worktrees: [healthyWorktree])
+    var initialState = makeState(repositories: [failing, healthy])
+    initialState.githubIntegrationAvailability = .available
+    initialState.githubPullRequestRefreshOutage = RepositoriesFeature.PullRequestRefreshOutage()
+    for (repository, worktree) in [(failing, failingWorktree), (healthy, healthyWorktree)] {
+      initialState.pendingPullRequestRefreshByRepositoryID[repository.id] =
+        RepositoriesFeature.PendingPullRequestRefresh(
+          repositoryRootURL: repository.rootURL,
+          worktreeIDs: [worktree.id],
+          trigger: .automatic
+        )
+    }
+    let fetchedRepos = LockIsolated<[String]>([])
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.continuousClock = TestClock()
+      $0.githubCLI.resolveRemoteInfo = { rootURL in
+        GithubRemoteInfo(host: "github.com", owner: "owner", repo: rootURL.lastPathComponent)
+      }
+      $0.githubCLI.batchPullRequests = { _, _, repo, _ in
+        fetchedRepos.withValue { $0.append(repo) }
+        if repo == "offline-repo-a" { throw GithubCLIError.commandFailed("gh: HTTP 401") }
+        return [:]
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(.pullRequestRefreshOutageProbeTick)
+    await store.receive(\.repositoryPullRequestRefreshCompleted)
+    // The next sweep parks the failing repository again, ahead of the healthy one by path.
+    await store.send(
+      .worktreeInfoEvent(
+        .repositoryPullRequestRefresh(
+          repositoryRootURL: URL(fileURLWithPath: failingRoot),
+          worktreeIDs: [failingWorktree.id],
+          trigger: .automatic
+        )
+      )
+    )
+    await store.send(.pullRequestRefreshOutageProbeTick)
+    await store.receive(\.pullRequestRefreshOutageEnded)
+
+    #expect(fetchedRepos.value.prefix(2) == ["offline-repo-a", "offline-repo-b"])
+    #expect(store.state.githubPullRequestRefreshOutage == nil)
+    await store.skipInFlightEffects()
+  }
+
+  @Test func otherForgeKeepsRefreshingAndDoesNotEndAGithubOutage() async {
+    let githubRoot = "/tmp/offline-github-repo"
+    let gitlabRoot = "/tmp/offline-gitlab-repo"
+    let githubWorktree = makeWorktree(id: githubRoot, name: "main", repoRoot: githubRoot)
+    let gitlabWorktree = makeWorktree(id: gitlabRoot, name: "main", repoRoot: gitlabRoot)
+    let githubRepository = makeRepository(id: githubRoot, worktrees: [githubWorktree])
+    let gitlabRepository = makeRepository(id: gitlabRoot, worktrees: [gitlabWorktree])
+    var initialState = makeState(repositories: [githubRepository, gitlabRepository])
+    initialState.githubIntegrationAvailability = .available
+    initialState.githubPullRequestRefreshOutage = RepositoriesFeature.PullRequestRefreshOutage()
+    initialState.resolvedForgeByRepositoryID = [
+      githubRepository.id: .github,
+      gitlabRepository.id: .gitlab,
+    ]
+    let gitlabFetchCount = LockIsolated(0)
+    var stub = ForgeClient.gitlab
+    stub.resolveProject = { _ in
+      ForgeProjectRef(forgeID: .gitlab, host: "gitlab.com", pathSegments: ["group", "proj"])
+    }
+    stub.fetchSummaries = { _, _ in
+      gitlabFetchCount.withValue { $0 += 1 }
+      return [:]
+    }
+    let gitlabStub = stub
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0[ForgeRegistry.self] = ForgeRegistry(
+        resolveForgeID: { _, _ in .gitlab },
+        client: { _ in gitlabStub },
+        capabilities: { _ in .gitlab }
+      )
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .worktreeInfoEvent(
+        .repositoryPullRequestRefresh(
+          repositoryRootURL: URL(fileURLWithPath: gitlabRoot),
+          worktreeIDs: [gitlabWorktree.id],
+          trigger: .automatic
+        )
+      )
+    )
+    await store.receive(\.repositoryPullRequestRefreshCompleted)
+    await store.finish()
+
+    #expect(gitlabFetchCount.value == 1)
+    #expect(store.state.githubPullRequestRefreshOutage != nil)
+    #expect(store.state.pendingPullRequestRefreshByRepositoryID.isEmpty)
+
+    await store.send(
+      .worktreeInfoEvent(
+        .repositoryPullRequestRefresh(
+          repositoryRootURL: URL(fileURLWithPath: githubRoot),
+          worktreeIDs: [githubWorktree.id],
+          trigger: .automatic
+        )
+      )
+    )
+    #expect(Array(store.state.pendingPullRequestRefreshByRepositoryID.keys) == [githubRepository.id])
+  }
+
+  @Test func outageEndingWhileGithubIsUnavailableKeepsTheParkedQueue() async {
+    let repoRoot = "/tmp/offline-repo"
+    let worktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [worktree])
+    var initialState = makeState(repositories: [repository])
+    initialState.githubIntegrationAvailability = .unavailable
+    initialState.githubPullRequestRefreshOutage = RepositoriesFeature.PullRequestRefreshOutage()
+    let parked = RepositoriesFeature.PendingPullRequestRefresh(
+      repositoryRootURL: repository.rootURL,
+      worktreeIDs: [worktree.id],
+      trigger: .automatic
+    )
+    initialState.pendingPullRequestRefreshByRepositoryID[repository.id] = parked
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    }
+    store.exhaustivity = .off
+
+    await store.send(.pullRequestRefreshOutageEnded)
+    await store.finish()
+
+    #expect(store.state.githubPullRequestRefreshOutage == nil)
+    #expect(store.state.pendingPullRequestRefreshByRepositoryID == [repository.id: parked])
+  }
+
+  @Test func offlineFailureParksTheQueuedRefreshForThatRepository() async {
+    let repoRoot = "/tmp/offline-repo"
+    let worktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [worktree])
+    var initialState = makeState(repositories: [repository])
+    initialState.githubIntegrationAvailability = .available
+    initialState.inFlightPullRequestRefreshRepositoryIDs = [repository.id]
+    initialState.queuedPullRequestRefreshByRepositoryID[repository.id] =
+      RepositoriesFeature.PendingPullRequestRefresh(
+        repositoryRootURL: repository.rootURL,
+        worktreeIDs: [worktree.id],
+        trigger: .manual
+      )
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.continuousClock = TestClock()
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .repositoryPullRequestRefreshFailedOffline(
+        repositoryID: repository.id,
+        repositoryRootURL: repository.rootURL,
+        worktreeIDs: [worktree.id],
+        trigger: .automatic
+      )
+    )
+
+    #expect(store.state.githubPullRequestRefreshOutage == RepositoriesFeature.PullRequestRefreshOutage())
+    #expect(store.state.queuedPullRequestRefreshByRepositoryID.isEmpty)
+    #expect(store.state.inFlightPullRequestRefreshRepositoryIDs.isEmpty)
+    #expect(Array(store.state.pendingPullRequestRefreshByRepositoryID.keys) == [repository.id])
+    await store.skipInFlightEffects()
+  }
+
+  @Test(arguments: [false, true])
+  func togglingGithubIntegrationClearsAnOutage(isEnabled: Bool) async {
+    let repoRoot = "/tmp/offline-repo"
+    let worktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [worktree])
+    var initialState = makeState(repositories: [repository])
+    initialState.githubIntegrationAvailability = .available
+    initialState.githubPullRequestRefreshOutage = RepositoriesFeature.PullRequestRefreshOutage(attempt: 3)
+    initialState.pendingPullRequestRefreshByRepositoryID[repository.id] =
+      RepositoriesFeature.PendingPullRequestRefresh(
+        repositoryRootURL: repository.rootURL,
+        worktreeIDs: [worktree.id],
+        trigger: .automatic
+      )
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.githubIntegration.isAvailable = { false }
+      $0.githubIntegration.invalidate = {}
+      $0.continuousClock = TestClock()
+    }
+    store.exhaustivity = .off
+
+    await store.send(.setGithubIntegrationEnabled(isEnabled))
+
+    #expect(store.state.githubPullRequestRefreshOutage == nil)
+    #expect(store.state.pendingPullRequestRefreshByRepositoryID.isEmpty)
+    await store.skipInFlightEffects()
+  }
+
   @Test func successToastAutoDismissesAfterTheDelay() async {
     var state = makeState(repositories: [])
     state.reconcileSidebarForTesting()

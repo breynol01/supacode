@@ -139,7 +139,7 @@ struct GithubCLIClientTests {
       switch error {
       case .commandFailed:
         break
-      case .outdated, .unavailable, .gatewayTimeout:
+      case .outdated, .unavailable, .gatewayTimeout, .offline:
         Issue.record("Unexpected GithubCLIError: \(error.localizedDescription)")
       }
     } catch {
@@ -385,6 +385,35 @@ struct GithubCLIClientTests {
 
     let snapshot = await probe.snapshot()
     #expect(snapshot.loginCallCount == 2)
+  }
+
+  // The first two fixtures are `gh` 2.108.0's own stderr, captured with the host unresolvable and
+  // with the connection refused; the last two are the Go net errors `gh` prints with no route.
+  @Test(
+    arguments: [
+      "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com",
+      #"Post "https://api.github.com/graphql": proxyconnect tcp: dial tcp 127.0.0.1:9: connect: connection refused"#,
+      #"Post "https://api.github.com/graphql": dial tcp: lookup api.github.com: no such host"#,
+      #"Post "https://api.github.com/graphql": dial tcp 140.82.112.6:443: connect: network is unreachable"#,
+    ]
+  )
+  func batchPullRequestsClassifiesConnectionFailureAsOffline(stderr: String) async {
+    let shell = ShellClient(
+      run: { _, _, _ in ShellOutput(stdout: "/usr/bin/gh", stderr: "", exitCode: 0) },
+      runLoginImpl: { _, _, _, _ in
+        throw ShellClientError(command: "gh api graphql", stdout: "", stderr: stderr, exitCode: 1)
+      }
+    )
+    let client = GithubCLIClient.live(shell: shell)
+
+    do {
+      _ = try await client.batchPullRequests("github.com", "khoi", "repo", ["feature"])
+      Issue.record("Expected batchPullRequests to throw")
+    } catch GithubCLIError.offline {
+      // Expected.
+    } catch {
+      Issue.record("Unexpected error: \(error.localizedDescription)")
+    }
   }
 
   @Test func batchPullRequestsDeduplicatesBeforeChunking() async throws {
