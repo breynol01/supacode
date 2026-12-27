@@ -865,6 +865,9 @@ nonisolated private func runGh(
       if isGatewayTimeoutStderr(shellError.stderr) {
         throw GithubCLIError.gatewayTimeout
       }
+      if GithubCLIError.isConnectionFailure(stderr: shellError.stderr) {
+        throw GithubCLIError.offline
+      }
       let message = shellError.errorDescription ?? "Command failed: \(command)"
       throw GithubCLIError.commandFailed(message)
     }

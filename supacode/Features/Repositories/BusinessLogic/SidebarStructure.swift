@@ -703,6 +703,8 @@ extension RepositoriesFeature.Action {
       .refreshGithubIntegrationAvailability,
       .githubIntegrationAvailabilityUpdated,
       .repositoryPullRequestRefreshCompleted,
+      .repositoryPullRequestRefreshFailedOffline,
+      .pullRequestRefreshOutageProbeTick, .pullRequestRefreshOutageEnded,
       .setGithubIntegrationEnabled,
       .setMergedWorktreeAction,
       .setAutoDeleteArchivedWorktreesAfterDays,
