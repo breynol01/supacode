@@ -215,6 +215,7 @@ public struct ActivityDigest: Equatable, Sendable {
   public static func mask(_ text: String) -> String {
     var masked = text
     masked.replace(/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/, with: "<id>")
+    masked.replace(/(~|\/)[^'":,)]*\/(?=:)/, with: "<path>")  // A folder name may hold spaces (#137).
     masked.replace(/(~|\/)[^\s'":,)]+/, with: "<path>")
     masked.replace(/"[^"]*"/, with: "\"…\"")
     masked.replace(/'[^']*'/, with: "'…'")

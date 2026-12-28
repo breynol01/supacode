@@ -77,7 +77,44 @@ public struct ActivityEvent: Codable, Equatable, Sendable {
     _ level: Level, category: String, message: String, source: String, timestamp: Date = Date()
   ) -> ActivityEvent {
     ActivityEvent(
-      timestamp: timestamp, source: source, event: logEvent, level: level, category: category, message: message)
+      timestamp: timestamp, source: source, event: logEvent, level: level, category: category,
+      message: shortenedCommandFailure(message))
+  }
+
+  static let commandFailedMarker = "Command failed: "
+  static let maxCommandStderrLength = 200
+
+  /// Reduces a `ShellClientError` description to the program, its subcommand
+  /// and the start of stderr (#137). The full command comes first and can
+  /// outrun the cap on its own, which hid stderr and made the cut point (and
+  /// so the digest signature) depend on the length of the path before it.
+  /// Dropping the arguments also keeps query text out of the log.
+  static func shortenedCommandFailure(_ message: String) -> String {
+    guard let marker = message.firstRange(of: commandFailedMarker) else { return message }
+    var head = String(message[..<marker.lowerBound])
+    var rest = String(message[marker.upperBound...])
+    // Interpolating an enum case prints its payload debug-escaped: `commandFailed("…\nstderr:\n…")`.
+    if head.hasSuffix("(\""), rest.hasSuffix("\")") {
+      head = String(head.dropLast(2)) + ": "
+      rest = String(rest.dropLast(2)).replacing("\\n", with: "\n").replacing("\\\"", with: "\"")
+    }
+    let stdout = rest.firstRange(of: "\nstdout:\n")
+    let stderr = rest.firstRange(of: "\nstderr:\n")
+    var command = rest[..<(stdout?.lowerBound ?? stderr?.lowerBound ?? rest.endIndex)]
+    // `ShellClient.runLogin` wraps the program in a login shell that execs it from `$@`.
+    for exec in ["exec \"${__supacode_login_argv[@]}\" -- ", "exec $argv -- "] {
+      guard let wrapper = command.firstRange(of: exec) else { continue }
+      command = command[wrapper.upperBound...]
+      break
+    }
+    let words = command.split(separator: " ")
+    guard let program = words.first, program.hasPrefix("/"), let name = program.split(separator: "/").last
+    else { return message }
+    let subcommand = words.dropFirst().prefix(2).prefix { $0.wholeMatch(of: /[a-z][a-z0-9-]*/) != nil }
+    var short = head + commandFailedMarker + ([name] + Array(subcommand)).joined(separator: " ")
+    let errorText = stderr.map { rest[$0.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines) } ?? ""
+    if !errorText.isEmpty { short += "; stderr: " + String(errorText.prefix(maxCommandStderrLength)) }
+    return short
   }
 
   /// Builds an event from analytics-style properties: `outcome`, `duration_ms`,
