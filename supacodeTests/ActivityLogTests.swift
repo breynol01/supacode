@@ -169,12 +169,17 @@ struct ActivityDigestTests {
     #expect(ActivityDigest.signature(of: whole).hasSuffix("Code=260 \"…\" <userinfo>"))
   }
 
-  private static func refreshFailure(repositoryID: String, stderr: String) -> ActivityEvent {
+  private static let posixLoginShell =
+    "/bin/zsh -l -c __supacode_login_argv=(\"$@\"); set --; [ -f ~/.zshrc ] && . ~/.zshrc >/dev/null 2>&1; "
+    + "exec \"${__supacode_login_argv[@]}\""
+
+  private static func refreshFailure(
+    repositoryID: String, stderr: String, loginShell: String = posixLoginShell
+  ) -> ActivityEvent {
     let query = "query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { "
       + String(repeating: "pullRequests(first: 5) { nodes { number title } } ", count: 20) + "} }"
     let command =
-      "/bin/zsh -l -c __supacode_login_argv=(\"$@\"); set --; [ -f ~/.zshrc ] && . ~/.zshrc >/dev/null 2>&1; "
-      + "exec \"${__supacode_login_argv[@]}\" -- /opt/homebrew/bin/gh api graphql --hostname github.com "
+      "\(loginShell) -- /opt/homebrew/bin/gh api graphql --hostname github.com "
       + "-f query=\(query) -f owner=me -f repo=app"
     let shellError = ShellClientError(command: command, stdout: "", stderr: stderr, exitCode: 1)
     let error: any Error = GithubCLIError.commandFailed(shellError.errorDescription ?? "")
@@ -211,6 +216,45 @@ struct ActivityDigestTests {
       .error, category: "Git",
       message: "Command failed: /usr/bin/git -C /tmp/x fetch origin\nstderr:\nfatal: no remote", source: "mac")
     #expect(direct.message == "Command failed: git; stderr: fatal: no remote")
+  }
+
+  @Test func fishWrappedCommandFailuresAreShortenedAndStderrIsLimited() {
+    let fish = "/opt/homebrew/bin/fish -l -c source ~/.config/fish/config.fish; exec $argv"
+    let event = Self.refreshFailure(
+      repositoryID: "/Users/me/app/", stderr: String(repeating: "e", count: 500), loginShell: fish)
+    #expect(
+      event.message
+        == "Pull request refresh failed for /Users/me/app/: commandFailed: Command failed: gh api graphql; stderr: "
+        + String(repeating: "e", count: 200))
+    #expect(
+      ActivityDigest.signature(of: event)
+        == ActivityDigest.signature(of: Self.refreshFailure(repositoryID: "/Users/me/app/", stderr: String(repeating: "e", count: 300))))
+  }
+
+  @Test func spacedPathMaskStartsAtAWordAndStopsAtTheNextPath() {
+    #expect(ActivityDigest.mask("fetch/prune failed for /p/: x") == "fetch<path> failed for <path>: x")
+    #expect(ActivityDigest.mask("fetch/push timed out for /p/: x") == "fetch<path> timed out for <path>: x")
+    #expect(ActivityDigest.mask("ran /bin/a prune for /my repo/: x") == "ran <path> prune for <path>: x")
+    #expect(ActivityDigest.mask("ran /bin/a push for ~/my repo/: x") == "ran <path> push for <path>: x")
+  }
+
+  @Test func spacedPathEndingASentenceIsMaskedWhole() {
+    #expect(ActivityDigest.mask("no layout for /Users/me/Client Work/app/.") == "no layout for <path>.")
+    #expect(ActivityDigest.mask("no layout for /Users/me/app/.") == "no layout for <path>.")
+    #expect(ActivityDigest.mask("skipped /a/. then /my repo/: x") == "skipped <path>. then <path>: x")
+    #expect(ActivityDigest.mask("read /Users/me/.config twice") == "read <path> twice")
+  }
+
+  @Test func otherLongMessagesAreCutAfterTheirPathsAreMasked() {
+    let tail = String(repeating: "the remote end hung up; ", count: 30)
+    let short = ActivityEvent.log(
+      .error, category: "Git", message: "Sync failed for /Users/me/app/: \(tail)", source: "mac")
+    let long = ActivityEvent.log(
+      .error, category: "Git", message: "Sync failed for /Users/me/Client Work/a-much-longer-name/: \(tail)",
+      source: "mac")
+    #expect(short.message == long.message)
+    #expect(short.message?.hasPrefix("Sync failed for <path>: the remote end") == true)
+    #expect(ActivityDigest.signature(of: short) == ActivityDigest.signature(of: long))
   }
 
   @Test func newProblemsComeFirstAndKnownOnesAreNotNew() {

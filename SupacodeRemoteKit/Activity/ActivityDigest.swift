@@ -235,8 +235,7 @@ public struct ActivityDigest: Equatable, Sendable {
     masked.replace(/0x[0-9A-Fa-f]+/, with: "<ptr>")
     masked = collapseUserInfo(masked)
     masked.replace(/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/, with: "<id>")
-    masked.replace(/(~|\/)[^'":,)]*\/(?=:)/, with: "<path>")  // A folder name may hold spaces (#137).
-    masked.replace(/(~|\/)[^\s'":,)]+/, with: "<path>")
+    masked = maskPaths(masked)
     masked.replace(/"[^"]*"/, with: "\"…\"")
     masked.replace(/'[^']*'/, with: "'…'")
     masked.replace(/\b[0-9a-f]{7,}\b/, with: "<hex>")
@@ -269,6 +268,15 @@ public struct ActivityDigest: Equatable, Sendable {
     }
     result += rest
     return result
+  }
+
+  /// Masks paths only. A folder name may hold spaces, so a path that starts a word and ends in `/:`,
+  /// or in `/.` at the end of a sentence, is taken whole (#137); a space before `/` or `~` starts the next path instead.
+  static func maskPaths(_ text: String) -> String {
+    var masked = text
+    masked.replace(/(^|\s)(?:~|\/)(?:[^\s'":,)]|[ ](?![\/~]))*\/(:|\.(?=\s|$))/) { "\($0.1)<path>\($0.2)" }
+    masked.replace(/(~|\/)[^\s'":,)]+/, with: "<path>")
+    return masked
   }
 
   /// FNV-1a, 32 bits: stable across runs and platforms, unlike `hashValue`.
