@@ -215,12 +215,20 @@ public struct ActivityDigest: Equatable, Sendable {
   public static func mask(_ text: String) -> String {
     var masked = text
     masked.replace(/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/, with: "<id>")
-    masked.replace(/(~|\/)[^'":,)]*\/(?=:)/, with: "<path>")  // A folder name may hold spaces (#137).
-    masked.replace(/(~|\/)[^\s'":,)]+/, with: "<path>")
+    masked = maskPaths(masked)
     masked.replace(/"[^"]*"/, with: "\"…\"")
     masked.replace(/'[^']*'/, with: "'…'")
     masked.replace(/\b[0-9a-f]{7,}\b/, with: "<hex>")
     masked.replace(/\d+(\.\d+)?/, with: "<n>")
+    return masked
+  }
+
+  /// Masks paths only. A folder name may hold spaces, so a path that starts a word and ends in `/:` is
+  /// taken whole (#137); a space before `/` or `~` starts the next path instead.
+  static func maskPaths(_ text: String) -> String {
+    var masked = text
+    masked.replace(/(^|\s)(?:~|\/)(?:[^\s'":,)]|[ ](?![\/~]))*\/:/) { "\($0.1)<path>:" }
+    masked.replace(/(~|\/)[^\s'":,)]+/, with: "<path>")
     return masked
   }
 

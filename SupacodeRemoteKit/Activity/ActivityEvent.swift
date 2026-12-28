@@ -76,9 +76,11 @@ public struct ActivityEvent: Codable, Equatable, Sendable {
   public static func log(
     _ level: Level, category: String, message: String, source: String, timestamp: Date = Date()
   ) -> ActivityEvent {
-    ActivityEvent(
+    let short = shortenedCommandFailure(message)
+    // A path's length must not decide where a long message is cut, or one error splits into many signatures.
+    return ActivityEvent(
       timestamp: timestamp, source: source, event: logEvent, level: level, category: category,
-      message: shortenedCommandFailure(message))
+      message: short.count > maxMessageLength ? ActivityDigest.maskPaths(short) : short)
   }
 
   static let commandFailedMarker = "Command failed: "
