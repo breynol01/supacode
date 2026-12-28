@@ -235,6 +235,7 @@ public struct ActivityDigest: Equatable, Sendable {
     masked.replace(/0x[0-9A-Fa-f]+/, with: "<ptr>")
     masked = collapseUserInfo(masked)
     masked.replace(/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/, with: "<id>")
+    masked.replace(/(~|\/)[^'":,)]*\/(?=:)/, with: "<path>")  // A folder name may hold spaces (#137).
     masked.replace(/(~|\/)[^\s'":,)]+/, with: "<path>")
     masked.replace(/"[^"]*"/, with: "\"…\"")
     masked.replace(/'[^']*'/, with: "'…'")

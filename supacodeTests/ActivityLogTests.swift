@@ -169,6 +169,50 @@ struct ActivityDigestTests {
     #expect(ActivityDigest.signature(of: whole).hasSuffix("Code=260 \"…\" <userinfo>"))
   }
 
+  private static func refreshFailure(repositoryID: String, stderr: String) -> ActivityEvent {
+    let query = "query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { "
+      + String(repeating: "pullRequests(first: 5) { nodes { number title } } ", count: 20) + "} }"
+    let command =
+      "/bin/zsh -l -c __supacode_login_argv=(\"$@\"); set --; [ -f ~/.zshrc ] && . ~/.zshrc >/dev/null 2>&1; "
+      + "exec \"${__supacode_login_argv[@]}\" -- /opt/homebrew/bin/gh api graphql --hostname github.com "
+      + "-f query=\(query) -f owner=me -f repo=app"
+    let shellError = ShellClientError(command: command, stdout: "", stderr: stderr, exitCode: 1)
+    let error: any Error = GithubCLIError.commandFailed(shellError.errorDescription ?? "")
+    return ActivityEvent.log(
+      .error, category: "Repositories", message: "Pull request refresh failed for \(repositoryID): \(error)",
+      source: "mac")
+  }
+
+  @Test func longCommandFailuresKeepStderrAndShareOneSignature() {
+    let stderr = "error connecting to api.github.com\ncheck your internet connection"
+    let short = Self.refreshFailure(repositoryID: "/Users/me/app/", stderr: stderr)
+    let long = Self.refreshFailure(repositoryID: "/Users/me/Client Work/a-much-longer-name/", stderr: stderr)
+    #expect(ActivityDigest.signature(of: short) == ActivityDigest.signature(of: long))
+    #expect(ActivityDigest.signature(of: short).contains("<path>: commandFailed: Command failed: gh api graphql"))
+    for event in [short, long] {
+      let message = event.message ?? ""
+      #expect(message.contains("Command failed: gh api graphql; stderr: error connecting to api.github.com"))
+      #expect(message.contains("check your internet connection"))
+      #expect(!message.contains("pullRequests"))
+      #expect(!message.contains("__supacode_login_argv"))
+      #expect(message.count <= ActivityEvent.maxMessageLength + 1)
+    }
+  }
+
+  @Test func commandFailuresWithoutStderrOrAProgramPath() {
+    let silent = Self.refreshFailure(repositoryID: "/Users/me/app/", stderr: "")
+    #expect(
+      silent.message == "Pull request refresh failed for /Users/me/app/: commandFailed: Command failed: gh api graphql")
+    let plain = ActivityEvent.log(.error, category: "Git", message: "fetch failed", source: "mac")
+    #expect(plain.message == "fetch failed")
+    let prose = ActivityEvent.log(.error, category: "Git", message: "Command failed: could not start", source: "mac")
+    #expect(prose.message == "Command failed: could not start")
+    let direct = ActivityEvent.log(
+      .error, category: "Git",
+      message: "Command failed: /usr/bin/git -C /tmp/x fetch origin\nstderr:\nfatal: no remote", source: "mac")
+    #expect(direct.message == "Command failed: git; stderr: fatal: no remote")
+  }
+
   @Test func newProblemsComeFirstAndKnownOnesAreNotNew() {
     let old = ActivityEvent.log(.error, category: "Git", message: "fetch failed", source: "mac", timestamp: Self.at(30))
     let again = ActivityEvent.log(
