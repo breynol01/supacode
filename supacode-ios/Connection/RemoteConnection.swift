@@ -48,6 +48,30 @@ actor RemoteConnection {
   /// caller arriving just then reuses it instead of dialing again (#115).
   private let connection = SharedConnection<HostConfig, Connected>()
 
+  /// Fork (remote hardening): the address that connected last, kept across
+  /// disconnects so the next connect dials it first (#141).
+  private var lastConnected = LastConnected()
+
+  struct LastConnected {
+    private var entry: (config: HostConfig, host: String)?
+
+    mutating func record(_ host: String, for config: HostConfig) {
+      entry = (config, host)
+    }
+
+    /// After a failed connect: the address may now belong to another machine
+    /// (another network), whose key mismatch would end every later connect
+    /// before the primary was dialed.
+    mutating func clear() {
+      entry = nil
+    }
+
+    /// Nil for any other config: its addresses were never dialed.
+    func host(for config: HostConfig) -> String? {
+      entry?.config == config ? entry?.host : nil
+    }
+  }
+
   struct Connected: Sendable {
     let client: SSHClient
     let host: String
@@ -59,10 +83,13 @@ actor RemoteConnection {
   }
 
   /// Opens the connection; tests replace it to see whether a call got past the dial gate.
-  private let dialer: @Sendable (HostConfig) async throws -> Connected
+  /// The second argument is the address to dial first, if one is remembered.
+  private let dialer: @Sendable (HostConfig, String?) async throws -> Connected
 
   init(
-    dialer: @escaping @Sendable (HostConfig) async throws -> Connected = { try await RemoteConnection.connect($0) }
+    dialer: @escaping @Sendable (HostConfig, String?) async throws -> Connected = {
+      try await RemoteConnection.connect($0, preferring: $1)
+    }
   ) {
     self.dialer = dialer
   }
@@ -89,11 +116,19 @@ actor RemoteConnection {
       throw RemoteConnectionError.dialsSuspended
     }
     let dialer = dialer
-    return try await connection.value(
-      for: config, staleAfter: Self.dialStaleAfter(config), isLive: { $0.client.isConnected },
-      close: { try? await $0.client.close() },
-      dial: { try await dialer(config) }
-    ).client
+    let preferred = lastConnected.host(for: config)
+    do {
+      let connected = try await connection.value(
+        for: config, staleAfter: Self.dialStaleAfter(config), isLive: { $0.client.isConnected },
+        close: { try? await $0.client.close() },
+        dial: { try await dialer(config, preferred) }
+      )
+      lastConnected.record(connected.host, for: config)
+      return connected.client
+    } catch {
+      if !(error is CancellationError) { lastConnected.clear() }
+      throw error
+    }
   }
 
   /// Fork (activity log): the leading words of a command line, up to the
@@ -137,7 +172,14 @@ actor RemoteConnection {
     var record: ActivityRecorder = .liveValue
   }
 
-  static func connect(_ config: HostConfig) async throws -> Connected {
+  /// Fork (remote hardening): how long one address gets before the next is
+  /// dialed alongside it (#141).
+  static let dialStagger: Duration = .seconds(1)
+
+  /// Dials the candidate addresses staggered and keeps the first that
+  /// authenticates (#141): an unreachable primary costs `dialStagger`, not the
+  /// 10 s connect timeout.
+  static func connect(_ config: HostConfig, preferring lastConnected: String? = nil) async throws -> Connected {
     let identity = try SSHIdentity.loadOrCreate()
     let dialer = Dialer<SSHClient>(
       dial: { host in
@@ -147,55 +189,154 @@ actor RemoteConnection {
       },
       close: { try? await $0.close() }
     )
-    let connected = try await connect(hosts: config.candidateHosts, using: dialer)
+    let connected = try await connect(
+      hosts: config.candidateHosts(preferring: lastConnected),
+      // The primary's error is the meaningful one away from home.
+      errorOrder: config.candidateHosts,
+      using: dialer)
     return Connected(client: connected.client, host: connected.host)
   }
 
-  /// Tries each candidate address in order.
   static func connect<Client: Sendable>(
-    hosts: [String], using dialer: Dialer<Client>
+    hosts: [String], errorOrder: [String]? = nil, stagger: Duration = dialStagger, using dialer: Dialer<Client>
   ) async throws -> (client: Client, host: String) {
-    var primaryError: (any Error)?
-    for host in hosts {
-      let started = dialer.now()
-      do {
-        let newClient = try await dialer.dial(host)
-        let elapsed = started.duration(to: dialer.now())
-        guard !Task.isCancelled else {
-          // Abandoned (backgrounded or stale): nobody holds this client.
-          await dialer.close(newClient)
-          throw CancellationError()
-        }
-        DiagnosticsStore.log("ssh", "connected to \(host) in \(elapsed)")
-        dialer.record(
-          "connect", outcome: .ok, duration: elapsed, attributes: connectAttributes(host: host, elapsed: elapsed))
-        return (newClient, host)
-      } catch SSHClientError.allAuthenticationOptionsFailed {
-        DiagnosticsStore.log("ssh", "\(host) rejected this device's key", level: .error)
-        dialer.record("connect", outcome: .failed, message: "key rejected", attributes: ["host": host])
-        // Also what sshd's StrictModes produces when the home folder or ~/.ssh is
-        // writable by others: the key is listed but sshd won't read the file.
-        throw RemoteConnectionError.authenticationRejected
-      } catch {
-        // The Mac answered and refused (pin mismatch, cancelled): say so, don't
-        // quietly try another address.
-        let elapsed = started.duration(to: dialer.now())
-        guard !Task.isCancelled else {
-          // An abandoned dial's late error is neither a failure nor a reason
-          // to try the next address.
-          DiagnosticsStore.log("ssh", "abandoned dial to \(host) ended after \(elapsed)")
-          throw CancellationError()
-        }
-        DiagnosticsStore.log("ssh", "\(host) failed after \(elapsed): \(String(describing: error))", level: .warning)
-        dialer.record(
-          "connect", outcome: .failed, duration: elapsed, message: String(describing: error),
-          attributes: connectAttributes(host: host, elapsed: elapsed))
-        guard shouldTryNextHost(after: error) else { throw error }
-        primaryError = primaryError ?? error
+    let started = dialer.now()
+    let (host, client) = try await raceDials(
+      hosts: hosts,
+      errorOrder: errorOrder ?? hosts,
+      stagger: stagger,
+      dial: { try await loggedDial(host: $0, using: dialer) },
+      close: dialer.close
+    )
+    guard !Task.isCancelled else {
+      // Abandoned (backgrounded or stale): nobody holds this client.
+      await dialer.close(client)
+      throw CancellationError()
+    }
+    let elapsed = started.duration(to: dialer.now())
+    DiagnosticsStore.log("ssh", "connected to \(host) in \(elapsed)")
+    dialer.record(
+      "connect", outcome: .ok, duration: elapsed, attributes: connectAttributes(host: host, elapsed: elapsed))
+    return (client, host)
+  }
+
+  private static func loggedDial<Client: Sendable>(host: String, using dialer: Dialer<Client>) async throws -> Client {
+    let started = dialer.now()
+    do {
+      return try await dialer.dial(host)
+    } catch SSHClientError.allAuthenticationOptionsFailed {
+      DiagnosticsStore.log("ssh", "\(host) rejected this device's key", level: .error)
+      dialer.record("connect", outcome: .failed, message: "key rejected", attributes: ["host": host])
+      // Also what sshd's StrictModes produces when the home folder or ~/.ssh is
+      // writable by others: the key is listed but sshd won't read the file.
+      throw RemoteConnectionError.authenticationRejected
+    } catch {
+      // The other address won, or the connect was abandoned: not a failure.
+      // A key mismatch is logged even then: it can no longer fail the connect
+      // that the other address already completed, but it must not go unseen.
+      let elapsed = started.duration(to: dialer.now())
+      guard !Task.isCancelled || error is HostKeyMismatch else {
+        DiagnosticsStore.log("ssh", "abandoned dial to \(host) ended after \(elapsed)")
+        throw error
+      }
+      DiagnosticsStore.log("ssh", "\(host) failed after \(elapsed): \(String(describing: error))", level: .warning)
+      dialer.record(
+        "connect", outcome: .failed, duration: elapsed, message: String(describing: error),
+        attributes: connectAttributes(host: host, elapsed: elapsed))
+      throw error
+    }
+  }
+
+  private enum DialEvent<Connection: Sendable>: Sendable {
+    case connected(Int, Connection)
+    case failed(Int, any Error)
+    case staggerElapsed(Int)
+  }
+
+  /// Dials `hosts` in order, starting the next one when the one before it has
+  /// run for `stagger` or has failed as unreachable. The first dial to connect
+  /// wins; the others are cancelled, and closed if they connect anyway. A
+  /// failure that isn't "unreachable" (`shouldTryNextHost`) ends the race with
+  /// that error, so a key mismatch or a rejected key reported while the race
+  /// runs is never hidden by the other address. Once an address has won, a
+  /// later failure of a losing dial can't fail the connect (waiting for it
+  /// would bring back the 10 s); the dialer logs it. When every address is
+  /// unreachable, throws the error of the first host in `errorOrder`.
+  static func raceDials<Connection: Sendable>(
+    hosts: [String],
+    errorOrder: [String],
+    stagger: Duration = dialStagger,
+    clock: any Clock<Duration> = ContinuousClock(),
+    dial: @escaping @Sendable (String) async throws -> Connection,
+    close: @escaping @Sendable (Connection) async -> Void
+  ) async throws -> (host: String, connection: Connection) {
+    guard !hosts.isEmpty else { throw RemoteConnectionError.notConfigured }
+    let (events, continuation) = AsyncStream.makeStream(of: DialEvent<Connection>.self)
+    var dials: [Task<Connection, any Error>] = []
+    var timer: Task<Void, Never>?
+    var errors: [String: any Error] = [:]
+
+    func startNext() {
+      let index = dials.count
+      let host = hosts[index]
+      dials.append(
+        Task {
+          do {
+            let connection = try await dial(host)
+            continuation.yield(.connected(index, connection))
+            return connection
+          } catch {
+            continuation.yield(.failed(index, error))
+            throw error
+          }
+        })
+      timer?.cancel()
+      timer = nil
+      guard index + 1 < hosts.count else { return }
+      timer = Task {
+        guard (try? await clock.sleep(for: stagger)) != nil else { return }
+        continuation.yield(.staggerElapsed(index + 1))
       }
     }
-    // The primary's error is the meaningful one away from home.
-    throw primaryError ?? RemoteConnectionError.notConfigured
+
+    // Losers aren't awaited: a dial may not notice cancellation until its own
+    // connect timeout, and the winner shouldn't wait for that.
+    func finish(keeping winner: Int?) {
+      timer?.cancel()
+      continuation.finish()
+      for (index, task) in dials.enumerated() where index != winner {
+        task.cancel()
+        Task {
+          if let connection = try? await task.value { await close(connection) }
+        }
+      }
+    }
+
+    startNext()
+    for await event in events {
+      switch event {
+      case .connected(let index, let connection):
+        finish(keeping: index)
+        return (hosts[index], connection)
+      case .failed(let index, let error):
+        guard shouldTryNextHost(after: error) else {
+          finish(keeping: nil)
+          throw error
+        }
+        errors[hosts[index]] = error
+        if dials.count < hosts.count {
+          startNext()
+        } else if errors.count == hosts.count {
+          finish(keeping: nil)
+          throw errorOrder.lazy.compactMap { errors[$0] }.first ?? error
+        }
+      case .staggerElapsed(let index):
+        if index == dials.count { startNext() }
+      }
+    }
+    // The stream only ends early when this task is cancelled.
+    finish(keeping: nil)
+    throw CancellationError()
   }
 
   /// Whether a failed dial should move on to the next address: only when the

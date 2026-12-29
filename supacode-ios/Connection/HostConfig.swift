@@ -40,6 +40,14 @@ struct HostConfig: Codable, Equatable, Sendable {
     return hosts
   }
 
+  /// Fork (remote hardening): `candidateHosts` with the address that connected
+  /// last time moved to the front, so it gets the head start (#141).
+  func candidateHosts(preferring lastConnected: String?) -> [String] {
+    let hosts = candidateHosts
+    guard let lastConnected, let index = hosts.firstIndex(of: lastConnected) else { return hosts }
+    return [lastConnected] + hosts[..<index] + hosts[(index + 1)...]
+  }
+
   init() {}
 
   init(from decoder: any Decoder) throws {

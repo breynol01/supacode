@@ -12,7 +12,7 @@ struct BackgroundDialGateTests {
 
   /// A connection whose dialer records the attempt and throws `DialReached`, so nothing touches the network.
   private static func connection(counting dials: LockIsolated<Int>) -> RemoteConnection {
-    RemoteConnection { _ in
+    RemoteConnection { _, _ in
       dials.withValue { $0 += 1 }
       throw DialReached()
     }
