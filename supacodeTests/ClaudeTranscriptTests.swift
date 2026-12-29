@@ -165,6 +165,36 @@ struct ClaudeTranscriptTests {
     #expect(ChatMarkdown.blocks("**Note** this | that\n#hashtag") == [.paragraph("**Note** this | that\n#hashtag")])
   }
 
+  @Test func hidesHarnessInjectedTurns() throws {
+    var transcript = ClaudeTranscript()
+    transcript.append(
+      try Self.lines(
+        """
+        {"type":"user","uuid":"u1","message":{"role":"user","content":"Ship it"}}
+        {"type":"user","uuid":"u2","message":{"role":"user","content":"<task-notification>\\n<status>completed</status>\\n</task-notification>"}}
+        {"type":"user","uuid":"u3","message":{"role":"user","content":[{"type":"text","text":"<system-reminder>note</system-reminder>"}]}}
+        """))
+    #expect(transcript.items == [.user(id: "u1", text: "Ship it")])
+    #expect(transcript.lastUserText == "Ship it")
+  }
+
+  @Test func showsAPhotoNoteInsteadOfImageTags() throws {
+    var transcript = ClaudeTranscript()
+    transcript.append(
+      try Self.lines(
+        """
+        {"type":"user","uuid":"u1","message":{"role":"user","content":[{"type":"text","text":"Look at this\\n\\n[Image #1] Attached files:"},{"type":"image","source":{"type":"base64","data":"AA=="}}]}}
+        {"type":"user","uuid":"u2","message":{"role":"user","content":"[Image #2] [Image #3] Attached files:"}}
+        """))
+    #expect(
+      transcript.items == [
+        .user(id: "u1", text: "Look at this"),
+        .note(id: "u1-photos", text: "📷 1 photo"),
+        .note(id: "u2-photos", text: "📷 2 photos"),
+      ])
+    #expect(transcript.lastUserText == "Look at this")
+  }
+
   @Test func appendsIncrementallyAndPairsLateToolResults() throws {
     let all = try Self.lines(Self.jsonl)
     var transcript = ClaudeTranscript()
@@ -402,6 +432,36 @@ struct ClaudeTranscriptTests {
     ])
     #expect(
       screen.prompt == "Which features should we prioritize for the next release, given limited engineering time?")
+  }
+
+  @Test func aBusyScreenCarriesClaudesLiveStatusLine() {
+    let busy = ClaudeScreen(lines: [
+      "  Bash(make test)",
+      "  ⎿ \u{a0}Running…",
+      "",
+      "· Lollygagging… (29s · ↓ 2.5k tokens)",
+      "",
+      "────────────────────────────────────────",
+      "❯\u{a0}",
+      "────────────────────────────────────────",
+      "  ⏵⏵ bypass permissions on (shift+tab to cycle) · esc to interrupt",
+    ])
+    #expect(busy.isBusy)
+    #expect(busy.activity == "Lollygagging… · 29s · ↓ 2.5k tokens")
+    func activity(_ line: String) -> String? {
+      ClaudeScreen(lines: [line, "❯\u{a0}", "  ⏵⏵ bypass permissions on · esc to interrupt"]).activity
+    }
+    #expect(activity("✻ Thinking… (3s · esc to interrupt)") == "Thinking… · 3s")
+    #expect(activity("· item in a list (note)") == nil)
+    #expect(activity("⏺ Bash(make)") == nil)
+
+    let idle = ClaudeScreen(lines: [
+      "✻ Worked for 2m 3s (old line)",
+      "❯\u{a0}",
+      "  ⏵⏵ bypass permissions on (shift+tab to cycle)",
+    ])
+    #expect(!idle.isBusy)
+    #expect(idle.activity == nil)
   }
 
   @Test func numberedOutputWithoutAPromptIsNotAChoice() {

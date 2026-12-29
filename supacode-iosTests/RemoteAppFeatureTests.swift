@@ -978,6 +978,59 @@ struct RemoteAppFeatureTests {
     #expect(commands.value[3].contains("'--text' 'split step 2'"))
   }
 
+  @Test func aChoiceTappedWhileTypingInTheFreeTextFieldLeavesTheFieldFirst() async {
+    // Claude Code after "4. Type something else" was picked: the row is a text
+    // field and the footer says "enter to submit". A bare digit would be typed
+    // into the answer ("4. 2"), so the phone sends ↑ first.
+    let typing = ClaudeScreen(lines: [
+      "  Ask  Color   Size   Submit",
+      "  Which color should the QA fixture use?",
+      "    1. Red",
+      "    2. Green",
+      "    3. Blue",
+      "  ❯ 4. Type something else",
+      "",
+      "  ↑/↓ to navigate · enter to submit · ctrl+g to edit in Nvim · esc to cancel",
+    ])
+    #expect(typing.isTypingFreeText)
+    #expect(typing.choices.map(\.number) == [1, 2, 3, 4])
+    let commands = LockIsolated<[String]>([])
+    var state = ClaudeChatFeature.State(surfaceID: "S1", tabTitle: "claude")
+    state.screen = typing
+    state.freeTextChoice = 4
+    let store = TestStore(initialState: state) {
+      ClaudeChatFeature()
+    } withDependencies: {
+      $0.remoteClient.run = { command, _ in
+        commands.withValue { $0.append(command) }
+        return ""
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    // Tapping the field's own choice again types nothing.
+    await store.send(.choiceTapped(4))
+    #expect(commands.value.isEmpty)
+
+    await store.send(.choiceTapped(2)) { $0.freeTextChoice = nil }
+    await store.receive(\.keysTapped)
+    await store.receive(\.inputFinished)
+    // One key command (↑ then 2); a screen re-read may follow it.
+    let keys = commands.value.filter { $0.contains("'input'") }
+    #expect(keys.count == 1)
+    #expect(keys.first?.contains("'--key' 'up' && sleep 0.2 && ") == true)
+    #expect(keys.first?.hasSuffix("'--key' '2'") == true)
+
+    let choosing = ClaudeScreen(lines: [
+      "  ❯ 1. Red",
+      "    2. Green",
+      "    3. Type something else",
+      "  ↑/↓ to navigate · ←/→ to switch · enter to select · esc to cancel",
+    ])
+    #expect(!choosing.isTypingFreeText)
+  }
+
   @Test func modeSwitchWaitsOutAnUnreadableFooterThenPressesUntilTheTarget() async {
     let presses = LockIsolated(0)
     let screens = LockIsolated<[[String]]>([
