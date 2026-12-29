@@ -81,6 +81,17 @@ struct WidgetLoaderTests {
     #expect(WidgetAge.text(since: Self.now - seconds, now: Self.now) == text)
   }
 
+  @Test func fetchLogKeepsTheNewestAndReturnsOnlyNewOnes() {
+    let store = RemoteWidgetStore(
+      root: FileManager.default.temporaryDirectory.appending(path: "widget-log-\(UUID().uuidString)"))
+    defer { try? FileManager.default.removeItem(at: store.root) }
+    for index in 0..<45 {
+      WidgetFetchRecord.append(WidgetFetchRecord(startedAt: Self.now + TimeInterval(index)), to: store)
+    }
+    #expect(WidgetFetchRecord.recorded(after: nil, in: store).map(\.startedAt).first == Self.now + 5)
+    #expect(WidgetFetchRecord.recorded(after: Self.now + 43, in: store).map(\.startedAt) == [Self.now + 44])
+  }
+
   @Test func redrawsEachMinuteOnlyWhileSomethingIsCounting() {
     #expect(WidgetContent(summary: Self.fresh, status: .live).redrawTimes(from: Self.now) == [Self.now])
     var counting = Self.fresh

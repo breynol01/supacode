@@ -23,25 +23,7 @@ enum DiagnosticsStore {
   }
 }
 
-/// One fetch, kept in the App Group so a slow or killed widget can be explained.
-struct WidgetFetchRecord: Codable, Sendable {
-  var startedAt: Date
-  var milliseconds: Int
-  /// Memory before the fetch, and the peak once connected and once decoded.
-  /// iOS kills a widget that goes over its limit, without a word.
-  var startMegabytes: Double?
-  var fetchedMegabytes: Double?
-  var peakMegabytes: Double
-  var host: String?
-  var error: String?
-
-  static let maxRecords = 40
-
-  static func append(_ record: WidgetFetchRecord, to store: RemoteWidgetStore) {
-    let earlier = store.read([WidgetFetchRecord].self, from: .fetchLog) ?? []
-    _ = try? store.write(Array((earlier + [record]).suffix(maxRecords)), to: .fetchLog)
-  }
-
+extension WidgetFetchRecord {
   /// What this process uses now, as the system's limit counts it, and its most.
   static func megabytes() -> (now: Double, peak: Double) {
     var info = task_vm_info_data_t()

@@ -48,6 +48,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     // Fork (remote widget): the widget connects with the app's key and pins.
     SSHIdentity.shareWithWidget()
     HostKeyStore.shareWithWidget()
+    WidgetClient.logFetches()
     let host = store.withState(\.hostConfig)
     Task { await WidgetClient.liveValue.hostChanged(host) }
     if let surfaceID = UITestMode.openSurfaceID {
@@ -60,7 +61,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     ) { _ in DiagnosticsStore.markBackground() }
     NotificationCenter.default.addObserver(
       forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil
-    ) { _ in DiagnosticsStore.markForeground() }
+    ) { _ in
+      DiagnosticsStore.markForeground()
+      WidgetClient.logFetches()
+    }
     let center = UNUserNotificationCenter.current()
     center.delegate = self
     // Fork (actionable pushes): the buttons a prompt's push can ask for.

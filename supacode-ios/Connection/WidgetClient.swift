@@ -12,6 +12,22 @@ struct WidgetClient: Sendable {
   var hostChanged: @Sendable (_ host: HostConfig) async -> Void
 }
 
+extension WidgetClient {
+  private static let lastLoggedKey = "widgetFetchLastLogged"
+
+  /// Copies the widget's own fetch log into the app's diagnostics, which reach
+  /// the Mac; nothing outside the App Group can read it otherwise.
+  static func logFetches() {
+    guard let store = RemoteWidgetStore.appGroup() else { return }
+    let defaults = UserDefaults.standard
+    let records = WidgetFetchRecord.recorded(after: defaults.object(forKey: lastLoggedKey) as? Date, in: store)
+    for record in records {
+      DiagnosticsStore.log("widget", record.logLine, level: record.error == nil ? .info : .warning)
+    }
+    if let last = records.last { defaults.set(last.startedAt, forKey: lastLoggedKey) }
+  }
+}
+
 extension WidgetClient: DependencyKey {
   static let liveValue = WidgetClient(
     save: { summary in

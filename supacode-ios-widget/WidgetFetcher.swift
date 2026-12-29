@@ -32,7 +32,7 @@ enum WidgetFetcher {
 
   private static func fetch(host: HostConfig, store: RemoteWidgetStore, token: String?) async throws -> WidgetSummary {
     let started = ContinuousClock.now
-    var record = WidgetFetchRecord(startedAt: Date(), milliseconds: 0, peakMegabytes: 0)
+    var record = WidgetFetchRecord(startedAt: Date())
     record.startMegabytes = WidgetFetchRecord.megabytes().now
     let result: Result<RemoteSnapshot, any Error>
     do {
