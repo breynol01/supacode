@@ -1,0 +1,668 @@
+import Foundation
+
+// MARK: - Wire.
+
+/// `supacode remote claude --surface <id>` output: the Claude Code session in a
+/// tab. `lines` are pre-filtered transcript lines; `screen` is the tab's
+/// visible text (the live mode and choice prompts aren't in the transcript).
+/// `plan` is the plan file's Markdown while a plan-approval prompt is on
+/// screen; the transcript's `ExitPlanMode` call carries no plan text.
+public struct ClaudeSessionResponse: Codable, Equatable, Sendable {
+  public var sessionID: String?
+  public var status: String?
+  public var offset: Int?
+  public var lines: [ClaudeTranscriptLine]?
+  public var screen: [String]?
+  public var plan: String?
+
+  public init(
+    sessionID: String? = nil,
+    status: String? = nil,
+    offset: Int? = nil,
+    lines: [ClaudeTranscriptLine]? = nil,
+    screen: [String]? = nil,
+    plan: String? = nil
+  ) {
+    self.sessionID = sessionID
+    self.status = status
+    self.offset = offset
+    self.lines = lines
+    self.screen = screen
+    self.plan = plan
+  }
+}
+
+/// One transcript line, after the CLI's filter (see `ClaudeTranscriptReader`).
+public struct ClaudeTranscriptLine: Codable, Equatable, Sendable {
+  public var type: String
+  public var uuid: String?
+  public var subtype: String?
+  public var permissionMode: String?
+  public var aiTitle: String?
+  public var message: Message?
+
+  public init(
+    type: String,
+    uuid: String? = nil,
+    subtype: String? = nil,
+    permissionMode: String? = nil,
+    aiTitle: String? = nil,
+    message: Message? = nil
+  ) {
+    self.type = type
+    self.uuid = uuid
+    self.subtype = subtype
+    self.permissionMode = permissionMode
+    self.aiTitle = aiTitle
+    self.message = message
+  }
+
+  public struct Message: Codable, Equatable, Sendable {
+    public var id: String?
+    public var role: String?
+    public var model: String?
+    public var content: Content?
+
+    public init(id: String? = nil, role: String? = nil, model: String? = nil, content: Content? = nil) {
+      self.id = id
+      self.role = role
+      self.model = model
+      self.content = content
+    }
+  }
+
+  /// A user prompt is a plain string; everything else is a block list.
+  public enum Content: Codable, Equatable, Sendable {
+    case text(String)
+    case blocks([Block])
+
+    public init(from decoder: any Decoder) throws {
+      let container = try decoder.singleValueContainer()
+      if let text = try? container.decode(String.self) {
+        self = .text(text)
+      } else {
+        self = .blocks(try container.decode([Block].self))
+      }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .text(let text): try container.encode(text)
+      case .blocks(let blocks): try container.encode(blocks)
+      }
+    }
+  }
+
+  public struct Block: Codable, Equatable, Sendable {
+    public var type: String
+    public var text: String?
+    public var id: String?
+    public var name: String?
+    public var input: JSONValue?
+    public var toolUseID: String?
+    public var content: String?
+    public var isError: Bool?
+
+    enum CodingKeys: String, CodingKey {
+      case type, text, id, name, input, content
+      case toolUseID = "tool_use_id"
+      case isError = "is_error"
+    }
+
+    public init(
+      type: String,
+      text: String? = nil,
+      id: String? = nil,
+      name: String? = nil,
+      input: JSONValue? = nil,
+      toolUseID: String? = nil,
+      content: String? = nil,
+      isError: Bool? = nil
+    ) {
+      self.type = type
+      self.text = text
+      self.id = id
+      self.name = name
+      self.input = input
+      self.toolUseID = toolUseID
+      self.content = content
+      self.isError = isError
+    }
+  }
+}
+
+/// Minimal JSON tree for tool inputs, whose shape varies by tool.
+public enum JSONValue: Codable, Equatable, Sendable {
+  case string(String)
+  case number(Double)
+  case bool(Bool)
+  case object([String: JSONValue])
+  case array([JSONValue])
+  case null
+
+  public init(from decoder: any Decoder) throws {
+    let container = try decoder.singleValueContainer()
+    if container.decodeNil() {
+      self = .null
+    } else if let value = try? container.decode(Bool.self) {
+      self = .bool(value)
+    } else if let value = try? container.decode(Double.self) {
+      self = .number(value)
+    } else if let value = try? container.decode(String.self) {
+      self = .string(value)
+    } else if let value = try? container.decode([JSONValue].self) {
+      self = .array(value)
+    } else {
+      self = .object(try container.decode([String: JSONValue].self))
+    }
+  }
+
+  public func encode(to encoder: any Encoder) throws {
+    var container = encoder.singleValueContainer()
+    switch self {
+    case .string(let value): try container.encode(value)
+    case .number(let value): try container.encode(value)
+    case .bool(let value): try container.encode(value)
+    case .object(let value): try container.encode(value)
+    case .array(let value): try container.encode(value)
+    case .null: try container.encodeNil()
+    }
+  }
+
+  public subscript(key: String) -> JSONValue? {
+    if case .object(let object) = self { return object[key] }
+    return nil
+  }
+
+  public var stringValue: String? {
+    if case .string(let value) = self { return value }
+    return nil
+  }
+}
+
+// MARK: - Chat model.
+
+/// One row of the phone's chat view.
+public enum ClaudeChatItem: Equatable, Identifiable, Sendable {
+  case user(id: String, text: String)
+  case assistant(id: String, text: String)
+  case tool(ClaudeToolCall)
+  case note(id: String, text: String)
+  case compacted(id: String)
+
+  public var id: String {
+    switch self {
+    case .user(let id, _), .assistant(let id, _), .note(let id, _), .compacted(let id): id
+    case .tool(let call): call.id
+    }
+  }
+}
+
+public struct ClaudeToolCall: Equatable, Identifiable, Sendable {
+  public enum Status: Equatable, Sendable {
+    case running
+    case succeeded
+    case failed
+  }
+
+  public var id: String
+  public var name: String
+  public var summary: String
+  public var status: Status
+  public var result: String?
+  /// `AskUserQuestion`'s questions, with each option's description.
+  public var questions: [ClaudeQuestion]
+
+  public init(
+    id: String,
+    name: String,
+    summary: String,
+    status: Status,
+    result: String? = nil,
+    questions: [ClaudeQuestion] = []
+  ) {
+    self.id = id
+    self.name = name
+    self.summary = summary
+    self.status = status
+    self.result = result
+    self.questions = questions
+  }
+}
+
+/// One `AskUserQuestion` question, as Claude wrote it.
+public struct ClaudeQuestion: Equatable, Sendable {
+  public struct Option: Equatable, Sendable {
+    public var label: String
+    public var description: String?
+
+    public init(label: String, description: String? = nil) {
+      self.label = label
+      self.description = description
+    }
+  }
+
+  public var question: String
+  public var options: [Option]
+
+  public init(question: String, options: [Option]) {
+    self.question = question
+    self.options = options
+  }
+
+  static func parse(_ input: JSONValue?) -> [ClaudeQuestion] {
+    guard case .array(let questions) = input?["questions"] else { return [] }
+    return questions.compactMap { value in
+      guard let question = value["question"]?.stringValue else { return nil }
+      var options: [Option] = []
+      if case .array(let list) = value["options"] {
+        options = list.compactMap { option in
+          guard let label = option["label"]?.stringValue else { return nil }
+          let description = option["description"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines)
+          return Option(label: label, description: description?.isEmpty == false ? description : nil)
+        }
+      }
+      return ClaudeQuestion(question: question, options: options)
+    }
+  }
+}
+
+/// The session as the phone renders it, built incrementally from transcript lines.
+public struct ClaudeTranscript: Equatable, Sendable {
+  public private(set) var items: [ClaudeChatItem] = []
+  public private(set) var model: String?
+  public private(set) var permissionMode: String?
+  public private(set) var title: String?
+  private var toolIndex: [String: Int] = [:]
+  private var assistantIndex: [String: Int] = [:]
+
+  public init() {}
+
+  public mutating func append(_ lines: [ClaudeTranscriptLine]) {
+    for line in lines { append(line) }
+  }
+
+  /// Questions of an `AskUserQuestion` call still waiting on an answer.
+  public var pendingQuestions: [ClaudeQuestion] {
+    for item in items.reversed() {
+      if case .tool(let call) = item, call.status == .running, !call.questions.isEmpty { return call.questions }
+    }
+    return []
+  }
+
+  /// Text of the newest user prompt, to retire an optimistic bubble.
+  public var lastUserText: String? {
+    for item in items.reversed() {
+      if case .user(_, let text) = item { return text }
+    }
+    return nil
+  }
+
+  private mutating func append(_ line: ClaudeTranscriptLine) {
+    switch line.type {
+    case "permission-mode":
+      permissionMode = line.permissionMode ?? permissionMode
+    case "ai-title":
+      title = line.aiTitle ?? title
+    case "system" where line.subtype == "compact_boundary":
+      items.append(.compacted(id: line.uuid ?? "compact-\(items.count)"))
+    case "user":
+      appendUser(line)
+    case "assistant":
+      appendAssistant(line)
+    default:
+      break
+    }
+  }
+
+  private mutating func appendUser(_ line: ClaudeTranscriptLine) {
+    let id = line.uuid ?? "user-\(items.count)"
+    switch line.message?.content {
+    case .text(let text):
+      if let shown = Self.displayPrompt(text) {
+        items.append(shown.isNote ? .note(id: id, text: shown.text) : .user(id: id, text: shown.text))
+      }
+    case .blocks(let blocks):
+      for block in blocks {
+        switch block.type {
+        case "tool_result":
+          guard let toolID = block.toolUseID, let index = toolIndex[toolID], case .tool(var call) = items[index] else {
+            continue
+          }
+          call.status = block.isError == true ? .failed : .succeeded
+          call.result = block.content
+          items[index] = .tool(call)
+        case "text":
+          if let text = block.text, let shown = Self.displayPrompt(text) {
+            items.append(shown.isNote ? .note(id: id, text: shown.text) : .user(id: id, text: shown.text))
+          }
+        default:
+          break
+        }
+      }
+    case nil:
+      break
+    }
+  }
+
+  private mutating func appendAssistant(_ line: ClaudeTranscriptLine) {
+    if let model = line.message?.model, !model.hasPrefix("<") { self.model = model }
+    guard case .blocks(let blocks) = line.message?.content else { return }
+    let messageID = line.message?.id ?? line.uuid ?? "assistant-\(items.count)"
+    for block in blocks {
+      switch block.type {
+      case "text":
+        guard let text = block.text?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else { continue }
+        // Claude writes one block per line; consecutive text blocks of one
+        // message read as one reply.
+        if let index = assistantIndex[messageID], index == items.count - 1,
+          case .assistant(let id, let existing) = items[index]
+        {
+          items[index] = .assistant(id: id, text: existing + "\n\n" + text)
+        } else {
+          assistantIndex[messageID] = items.count
+          items.append(.assistant(id: line.uuid ?? "\(messageID)-\(items.count)", text: text))
+        }
+      case "tool_use":
+        guard let toolID = block.id else { continue }
+        let name = block.name ?? "Tool"
+        toolIndex[toolID] = items.count
+        let questions = name == "AskUserQuestion" ? ClaudeQuestion.parse(block.input) : []
+        items.append(
+          .tool(
+            ClaudeToolCall(
+              id: toolID, name: name, summary: Self.summary(name: name, input: block.input), status: .running,
+              questions: questions)))
+      default:
+        break
+      }
+    }
+  }
+
+  /// One-line description of a tool call.
+  static func summary(name: String, input: JSONValue?) -> String {
+    func string(_ key: String) -> String? { input?[key]?.stringValue }
+    let value: String? =
+      switch name {
+      case "Bash": string("description") ?? string("command")
+      case "Read", "Write", "Edit", "MultiEdit", "NotebookEdit":
+        string("file_path").map { ($0 as NSString).lastPathComponent }
+      case "Grep", "Glob": string("pattern")
+      case "WebFetch": string("url")
+      case "WebSearch": string("query")
+      case "Task", "Agent": string("description")
+      case "AskUserQuestion": input?["questions"].flatMap { Self.firstQuestion($0) }
+      case "ExitPlanMode": "Plan ready for review"
+      default: nil
+      }
+    return (value ?? "").replacingOccurrences(of: "\n", with: " ")
+  }
+
+  private static func firstQuestion(_ value: JSONValue) -> String? {
+    if case .array(let questions) = value { return questions.first?["question"]?.stringValue }
+    return nil
+  }
+
+  /// Slash commands and interruptions arrive as tagged prompt text.
+  static func displayPrompt(_ text: String) -> (text: String, isNote: Bool)? {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    guard !trimmed.isEmpty else { return nil }
+    if trimmed.hasPrefix("<local-command") || trimmed.hasPrefix("<system-reminder") { return nil }
+    if let name = tag("command-name", in: trimmed) {
+      let args = tag("command-args", in: trimmed) ?? ""
+      return ((args.isEmpty ? name : "\(name) \(args)"), true)
+    }
+    if trimmed.hasPrefix("[Request interrupted") { return ("Interrupted", true) }
+    return (trimmed, false)
+  }
+
+  private static func tag(_ name: String, in text: String) -> String? {
+    guard let open = text.range(of: "<\(name)>"),
+      let close = text.range(of: "</\(name)>", range: open.upperBound..<text.endIndex)
+    else { return nil }
+    return String(text[open.upperBound..<close.lowerBound]).trimmingCharacters(in: .whitespacesAndNewlines)
+  }
+}
+
+// MARK: - Screen.
+
+/// Claude Code's permission modes, as its footer names them.
+public enum ClaudeMode: String, CaseIterable, Equatable, Sendable {
+  case manual
+  case acceptEdits
+  case plan
+  case auto
+  case bypass
+
+  public var label: String {
+    switch self {
+    case .manual: "Ask"
+    case .acceptEdits: "Accept edits"
+    case .plan: "Plan"
+    case .auto: "Auto"
+    case .bypass: "Bypass"
+    }
+  }
+
+  /// Footer text Claude Code prints for the mode.
+  var footer: String {
+    switch self {
+    case .manual: "manual mode on"
+    case .acceptEdits: "accept edits on"
+    case .plan: "plan mode on"
+    case .auto: "auto mode on"
+    case .bypass: "bypass permissions on"
+    }
+  }
+
+  /// Transcript `permission-mode` values.
+  public init?(transcriptValue: String) {
+    switch transcriptValue {
+    case "default": self = .manual
+    case "acceptEdits": self = .acceptEdits
+    case "plan": self = .plan
+    case "auto": self = .auto
+    case "bypassPermissions": self = .bypass
+    default: return nil
+    }
+  }
+}
+
+/// What the tab's screen says right now.
+public struct ClaudeScreen: Equatable, Sendable {
+  public struct Choice: Equatable, Identifiable, Sendable {
+    public var number: Int
+    public var label: String
+    /// The option's description: the lines indented under it on screen, or
+    /// the exact text from the transcript (see `withDetails(from:)`).
+    public var detail: String?
+    /// A multi-select option's checkbox (`[ ]` / `[✔]`); nil on a single-choice prompt.
+    public var isChecked: Bool?
+    public var id: Int { number }
+
+    public init(number: Int, label: String, detail: String? = nil, isChecked: Bool? = nil) {
+      self.number = number
+      self.label = label
+      self.detail = detail
+      self.isChecked = isChecked
+    }
+
+    /// Picking it opens a text field ("Type something", "Tell Claude what to
+    /// change") rather than answering.
+    public var isFreeText: Bool {
+      let lower = label.lowercased()
+      return lower.hasPrefix("type something") || lower.hasPrefix("type here") || lower.contains("tell claude what to")
+    }
+  }
+
+  public var mode: ClaudeMode?
+  public var isBusy: Bool
+  /// A numbered prompt waiting on the user (a question or a permission request).
+  public var prompt: String?
+  public var choices: [Choice]
+  /// The prompt is `ExitPlanMode`'s "Would you like to proceed?".
+  public var isPlanApproval: Bool
+
+  /// Options are checkboxes: a digit toggles one, and Submit (→) moves on to
+  /// Claude's "Review your answers" page.
+  public var isMultiSelect: Bool { choices.contains { $0.isChecked != nil } }
+
+  public init(
+    mode: ClaudeMode? = nil,
+    isBusy: Bool = false,
+    prompt: String? = nil,
+    choices: [Choice] = [],
+    isPlanApproval: Bool = false
+  ) {
+    self.mode = mode
+    self.isBusy = isBusy
+    self.prompt = prompt
+    self.choices = choices
+    self.isPlanApproval = isPlanApproval
+  }
+
+  /// Footer hints of Claude Code's choice prompts. The plan-approval prompt
+  /// shows only its editor hint ("ctrl+g to edit in Nvim · <plan path>").
+  static let choosingHints = [
+    "esc to cancel", "enter to select", "enter to confirm", "ctrl+g to edit", "ctrl-g to edit",
+  ]
+
+  public init(lines: [String]) {
+    // The CLI sends the last 60 lines; a question with described options
+    // easily runs past 30.
+    let raw = Array(lines.suffix(60))
+    let tail = raw.map { $0.trimmingCharacters(in: .whitespaces) }
+    let footer = tail.suffix(4).joined(separator: " ").lowercased()
+    mode = ClaudeMode.allCases.first { footer.contains($0.footer) }
+    isBusy = tail.suffix(8).contains { $0.lowercased().contains("esc to interrupt") }
+    prompt = nil
+    choices = []
+    isPlanApproval = false
+    let hints = tail.suffix(8).map { $0.lowercased() }
+    // The multi-select review page ("Submit answers / Cancel") has no footer hint.
+    let isReview = tail.suffix(12).contains { $0.lowercased() == Self.reviewHeading }
+    guard isReview || hints.contains(where: { line in Self.choosingHints.contains { line.contains($0) } }) else {
+      return
+    }
+    var firstChoiceIndex: Int?
+    // Column of the current choice's number; deeper-indented lines under it
+    // are its description.
+    var column: Int?
+    var details: [String] = []
+    func flushDetail() {
+      guard !choices.isEmpty, !details.isEmpty else { return }
+      choices[choices.count - 1].detail = details.joined(separator: " ")
+    }
+    for (index, line) in raw.enumerated() {
+      if let (choice, numberColumn) = Self.parseChoice(line) {
+        flushDetail()
+        details = []
+        if choices.last.map({ choice.number <= $0.number }) == true {
+          // A new list started further down; keep only the last one.
+          choices = []
+          firstChoiceIndex = nil
+        }
+        if firstChoiceIndex == nil { firstChoiceIndex = index }
+        choices.append(choice)
+        column = numberColumn
+        continue
+      }
+      guard let numberColumn = column else { continue }
+      let text = tail[index]
+      if text.isEmpty { continue }
+      let indent = line.prefix { $0 == " " }.count
+      if indent > numberColumn {
+        details.append(text)
+      } else {
+        column = nil
+      }
+    }
+    flushDetail()
+    if isReview, !choices.isEmpty {
+      prompt = "Review your answers"
+    } else if let first = firstChoiceIndex {
+      prompt = Self.prompt(above: first, in: tail)
+    }
+    isPlanApproval =
+      !choices.isEmpty
+      && (prompt?.lowercased().contains("would you like to proceed") == true
+        || hints.contains { $0.contains("ctrl+g to edit") || $0.contains("ctrl-g to edit") })
+  }
+
+  /// Fills each choice's description from the pending `AskUserQuestion`
+  /// call: exact text, where the screen may have wrapped or cut it.
+  public func withDetails(from questions: [ClaudeQuestion]) -> ClaudeScreen {
+    guard !choices.isEmpty, !questions.isEmpty else { return self }
+    let current = prompt.flatMap { prompt in questions.first { $0.question == prompt } }
+    let ordered = (current.map { [$0] } ?? []) + questions
+    var copy = self
+    for index in copy.choices.indices {
+      let label = Self.normalized(copy.choices[index].label)
+      let match = ordered.lazy.flatMap(\.options).first { option in
+        let candidate = Self.normalized(option.label)
+        if label.hasSuffix("…") { return candidate.hasPrefix(label.dropLast()) }
+        return candidate == label
+      }
+      if let description = match?.description { copy.choices[index].detail = description }
+    }
+    return copy
+  }
+
+  static let reviewHeading = "review your answers"
+
+  /// The question above the first choice. A long one wraps over several
+  /// lines; skip blank lines just above the list, then take lines up to the
+  /// next blank line, rule, or question tab bar (`←  ☐ Fruits  ✔ Submit  →`).
+  /// A left bar (`│ `) on the question's lines is dropped.
+  static func prompt(above first: Int, in tail: [String]) -> String? {
+    var lines: [String] = []
+    for raw in tail[..<first].reversed() {
+      // A long question is drawn with a bar down its left edge (`│ `).
+      let line = raw.hasPrefix("│") ? raw.dropFirst().trimmingCharacters(in: .whitespaces) : raw
+      let isRule = !line.isEmpty && line.allSatisfy { "─━-═".contains($0) }
+      let isTabBar = line.hasPrefix("←") || line.hasPrefix("☐") || line.hasPrefix("☒") || line.hasPrefix("✔")
+      if line.isEmpty {
+        if lines.isEmpty { continue }
+        break
+      }
+      if isRule || isTabBar || choice(line) != nil || lines.count == 4 { break }
+      lines.insert(line, at: 0)
+    }
+    return lines.isEmpty ? nil : lines.joined(separator: " ")
+  }
+
+  /// Drops a multi-select checkbox (`[ ] `, `[✔] `) from a label.
+  private static func normalized(_ label: String) -> String {
+    var text = Substring(label.trimmingCharacters(in: .whitespaces))
+    if text.hasPrefix("["), let close = text.firstIndex(of: "]"), text.distance(from: text.startIndex, to: close) <= 2 {
+      text = text[text.index(after: close)...].drop { $0 == " " }
+    }
+    return String(text)
+  }
+
+  /// `❯ 1. Yes` or `  2. No`; descriptions on following lines are read by `init(lines:)`.
+  static func choice(_ line: String) -> Choice? { parseChoice(line)?.choice }
+
+  /// The choice and the column its number starts at.
+  static func parseChoice(_ line: String) -> (choice: Choice, column: Int)? {
+    var text = Substring(line)
+    var column = 0
+    while let first = text.first, first == " " || first == "❯" {
+      text = text.dropFirst()
+      column += 1
+    }
+    guard let dot = text.firstIndex(of: "."), let number = Int(text[..<dot]), (1...9).contains(number) else {
+      return nil
+    }
+    var label = text[text.index(after: dot)...].trimmingCharacters(in: .whitespaces)
+    var isChecked: Bool?
+    if label.hasPrefix("["), let close = label.firstIndex(of: "]"), label.distance(from: label.startIndex, to: close) <= 2 {
+      let mark = label[label.index(after: label.startIndex)..<close]
+      isChecked = !mark.trimmingCharacters(in: .whitespaces).isEmpty
+      label = label[label.index(after: close)...].trimmingCharacters(in: .whitespaces)
+    }
+    guard !label.isEmpty else { return nil }
+    return (Choice(number: number, label: label, isChecked: isChecked), column)
+  }
+}
