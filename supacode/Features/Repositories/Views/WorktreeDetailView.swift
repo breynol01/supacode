@@ -388,6 +388,9 @@ struct WorktreeDetailView: View {
       .focusedAction(\.splitTerminalAction, enabled: hasActiveWorktree) { direction in
         store.send(.splitTerminal(direction))
       }
+      .focusedAction(\.openBrowserSplitAction, enabled: showsTerminals) {
+        store.send(.openBrowserSplit)
+      }
       .focusedSceneAction(\.toggleWindowModeAction, enabled: showsTerminals) {
         store.send(.toggleWindowModeForFocusedPane)
       }
