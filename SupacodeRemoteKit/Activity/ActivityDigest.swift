@@ -65,7 +65,27 @@ public struct ActivityDigest: Equatable, Sendable {
     public var start: Date
   }
 
+  /// Fork (remote hardening): a main-thread stall the Mac watchdog saw (#99).
+  public struct Stall: Equatable, Sendable {
+    public var start: Date
+    /// Nil when no recovery was logged in the window (still stuck, or killed).
+    public var durationMs: Int?
+    /// The `sample` capture folder, when one was taken.
+    public var capture: String?
+
+    public init(start: Date, durationMs: Int?, capture: String?) {
+      self.start = start
+      self.durationMs = durationMs
+      self.capture = capture
+    }
+  }
+
   public var window: DateInterval
+  /// Fork (remote hardening): stalls, Mac heartbeat gaps over `heartbeatGap`,
+  /// and launches that ran an older build than the one installed (#99, #105).
+  public var stalls: [Stall] = []
+  public var heartbeatGaps: [DateInterval] = []
+  public var staleBuilds: [ActivityEvent] = []
   public var eventCounts: [String: Int]
   public var sources: [String]
   public var problems: [Problem]
@@ -80,7 +100,8 @@ public struct ActivityDigest: Equatable, Sendable {
   public static func == (lhs: ActivityDigest, rhs: ActivityDigest) -> Bool {
     lhs.window == rhs.window && lhs.eventCounts == rhs.eventCounts && lhs.sources == rhs.sources
       && lhs.problems == rhs.problems && lhs.reports == rhs.reports && lhs.slow == rhs.slow
-      && lhs.storms == rhs.storms && lhs.quiet == rhs.quiet
+      && lhs.storms == rhs.storms && lhs.quiet == rhs.quiet && lhs.stalls == rhs.stalls
+      && lhs.heartbeatGaps == rhs.heartbeatGaps && lhs.staleBuilds == rhs.staleBuilds
       && lhs.topEvents.map(\.0) == rhs.topEvents.map(\.0) && lhs.topEvents.map(\.1) == rhs.topEvents.map(\.1)
   }
 
@@ -94,9 +115,16 @@ public struct ActivityDigest: Equatable, Sendable {
   /// A p95 this many times the baseline is slow.
   public static let slowdownFactor = 2.0
   static let minimumSamples = 3
+  /// Heartbeats come every 15 min; a gap past this means the app wasn't
+  /// running, was stuck, or the Mac slept.
+  public static let heartbeatGap: TimeInterval = 30 * 60
+  public static let heartbeatEvent = "heartbeat"
 
   /// Events that repeat by design, so they never count as a storm.
-  public static let stormExempt: Set<String> = [ActivityEvent.logEvent, "app_launched", "connect"]
+  public static let stormExempt: Set<String> = [
+    ActivityEvent.logEvent, "app_launched", "connect", heartbeatEvent, "cli_query_slow", "cli_query_abandoned",
+    "remote_snapshot_served_stale",
+  ]
 
   // MARK: Building.
 
@@ -115,6 +143,9 @@ public struct ActivityDigest: Equatable, Sendable {
     problems = Self.findProblems(inWindow: inWindow, before: before)
     slow = Self.findSlow(inWindow: inWindow, before: before)
     storms = Self.findStorms(inWindow)
+    stalls = Self.findStalls(inWindow)
+    heartbeatGaps = Self.findHeartbeatGaps(inWindow)
+    staleBuilds = inWindow.filter { $0.event == "app_build_stale" }
 
     let features = inWindow.filter { $0.event != ActivityEvent.logEvent }
     let usedNow = Set(features.map(\.event))
@@ -130,11 +161,44 @@ public struct ActivityDigest: Equatable, Sendable {
   }
 
   public var isQuiet: Bool {
-    problems.isEmpty && reports.isEmpty && slow.isEmpty && storms.isEmpty
+    problems.isEmpty && reports.isEmpty && slow.isEmpty && storms.isEmpty && stalls.isEmpty
+      && heartbeatGaps.isEmpty && staleBuilds.isEmpty
+  }
+
+  /// Pairs each `main_thread_stall` with the next recovery.
+  private static func findStalls(_ events: [ActivityEvent]) -> [Stall] {
+    var result: [Stall] = []
+    for event in events where event.source == "mac" {
+      switch event.event {
+      case "main_thread_stall":
+        let start = event.attributes["started_at"].flatMap { try? Date($0, strategy: .iso8601) } ?? event.timestamp
+        result.append(Stall(start: start, durationMs: nil, capture: event.attributes["capture"]))
+      case "main_thread_stall_recovered":
+        if let index = result.lastIndex(where: { $0.durationMs == nil }) {
+          result[index].durationMs = event.durationMs
+        } else {
+          // Its stall began before the window.
+          let start = event.timestamp.addingTimeInterval(-Double(event.durationMs ?? 0) / 1000)
+          result.append(Stall(start: start, durationMs: event.durationMs, capture: nil))
+        }
+      default:
+        continue
+      }
+    }
+    return result
+  }
+
+  /// Gaps between consecutive Mac heartbeats. Only between two of them: before
+  /// the first and after the last, the build may simply predate heartbeats.
+  private static func findHeartbeatGaps(_ events: [ActivityEvent]) -> [DateInterval] {
+    let beats = events.filter { $0.source == "mac" && $0.event == heartbeatEvent }.map(\.timestamp)
+    return zip(beats, beats.dropFirst()).compactMap { earlier, later in
+      later.timeIntervalSince(earlier) > heartbeatGap ? DateInterval(start: earlier, end: later) : nil
+    }
   }
 
   /// Events the reports section already covers.
-  static let reportedElsewhere: Set<String> = ["unclean_exit"]
+  static let reportedElsewhere: Set<String> = ["unclean_exit", "app_build_stale"]
 
   private static func isProblem(_ event: ActivityEvent) -> Bool {
     !reportedElsewhere.contains(event.event) && (event.level >= .warning || event.outcome == .failed)
@@ -320,6 +384,27 @@ public struct ActivityDigest: Equatable, Sendable {
         lines.append(
           "- \(entry.event): p50 \(entry.p50Ms) ms, p95 \(entry.p95Ms) ms, max \(entry.maxMs) ms"
             + " over \(entry.count)\(baseline)")
+      }
+    }
+
+    if !stalls.isEmpty || !heartbeatGaps.isEmpty || !staleBuilds.isEmpty {
+      lines.append("")
+      lines.append("## Mac app health")
+      for stall in stalls {
+        let length = stall.durationMs.map { "\($0 / 1000) s" } ?? "no recovery logged"
+        let capture = stall.capture.map { "; sample in \($0)" } ?? ""
+        lines.append("- Main thread stalled at \(stall.start.formatted(time)), \(length)\(capture)")
+      }
+      for gap in heartbeatGaps {
+        lines.append(
+          "- No heartbeat from \(gap.start.formatted(time)) to \(gap.end.formatted(time))"
+            + " (\(Int(gap.duration / 60)) min): app stuck, not running, or the Mac asleep")
+      }
+      for stale in staleBuilds {
+        let running = stale.attributes["running_build"] ?? "?"
+        let installed = stale.attributes["installed_build"] ?? "?"
+        lines.append(
+          "- Stale build at \(stale.timestamp.formatted(time)): running \(running), installed \(installed)")
       }
     }
 

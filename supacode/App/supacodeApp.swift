@@ -76,6 +76,8 @@ final class SupacodeAppDelegate: NSObject, NSApplicationDelegate {
     // the main window. Opt the singleton out per-process so a panel
     // left open from a previous session can't survive the relaunch.
     NSColorPanel.shared.isRestorable = false
+    // Fork (remote hardening): stall watchdog + heartbeat; no-op outside Release (#99, #105).
+    MainThreadWatchdog.shared.start()
     guard let appStore else {
       SupaLogger("App").error("applicationDidFinishLaunching with no store; launch setup skipped.")
       return

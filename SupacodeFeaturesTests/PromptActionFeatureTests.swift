@@ -34,7 +34,7 @@ struct PromptActionFeatureTests {
       action: action)
   }
 
-  nonisolated static let read = "'supacode' 'remote' 'claude' '--surface' '\(surface)' '--since' '\(Int.max)'"
+  nonisolated static let read = "'supacode' 'remote' 'claude' '--surface' '\(surface)' '--since' '\(Int.max)' '--timeout' '10'"
 
   /// Records what the reducer asked of the app.
   nonisolated struct Recorder: Sendable {
@@ -74,7 +74,7 @@ struct PromptActionFeatureTests {
     #expect(
       recorder.commands.value == [
         Self.read,
-        "'supacode' 'remote' 'input' '--surface' '\(Self.surface)' '--key' '2'",
+        "'supacode' 'remote' 'input' '--surface' '\(Self.surface)' '--key' '2' '--timeout' '10'",
       ])
     #expect(recorder.removed.value == [[promptID]])
     #expect(recorder.notices.value.isEmpty)
@@ -128,8 +128,8 @@ struct PromptActionFeatureTests {
     #expect(
       recorder.commands.value == [
         Self.read,
-        "'supacode' 'remote' 'input' '--surface' '\(Self.surface)' '--key' '4'",
-        "'supacode' 'remote' 'input' '--surface' '\(Self.surface)' '--text' 'Mango'",
+        "'supacode' 'remote' 'input' '--surface' '\(Self.surface)' '--key' '4' '--timeout' '10'",
+        "'supacode' 'remote' 'input' '--surface' '\(Self.surface)' '--text' 'Mango' '--timeout' '10'",
       ])
     #expect(recorder.notices.value.isEmpty)
   }
