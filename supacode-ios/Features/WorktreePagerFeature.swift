@@ -1,5 +1,6 @@
 import ComposableArchitecture
 import Foundation
+import SupacodeFeatures
 import SupacodeRemoteKit
 
 /// Fork (remote pager): one full-screen view per worktree that swipes across
