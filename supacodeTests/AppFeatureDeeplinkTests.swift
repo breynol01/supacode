@@ -4,6 +4,7 @@ import DependenciesTestSupport
 import Foundation
 import OrderedCollections
 import Sharing
+import SupacodeFeatures
 import Testing
 
 @testable import SupacodeSettingsFeature
@@ -214,6 +215,56 @@ struct AppFeatureDeeplinkTests {
         return false
       })
     #expect(store.state.alert != nil)
+  }
+
+  // MARK: - Inspector (fork: shared Claude panel).
+
+  @Test(.dependencies) func inspectorDeeplinkShowsHidesAndTogglesWithoutSelecting() async {
+    let worktree = makeWorktree()
+    let store = makeStore(worktree: worktree)
+
+    await store.send(.deeplink(.worktree(id: worktree.id, action: .inspector(pane: .claude, mode: .show))))
+    await store.receive(\.repositories.toggleInspectorPane) {
+      $0.repositories.inspectorPane = .claude
+      $0.repositories.inspectorPresented = true
+    }
+    // Already showing: show is a no-op.
+    await store.send(.deeplink(.worktree(id: worktree.id, action: .inspector(pane: .claude, mode: .show))))
+    // Another pane showing: hide of this one is a no-op.
+    await store.send(.deeplink(.worktree(id: worktree.id, action: .inspector(pane: .files, mode: .hide))))
+    await store.send(.deeplink(.worktree(id: worktree.id, action: .inspector(pane: .claude, mode: .toggle))))
+    await store.receive(\.repositories.toggleInspectorPane) {
+      $0.repositories.inspectorPresented = false
+    }
+  }
+
+  @Test(.dependencies) func inspectorDeeplinkForAnUnselectedWorktreeIsDropped() async {
+    let selected = makeWorktree()
+    let other = makeWorktree(id: "/tmp/repo/wt-2", name: "wt-2")
+    let store = TestStore(
+      initialState: AppFeature.State(
+        repositories: makeRepositoriesState(worktrees: [selected, other], selected: selected),
+        settings: SettingsFeature.State()
+      )
+    ) {
+      AppFeature()
+    }
+    await store.send(.deeplink(.worktree(id: other.id, action: .inspector(pane: .claude, mode: .show))))
+    #expect(store.state.repositories.inspectorPresented == false)
+    #expect(store.state.repositories.selectedWorktreeID == selected.id)
+  }
+
+  @Test(.dependencies) func claudePanelFollowsTheSelectedClaudeTab() async {
+    let worktree = makeWorktree()
+    let store = makeStore(worktree: worktree)
+    let surface = UUID()
+    await store.send(.claudePanelSurfaceChanged(surface)) {
+      $0.claudePanel = SidePanelFeature.State(source: .claude(surfaceID: surface.uuidString))
+    }
+    await store.send(.claudePanelSurfaceChanged(surface))
+    await store.send(.claudePanelSurfaceChanged(nil)) {
+      $0.claudePanel = nil
+    }
   }
 
   @Test(.dependencies) func paneEqualizeDeeplinkEmitsEqualizeCommand() async {

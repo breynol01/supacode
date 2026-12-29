@@ -20,6 +20,7 @@ struct RemoteCommand: ParsableCommand {
       ClaudeSurface.self,
       Input.self,
       View.self,
+      Panel.self,
       Send.self,
       Outbox.self,
       Upload.self,

@@ -74,6 +74,8 @@ enum UITestMode {
     private var repositories: [RemoteRepository]
     /// Revision 2: the snapshot carries the Mac's sidebar presentation.
     private let sendsSidebar: Bool
+    /// Your move items ticked by `/done <id>` typed into T-AGENT.
+    private var doneHumans: Set<String> = []
     /// Claude sessions by surface ID, for `remote claude` / `remote input`.
     private var chats: [String: FakeChat] = [
       "T-AGENT": FakeChat(
@@ -119,8 +121,10 @@ enum UITestMode {
     ]
 
     /// A 1x1 PNG, served as both the original and the preview.
-    static let photo = Data(
-      base64Encoded: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
+    static let photo =
+      Data(
+        base64Encoded:
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFBQIAX8jx0gAAAABJRU5ErkJggg==")
       ?? Data()
 
     init(sendsSidebar: Bool = true) {
@@ -280,12 +284,24 @@ enum UITestMode {
           offset < Self.photo.count
         else { return "" }
         return Self.photo[offset..<min(offset + length, Self.photo.count)].base64EncodedString()
+      // Fork (shared Claude panel): the panel of the Claude session in a tab.
+      case ["remote", "panel"]:
+        guard value("--surface") == "T-AGENT" else { return "" }
+        var panel = Self.sidePanel
+        panel.humans = panel.humans?.map { human in
+          var human = human
+          if doneHumans.contains(human.id) { human.status = "done" }
+          return human
+        }
+        return String(decoding: (try? JSONEncoder().encode(panel)) ?? Data(), as: UTF8.self)
       case ["remote", "view"]:
         guard value("--surface") == "T-SIDE" else { throw FakeMacError.noView }
         return String(decoding: (try? JSONEncoder().encode(Self.sidePanel)) ?? Data(), as: UTF8.self)
       case ["remote", "input"]:
         guard let surface = value("--surface"), var chat = chats[surface] else { return "" }
-        if let text = value("--text") {
+        if let text = value("--text"), text.hasPrefix("/done ") {
+          doneHumans.insert(String(text.dropFirst("/done ".count)))
+        } else if let text = value("--text") {
           chat.lines.append(FakeChat.user(text))
           chat.lines.append(FakeChat.assistant("Echo: \(text)"))
         } else if let key = value("--key") {
@@ -365,8 +381,16 @@ enum UITestMode {
         SidePanel.TaskItem(id: "2", title: "Apply it", status: "pending"),
       ],
       files: [SidePanel.File(path: "/fake/demo-repo/feature-x/Theme.swift", added: 12, removed: 3)],
-      humans: [SidePanel.HumanTask(id: "h1", title: "Check the phone", detail: "Pass: colors match", status: "pending")],
-      context: SidePanel.Context(tokens: 90_000, window: 200_000, percent: 45)
+      humans: [
+        SidePanel.HumanTask(id: "h1", title: "Check the phone", detail: "Pass: colors match", status: "pending")
+      ],
+      context: SidePanel.Context(tokens: 90_000, window: 200_000, percent: 45),
+      jira: [
+        SidePanel.JiraIssue(
+          key: "REL-74", url: "https://alternativepartners.atlassian.net/browse/REL-74",
+          summary: "Theme colors on the phone", status: "In Progress", statusCategory: "indeterminate",
+          priority: "High", due: "2026-12-20", assignee: "Sam Lee", source: "prompt")
+      ]
     )
 
     /// Splits a POSIX command line as `RemoteCommandBuilder` quotes it:
