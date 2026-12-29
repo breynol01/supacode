@@ -148,10 +148,7 @@ struct RepositoryListView: View {
           }
           Spacer()
           if repository.isGitRepository, let remote = store.state.repository(id: repository.id) {
-            Button("New Worktree", systemImage: "plus") { store.send(.newWorktreeTapped(remote)) }
-              .labelStyle(.iconOnly)
-              .help("Create a worktree in \(repository.title)")
-              .accessibilityIdentifier("new-worktree-\(remote.name)")
+            NewWorktreeButton(store: store, repository: remote, title: repository.title)
           }
         }
       } footer: {
@@ -240,5 +237,39 @@ enum UpdatedSubtitle {
   static func text(_ date: Date?) -> Text {
     guard let date else { return Text("") }
     return Text("Updated \(date, style: .relative) ago")
+  }
+}
+
+/// Fork (quick worktree): the repository header's "+". With quick create on, a
+/// tap makes a randomly named worktree running the start command and opens it;
+/// a long press always offers the full New Worktree sheet.
+private struct NewWorktreeButton: View {
+  let store: StoreOf<RemoteAppFeature>
+  let repository: RemoteRepository
+  let title: String
+
+  var body: some View {
+    let isCreating = store.quickCreatingRepositoryID == repository.id
+    let quick = store.isQuickWorktreeOn
+    // A Menu with a primary action: a tap runs it, a press and hold shows the menu.
+    Menu {
+      Button("New Worktree…", systemImage: "slider.horizontal.3") {
+        store.send(.newWorktreeOptionsTapped(repository))
+      }
+      .accessibilityIdentifier("new-worktree-options")
+    } label: {
+      if isCreating {
+        ProgressView()
+      } else {
+        Label("New Worktree", systemImage: "plus")
+      }
+    } primaryAction: {
+      store.send(.newWorktreeTapped(repository))
+    }
+    .labelStyle(.iconOnly)
+    .disabled(store.quickCreatingRepositoryID != nil)
+    .help(quick ? "Start a new worktree in \(title); press and hold for options" : "Create a worktree in \(title)")
+    .accessibilityLabel(isCreating ? "Creating worktree" : "New Worktree")
+    .accessibilityIdentifier("new-worktree-\(repository.name)")
   }
 }

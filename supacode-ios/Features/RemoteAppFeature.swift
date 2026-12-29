@@ -38,6 +38,11 @@ struct RemoteAppFeature {
     var pendingOpenAsChat = false
     /// Snapshots that arrived without a pushed surface; two means it closed.
     var pendingOpenMisses = 0
+    /// Fork (quick worktree): the repository whose one-tap worktree is being
+    /// made; its "+" shows progress and ignores more taps.
+    var quickCreatingRepositoryID: String?
+    @Shared(.quickWorktreeEnabled) var quickWorktreeEnabled
+    @Shared(.quickWorktreeStartCommand) var quickWorktreeStartCommand
     /// Reports and breadcrumbs go to the Mac once per foreground session.
     var diagnosticsShipped = false
     /// Fork (remote upload): what the Share Extension saved, until the chat
@@ -53,6 +58,8 @@ struct RemoteAppFeature {
     /// Read-only view of `host` for views: reading the `@Shared` property
     /// through a `@Bindable` store would go through its deprecated setter.
     var hostConfig: HostConfig { host }
+    /// Read-only view of `quickWorktreeEnabled`, for the same reason.
+    var isQuickWorktreeOn: Bool { quickWorktreeEnabled }
 
     /// The list as the Mac's sidebar draws it (see `RemoteSidebarLayout`).
     var sidebarSections: [RemoteSidebarSection] {
@@ -89,6 +96,8 @@ struct RemoteAppFeature {
   enum PendingOpen: Equatable, Sendable {
     case surface(worktreeID: String?, surfaceID: String)
     case tab(worktreeID: String, tabID: String)
+    /// Fork (quick worktree): a just-created worktree's first tab.
+    case firstTab(worktreeID: String)
   }
 
   enum Action: BindableAction {
@@ -105,6 +114,10 @@ struct RemoteAppFeature {
     case archiveTapped(RemoteWorktree)
     case unarchiveTapped(RemoteWorktree)
     case newWorktreeTapped(RemoteRepository)
+    /// Fork (quick worktree): the full New Worktree sheet, from a long press.
+    case newWorktreeOptionsTapped(RemoteRepository)
+    /// Fork (quick worktree): the snapshot ID of the worktree "+" made.
+    case quickWorktreeCreated(Result<String, any Error>)
     case settingsTapped
     /// Fork (LangGraph runs).
     case runsTapped
@@ -282,7 +295,7 @@ struct RemoteAppFeature {
       case .newTabTapped(let worktreeID, let input):
         let tabID = uuid().uuidString
         state.pendingOpen = .tab(worktreeID: worktreeID, tabID: tabID)
-        state.pendingOpenAsChat = input?.trimmingCharacters(in: .whitespaces).hasPrefix("claude") ?? false
+        state.pendingOpenAsChat = input.map(Self.runsClaude) ?? false
         return runCommand(&state, state.host.commands.newTab(worktreeID: worktreeID, input: input, tabID: tabID))
 
       case .sendText(let worktreeID, let tabID, let text):
@@ -313,9 +326,28 @@ struct RemoteAppFeature {
         return runCommand(&state, state.host.commands.unarchiveWorktree(worktreeID: worktree.id))
 
       case .newWorktreeTapped(let repository):
+        guard state.quickWorktreeEnabled else { return .send(.newWorktreeOptionsTapped(repository)) }
+        guard state.quickCreatingRepositoryID == nil else { return .none }
+        state.quickCreatingRepositoryID = repository.id
+        return quickCreateWorktree(in: repository, state)
+
+      case .newWorktreeOptionsTapped(let repository):
         state.destination = .newWorktree(
           NewWorktreeFeature.State(repositoryID: repository.id, repositoryName: repository.name))
         return .none
+
+      case .quickWorktreeCreated(.success(let worktreeID)):
+        state.quickCreatingRepositoryID = nil
+        state.selectedWorktreeID = worktreeID
+        state.pendingOpen = .firstTab(worktreeID: worktreeID)
+        state.pendingOpenAsChat = Self.runsClaude(state.quickWorktreeStartCommand)
+        state.pendingOpenMisses = 0
+        return .merge(.send(.refresh), expirePendingOpen())
+
+      case .quickWorktreeCreated(.failure(let error)):
+        state.quickCreatingRepositoryID = nil
+        state.banner = error.localizedDescription
+        return .send(.refresh)
 
       case .settingsTapped:
         state.destination = .settings(RemoteSettingsFeature.State())
@@ -464,6 +496,37 @@ struct RemoteAppFeature {
     }
   }
 
+  /// A command that starts Claude Code opens as chat, not a terminal.
+  static func runsClaude(_ command: String) -> Bool {
+    command.trimmingCharacters(in: .whitespaces).hasPrefix("claude")
+  }
+
+  /// Fork (quick worktree): `repo worktree-new --random` (never the Mac's
+  /// branch-name prompt), then the start command typed into its first tab.
+  /// That tab already exists when the CLI returns, and typing there (rather
+  /// than a new tab) runs it after the setup script with no empty shell beside it.
+  private func quickCreateWorktree(in repository: RemoteRepository, _ state: State) -> Effect<Action> {
+    let host = state.host
+    let create = host.commands.newWorktree(
+      .init(repositoryID: repository.id, branch: nil, base: nil, fetch: true, pin: false, random: true))
+    let start = state.quickWorktreeStartCommand.trimmingCharacters(in: .whitespacesAndNewlines)
+    return .run { [remoteClient] send in
+      await send(
+        .quickWorktreeCreated(
+          Result {
+            let output = try await remoteClient.run(create, host)
+            let worktreeID = NewWorktreeFeature.snapshotWorktreeID(fromOutput: output)
+            if !start.isEmpty {
+              _ = try await remoteClient.run(
+                host.commands.sendToFocusedTab(worktreeID: worktreeID, text: start), host)
+            }
+            return worktreeID
+          }
+        )
+      )
+    }
+  }
+
   private func expirePendingOpen() -> Effect<Action> {
     .run { [clock] send in
       try await clock.sleep(for: Self.pendingOpenTimeout)
@@ -501,6 +564,10 @@ struct RemoteAppFeature {
         worktrees.first { $0.id == worktreeID }.flatMap { worktree in
           worktree.tabs.first { $0.id.caseInsensitiveCompare(tabID) == .orderedSame }.map { (worktree, $0) }
         }
+      case .firstTab(let worktreeID):
+        worktrees.first { $0.id == worktreeID }.flatMap { worktree in
+          worktree.tabs.first { $0.kind == .terminal }.map { (worktree, $0) }
+        }
       }
     guard let (worktree, tab) = match else { return false }
     state.pendingOpen = nil
@@ -521,7 +588,10 @@ struct RemoteAppFeature {
     state.pendingOpenAsChat = false
     if state.pager?.worktreeID == worktreeID {
       state.pager?.update(tabs: tabs, worktreeName: name)
-      if forceChat { state.pager?.modeOverrides[tab.surfaceID] = .chat }
+      if forceChat {
+        state.pager?.modeOverrides[tab.surfaceID] = .chat
+        state.pager?.focusComposerSurface = tab.surfaceID
+      }
       state.pager?.select(tab.surfaceID)
       state.pager?.refreshLive()
       return
