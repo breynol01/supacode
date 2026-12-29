@@ -30,6 +30,9 @@ final class BrowserContent: TabContent {
 
   var renderer: NSView? { webView }
 
+  /// The live page for `BrowserQueryHandler`; nil until the session starts.
+  var automationWebView: WKWebView? { webView }
+
   func startSession(at geometry: ContentGeometry) {
     guard webView == nil else { return }
     let configuration = WKWebViewConfiguration()
