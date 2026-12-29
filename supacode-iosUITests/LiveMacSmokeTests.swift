@@ -1,3 +1,4 @@
+import UIKit
 import XCTest
 
 /// End-to-end against this Mac over localhost SSH: real sshd, real CLI, real
@@ -85,5 +86,140 @@ final class LiveMacSmokeTests: XCTestCase {
     app.buttons["Archive Worktree"].tap()
     app.alerts.buttons["Archive"].tap()
     XCTAssertTrue(app.navigationBars[branch].waitForNonExistence(timeout: 30), "archive didn't finish")
+  }
+
+  /// A "Your move" tap in a tab's `/side` panel ticks the item on the Mac.
+  /// Runs only with SUPACODE_LIVE_HUMAN (`make test-ios-live-human`): the
+  /// agent creates a throwaway item, the test taps it, and the Mac-side panel
+  /// file must then say "done". SUPACODE_LIVE_WORKTREE names the worktree.
+  func testYourMoveTapTicksTheItemOnTheMac() throws {
+    let environment = ProcessInfo.processInfo.environment
+    let human = environment["SUPACODE_LIVE_HUMAN"] ?? ""
+    try XCTSkipIf(human.isEmpty, "Needs a throwaway item: run `make test-ios-live-human`")
+    let worktree = try XCTUnwrap(environment["SUPACODE_LIVE_WORKTREE"], "no worktree")
+    let worktreeRow = app.staticTexts[worktree]
+    XCTAssertTrue(worktreeRow.waitForExistence(timeout: 30), "never connected, or no worktree \(worktree)")
+    worktreeRow.tap()
+    let item = app.descendants(matching: .any)["side-human-\(human)"]
+    // The pager opens on the worktree's Claude tab; the panel is a page away.
+    for _ in 0..<6 where !item.waitForExistence(timeout: 4) {
+      app.swipeLeft()
+    }
+    XCTAssertTrue(item.waitForExistence(timeout: 10), "panel item \(human) never showed")
+    item.tap()
+    XCTAssertTrue(item.waitForNonExistence(timeout: 30), "item stayed open")
+    XCTAssertFalse(
+      app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "running in this tab")).firstMatch.exists,
+      "tick failed")
+    #if targetEnvironment(simulator)
+      if let panelFile = environment["SUPACODE_LIVE_PANEL_FILE"] {
+        let ticked = expectation(
+          for: NSPredicate { _, _ in
+            guard let data = FileManager.default.contents(atPath: panelFile),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let humans = json["humans"] as? [[String: Any]]
+            else { return false }
+            return humans.contains { $0["id"] as? String == human && $0["status"] as? String == "done" }
+          }, evaluatedWith: nil)
+        wait(for: [ticked], timeout: 20)
+      }
+    #endif
+  }
+
+  /// A tall "Review your answers" page (several questions) shows its Submit
+  /// card, and tapping it submits. Runs only with SUPACODE_LIVE_REVIEW_TAB, the
+  /// title of a scratch tab whose Claude session sits on that page
+  /// (`make test-ios-live-review`).
+  func testTallReviewPageCanBeSubmitted() throws {
+    let environment = ProcessInfo.processInfo.environment
+    let tabTitle = environment["SUPACODE_LIVE_REVIEW_TAB"] ?? ""
+    try XCTSkipIf(tabTitle.isEmpty, "Needs a scratch tab on a review page: run `make test-ios-live-review`")
+    let worktree = try XCTUnwrap(environment["SUPACODE_LIVE_WORKTREE"], "no worktree")
+    let worktreeRow = app.staticTexts[worktree]
+    XCTAssertTrue(worktreeRow.waitForExistence(timeout: 30), "never connected, or no worktree \(worktree)")
+    worktreeRow.tap()
+    // The row opens either the tab list or the pager, depending on the worktree.
+    let page = app.buttons["pager-page-\(tabTitle)"]
+    let listRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", tabTitle)).firstMatch
+    let either = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in page.exists || listRow.exists }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [either], timeout: 15), .completed, "no page or row for \(tabTitle)")
+    if page.exists { page.tap() } else { listRow.tap() }
+    let submit = app.buttons["choice-1"]
+    XCTAssertTrue(submit.waitForExistence(timeout: 20), "no Submit card on the review page")
+    XCTAssertTrue(submit.label.contains("Submit answers"), "first choice is \(submit.label)")
+    XCTAssertTrue(app.buttons["choice-2"].label.contains("Cancel"))
+    submit.tap()
+    XCTAssertTrue(submit.waitForNonExistence(timeout: 20), "the review card stayed after Submit")
+  }
+
+  /// Fork (remote upload): an image pasted into a scratch Claude tab's composer
+  /// uploads to the tab's inbox on the Mac and goes out as a path under the
+  /// prompt. Runs only with SUPACODE_LIVE_ATTACH_TAB, the title of a scratch tab
+  /// with an idle Claude session (`make test-ios-live-attach`).
+  func testAttachedImageReachesTheMacAsAReadablePath() throws {
+    let environment = ProcessInfo.processInfo.environment
+    let tabTitle = environment["SUPACODE_LIVE_ATTACH_TAB"] ?? ""
+    try XCTSkipIf(tabTitle.isEmpty, "Needs a scratch Claude tab: run `make test-ios-live-attach`")
+    let worktree = try XCTUnwrap(environment["SUPACODE_LIVE_WORKTREE"], "no worktree")
+    let started = Date()
+
+    // The fixture: a generated image on the (simulator-wide) clipboard.
+    let size = CGSize(width: 600, height: 400)
+    UIPasteboard.general.image = UIGraphicsImageRenderer(size: size).image { context in
+      UIColor.systemTeal.setFill()
+      context.fill(CGRect(origin: .zero, size: size))
+      UIColor.systemOrange.setFill()
+      context.fill(CGRect(x: 0, y: 0, width: 300, height: 400))
+    }
+
+    let worktreeRow = app.staticTexts[worktree]
+    XCTAssertTrue(worktreeRow.waitForExistence(timeout: 30), "never connected, or no worktree \(worktree)")
+    worktreeRow.tap()
+    let page = app.buttons["pager-page-\(tabTitle)"]
+    let listRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", tabTitle)).firstMatch
+    let either = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in page.exists || listRow.exists }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [either], timeout: 15), .completed, "no page or row for \(tabTitle)")
+    if page.exists { page.tap() } else { listRow.tap() }
+
+    let attach = app.descendants(matching: .any)["claude-attach"]
+    XCTAssertTrue(attach.waitForExistence(timeout: 20), "no attach button in the composer")
+    attach.tap()
+    let paste = app.buttons["attach-paste"]
+    XCTAssertTrue(paste.waitForExistence(timeout: 5), "no Paste in the attach menu")
+    paste.tap()
+    // Reading another app's clipboard asks once.
+    let allowPaste = XCUIApplication(bundleIdentifier: "com.apple.springboard").buttons["Allow Paste"]
+    if allowPaste.waitForExistence(timeout: 5) { allowPaste.tap() }
+    let chip = app.descendants(matching: .any)["attachment-chip"]
+    XCTAssertTrue(chip.waitForExistence(timeout: 20), "the pasted image never became a chip")
+
+    let composer = app.descendants(matching: .any)["claude-composer"]
+    composer.tap()
+    composer.typeText("uitest: reply with the one word OK")
+    app.buttons["claude-send"].tap()
+
+    // The chip leaves only once the upload finished and the prompt was typed.
+    XCTAssertTrue(chip.waitForNonExistence(timeout: 60), "the upload never finished")
+    XCTAssertTrue(
+      app.buttons["sent-attachment-card"].waitForExistence(timeout: 30), "the prompt carries no inbox path")
+    XCTAssertFalse(app.descendants(matching: .any)["attachment-error"].exists, "the upload failed")
+    #if targetEnvironment(simulator)
+      // Simulator processes share the Mac's filesystem: the file is in the inbox, whole.
+      if let inbox = environment["SUPACODE_LIVE_INBOX"] {
+        let landed = expectation(
+          for: NSPredicate { _, _ in
+            guard let files = FileManager.default.enumerator(atPath: inbox) else { return false }
+            for case let name as String in files where !(name as NSString).lastPathComponent.hasPrefix(".") {
+              let path = (inbox as NSString).appendingPathComponent(name)
+              let modified = (try? FileManager.default.attributesOfItem(atPath: path))?[.modificationDate] as? Date
+              if let modified, modified >= started, UIImage(contentsOfFile: path) != nil { return true }
+            }
+            return false
+          }, evaluatedWith: nil)
+        wait(for: [landed], timeout: 20)
+      }
+    #endif
   }
 }

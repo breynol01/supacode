@@ -14,6 +14,7 @@
 #   ASC_KEY_ID, ASC_ISSUER_ID   App Store Connect API key (App Manager or above)
 #   ASC_KEY_PATH                its .p8 (default ~/.appstoreconnect/private_keys/AuthKey_$ASC_KEY_ID.p8)
 #   SUPACODE_REMOTE_PROFILE     App Store provisioning profile name (default "Supacode Remote App Store")
+#   SUPACODE_REMOTE_SHARE_PROFILE  the Share Extension's, for <bundle id>.share (default "Supacode Remote Share App Store")
 # and Configurations/RemoteLocal.xcconfig for the team and bundle id.
 #
 #   SKIP_UPLOAD=1               stop after the checks (exports to the work folder instead)
@@ -28,6 +29,7 @@ derived="$work/DerivedData"
 archive="$work/SupacodeRemote.xcarchive"
 config="Configurations/RemoteLocal.xcconfig"
 profile="${SUPACODE_REMOTE_PROFILE:-Supacode Remote App Store}"
+share_profile="${SUPACODE_REMOTE_SHARE_PROFILE:-Supacode Remote Share App Store}"
 
 fail() { echo "✗ $*" >&2; exit 1; }
 pass() { echo "✓ $*"; }
@@ -92,7 +94,7 @@ cat >"$work/ExportOptions.plist" <<PLIST
 <key>signingStyle</key><string>manual</string>
 <key>signingCertificate</key><string>Apple Distribution</string>
 <key>teamID</key><string>$team</string>
-<key>provisioningProfiles</key><dict><key>$bundle</key><string>$profile</string></dict>
+<key>provisioningProfiles</key><dict><key>$bundle</key><string>$profile</string><key>$bundle.share</key><string>$share_profile</string></dict>
 <key>testFlightInternalTestingOnly</key><true/>
 <key>manageAppVersionAndBuildNumber</key><$manage_build/>
 <key>uploadSymbols</key><true/>

@@ -23,6 +23,8 @@ public enum RemoteProtocol {
     public static let attachInfo = "remoteAttachInfo"
     public static let registerDevice = "remoteRegisterDevice"
     public static let pushTest = "remotePushTest"
+    /// Fork (remote send): `supacode remote send` stored a file; push it.
+    public static let attachmentSent = "remoteAttachmentSent"
   }
 
   /// Socket query parameter keys.
@@ -31,6 +33,9 @@ public enum RemoteProtocol {
     public static let token = "token"
     public static let environment = "environment"
     public static let deviceName = "deviceName"
+    public static let attachmentName = "attachmentName"
+    public static let attachmentMime = "attachmentMime"
+    public static let caption = "caption"
   }
 
   /// Key under which the push payload carries `RemotePushPayload`.
