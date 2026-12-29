@@ -150,6 +150,8 @@ struct RemoteAppFeature {
     case pushTokenReceived(token: String, deviceName: String)
     case pushRegistered(String)
     case pushTapped(RemotePushPayload)
+    /// Fork (remote widget): a widget row, or the Share Extension finishing.
+    case linkOpened(URL)
     case promptAction(PromptActionFeature.Action)
     case pendingOpenExpired
     case diagnosticsShipped(Int)
@@ -177,6 +179,7 @@ struct RemoteAppFeature {
   @Dependency(\.remoteClient) var remoteClient
   @Dependency(\.diagnosticsShipper) var diagnosticsShipper
   @Dependency(\.shareInboxClient) var shareInboxClient
+  @Dependency(\.widgetClient) var widgetClient  // Fork (remote widget)
   @Dependency(\.continuousClock) var clock
   @Dependency(\.uuid) var uuid
   @Dependency(\.date.now) var now
@@ -289,7 +292,8 @@ struct RemoteAppFeature {
         return .merge(
           resolved, registerPushIfNeeded(state), shipDiagnosticsIfNeeded(&state),
           .send(.promptAction(.awaitingSurfacesChanged(awaiting))),
-          .run { [shareInboxClient] _ in await shareInboxClient.saveTargets(targets) }
+          .run { [shareInboxClient] _ in await shareInboxClient.saveTargets(targets) },
+          .run { [widgetClient] _ in await widgetClient.save(WidgetSummary(snapshot: snapshot)) }
         )
 
       case .snapshotResponse(.failure(let error)):
@@ -457,6 +461,22 @@ struct RemoteAppFeature {
         if resolveIfPresent(&state) { return .merge(.cancel(id: CancelID.pendingOpen), .send(.refresh)) }
         return .merge(.send(.refresh), expirePendingOpen())
 
+      case .linkOpened(let url):
+        switch RemoteDeepLink(url: url) {
+        case .open(let worktreeID, let surfaceID?):
+          return .send(
+            .pushTapped(RemotePushPayload(kind: .notification, worktreeID: worktreeID, surfaceID: surfaceID)))
+        case .open(let worktreeID, nil):
+          state.pager = nil
+          return .concatenate(.send(.selectWorktree(worktreeID)), .send(.refresh))
+        case .list:
+          state.pager = nil
+          state.selectedWorktreeID = nil
+          return .none
+        case .share, nil:
+          return checkSharedItems()
+        }
+
       case .pendingOpenExpired:
         guard state.pendingOpen != nil else { return .none }
         activityRecorder("open_tab", outcome: .failed, message: Self.tabClosedMessage)
@@ -474,8 +494,10 @@ struct RemoteAppFeature {
         state.snapshot = nil
         state.registeredPushToken = nil
         state.connection = .idle
+        let host = state.host
         return .merge(
           .run { _ in await remoteClient.disconnect() },
+          .run { [widgetClient] _ in await widgetClient.hostChanged(host) },
           startPolling(&state)
         )
 

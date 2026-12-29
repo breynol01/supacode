@@ -1304,4 +1304,61 @@ struct RemoteAppFeatureTests {
     #expect(MarkerFilter.firstRange(of: TerminalSession.marker, in: Array(line.utf8)) == nil)
     #expect(line.hasSuffix("'remote' 'attach' '--surface' 'S'\n"))
   }
+
+  // MARK: Fork (remote widget).
+
+  @Test func snapshotsAreSavedForTheWidget() async {
+    let saved = LockIsolated<[WidgetSummary]>([])
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.widgetClient.save = { summary in saved.withValue { $0.append(summary) } }
+    }
+    store.exhaustivity = .off
+    await store.send(.snapshotResponse(.success(Self.snapshot())))
+    await store.finish()
+    #expect(saved.value == [WidgetSummary(snapshot: Self.snapshot())])
+  }
+
+  @Test func widgetRowOpensItsTabLikeAPush() async {
+    var state = RemoteAppFeature.State()
+    state.snapshot = Self.snapshot()
+    let store = TestStore(initialState: state) { RemoteAppFeature() }
+    store.exhaustivity = .off
+    let link = RemoteDeepLink.open(worktreeID: "%2Frepo%2Ffeature", surfaceID: Self.tab.surfaceID)
+    await store.send(.linkOpened(link.url))
+    await store.receive(\.pushTapped)
+    #expect(store.state.selectedWorktreeID == "%2Frepo%2Ffeature")
+    #expect(store.state.pager?.selection == Self.tab.surfaceID)
+    await store.skipInFlightEffects()
+  }
+
+  @Test func idleWidgetRowOpensTheWorktree() async {
+    var state = RemoteAppFeature.State()
+    state.snapshot = Self.snapshot(tabs: [])
+    let store = TestStore(initialState: state) { RemoteAppFeature() }
+    store.exhaustivity = .off
+    await store.send(.linkOpened(RemoteDeepLink.open(worktreeID: "%2Frepo%2Ffeature", surfaceID: nil).url))
+    await store.receive(\.selectWorktree)
+    #expect(store.state.selectedWorktreeID == "%2Frepo%2Ffeature")
+    #expect(store.state.pager == nil)
+    await store.send(.linkOpened(RemoteDeepLink.list.url))
+    #expect(store.state.selectedWorktreeID == nil)
+    await store.finish()
+  }
+
+  @Test func shareLinkStillChecksTheInbox() async throws {
+    let checks = LockIsolated(0)
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.shareInboxClient.pending = {
+        checks.withValue { $0 += 1 }
+        return []
+      }
+    }
+    await store.send(.linkOpened(try #require(URL(string: "supacode-remote://share"))))
+    await store.finish()
+    #expect(checks.value == 1)
+  }
 }

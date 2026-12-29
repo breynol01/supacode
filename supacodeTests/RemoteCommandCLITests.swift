@@ -74,6 +74,19 @@ struct RemoteCommandCLITests {
     }
   }
 
+  /// Fork (remote widget).
+  @Test(.timeLimit(.minutes(3)))
+  func registerDeviceForwardsTheWidgetKind() async throws {
+    try await withFixture(reply: .command(succeeded: true, id: nil, error: nil)) { cli, _, parameters in
+      let run = try await cli(["remote", "register-device", "--token", "ab", "--kind", "widget"])
+      #expect(run.exitCode == 0, "CLI failed: \(run.standardError)")
+      #expect(parameters.value.first?[RemoteProtocol.Param.kind] == RemotePushTarget.widget.rawValue)
+      let unknown = try await cli(["remote", "register-device", "--token", "ab", "--kind", "watch"])
+      #expect(unknown.exitCode != 0)
+      #expect(parameters.value.count == 1)
+    }
+  }
+
   @Test(.timeLimit(.minutes(3)))
   func invalidArgumentsNeverReachTheApp() async throws {
     try await withFixture(reply: .command(succeeded: true, id: nil, error: nil)) { cli, resources, _ in
