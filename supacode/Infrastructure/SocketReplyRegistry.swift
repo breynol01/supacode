@@ -32,6 +32,12 @@ nonisolated enum SocketReplyRegistry {
     var properties: [String: String]
   }
 
+  /// What a fallback answers with, plus the event to log once it is really sent.
+  struct FallbackReply: Equatable, Sendable {
+    var payload: Data
+    var report: Report?
+  }
+
   static let slowTotal: Duration = .seconds(2)
   static let slowQueueWait: Duration = .seconds(1)
   static let abandonWindow: Duration = .seconds(5)
@@ -55,8 +61,9 @@ nonisolated enum SocketReplyRegistry {
     var serial: UInt64 = 0
     var entries: [Int32: Entry] = [:]
     var abandons: [String: AbandonWindow] = [:]
-    var fallbacks: [String: @Sendable () -> Data?] = [:]
+    var fallbacks: [String: @Sendable () -> FallbackReply?] = [:]
     var fallbackDelay: Duration = SocketReplyRegistry.defaultFallbackDelay
+    var reportSink: (@Sendable (Report) -> Void)?
   }
 
   private static let state = Mutex(State())
@@ -64,14 +71,28 @@ nonisolated enum SocketReplyRegistry {
   // MARK: Fallbacks.
 
   /// `provider` returns the full `data` payload to answer with, or nil when it
-  /// has nothing (the connection then waits for the main actor as before).
-  static func setFallback(for resource: String, _ provider: (@Sendable () -> Data?)?) {
+  /// has nothing (the connection then waits for the main actor as before). It
+  /// must be free of side effects: its reply is dropped when the handler wins.
+  static func setFallback(for resource: String, _ provider: (@Sendable () -> FallbackReply?)?) {
     state.withLock { $0.fallbacks[resource] = provider }
   }
 
   /// Tests shorten this. The connection's own fallback reads it when scheduled.
   static func setFallbackDelay(_ delay: Duration) {
     state.withLock { $0.fallbackDelay = delay }
+  }
+
+  /// Tests only: receives every report in place of the activity log.
+  static func setReportSink(_ sink: (@Sendable (Report) -> Void)?) {
+    state.withLock { $0.reportSink = sink }
+  }
+
+  private static func emit(_ report: Report) {
+    if let sink = state.withLock({ $0.reportSink }) {
+      sink(report)
+    } else {
+      ActivityLog.capture(report.event, report.properties)
+    }
   }
 
   // MARK: Lifecycle.
@@ -107,16 +128,28 @@ nonisolated enum SocketReplyRegistry {
     let (provider, delay) = state.withLock { ($0.fallbacks[resource], $0.fallbackDelay) }
     guard let provider else { return }
     DispatchQueue.global(qos: .userInitiated).asyncAfter(deadline: .now() + delay.timeInterval) {
-      guard let payload = provider(), claim(ticket, as: .fallback) else { return }
-      AgentHookSocketServer.sendJSONResponse(clientFD: ticket.clientFD, payload: payload)
+      guard let reply = claimFallback(ticket, provider: provider) else { return }
+      if let report = reply.report { emit(report) }
+      AgentHookSocketServer.sendJSONResponse(clientFD: ticket.clientFD, payload: reply.payload)
     }
+  }
+
+  /// The fallback's reply when it now owns the connection. An answered or
+  /// finished connection never runs `provider` (#140), and a nil reply leaves
+  /// the connection unclaimed for the main actor.
+  static func claimFallback(_ ticket: Ticket, provider: () -> FallbackReply?) -> FallbackReply? {
+    let isWaiting = state.withLock { state in
+      state.entries[ticket.clientFD].map { $0.serial == ticket.serial && $0.owner == nil } ?? false
+    }
+    guard isWaiting, let reply = provider(), claim(ticket, as: .fallback) else { return nil }
+    return reply
   }
 
   /// Called just before the fd closes. `abandoned` is true when the reply
   /// write found the client gone (EPIPE).
   static func finish(clientFD: Int32, abandoned: Bool, now: ContinuousClock.Instant = .now) {
     for report in finishReports(clientFD: clientFD, abandoned: abandoned, now: now) {
-      ActivityLog.capture(report.event, report.properties)
+      emit(report)
     }
   }
 
