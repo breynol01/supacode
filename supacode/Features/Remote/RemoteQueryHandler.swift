@@ -50,7 +50,8 @@ enum RemoteQueryHandler {
         hostName: computerName,
         now: Date(),
         hideSubtitleOnMatch: hideSubtitleOnMatch,
-        views: RemoteViewRegistry.load()
+        views: RemoteViewRegistry.load(),
+        since: RemoteActivityClock.sharedSince
       )
       RemoteSnapshotCache.store(snapshot)  // Fork (remote hardening)
       reply(clientFD: clientFD, encoding: snapshot)
@@ -87,11 +88,13 @@ enum RemoteQueryHandler {
       let environment =
         params[RemoteProtocol.Param.environment].flatMap(RemotePushEnvironment.init(rawValue:)) ?? .production
       let name = params[RemoteProtocol.Param.deviceName].flatMap { $0.isEmpty ? nil : $0 } ?? "iOS device"
+      let target = params[RemoteProtocol.Param.kind].flatMap(RemotePushTarget.init(rawValue:)) ?? .alert
       @Shared(.remoteSettings) var remoteSettings
       $remoteSettings.withLock {
-        $0.register(RemoteDevice(token: token, environment: environment, name: name, registeredAt: Date()))
+        $0.register(
+          RemoteDevice(token: token, environment: environment, name: name, registeredAt: Date()), for: target)
       }
-      logger.info("Registered remote device \(name) (\(environment.rawValue)).")
+      logger.info("Registered remote device \(name) (\(environment.rawValue), \(target.rawValue)).")
       AgentHookSocketServer.sendCommandResponse(clientFD: clientFD, ok: true)
 
     case RemoteProtocol.Query.pushTest:
