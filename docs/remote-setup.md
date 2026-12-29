@@ -34,6 +34,7 @@ A sleeping Mac can't be reached and can't send pushes. Nothing wakes a MacBook r
    - `SUPACODE_REMOTE_BUNDLE_ID`: a bundle ID in your own namespace.
    - `DEVELOPMENT_TEAM`: your Team ID.
 2. In the Apple Developer portal, register that bundle ID with the **Push Notifications** capability.
+   - The Share Extension ("Share → Supacode Remote") adds a second bundle ID, `<bundle id>.share`, and both use the App Group `group.<bundle id>`. Automatic signing registers them on a device build. For `make testflight`, create the group, enable it on both IDs, and make an App Store profile for the extension (`SUPACODE_REMOTE_SHARE_PROFILE`).
    - **Free (Personal) team:** it can't sign push, so also set `SUPACODE_REMOTE_ENTITLEMENTS = $(SRCROOT)/supacode-ios/SupacodeRemote-NoPush.entitlements` and skip step 6. Free-team builds expire after 7 days, and a device holds at most 3 free-team apps.
 3. Build and test from the command line:
    ```
