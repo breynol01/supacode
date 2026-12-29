@@ -123,7 +123,7 @@ struct WorktreeDetailView: View {
         onPullRequestAction: { sendPullRequestAction($0, worktree: selectedWorktree) },
         onOpenFile: { store.send(.openFile($0, with: $1)) },
         onActivateFile: { store.send(.openFileFromExplorer($0)) },
-        claudePanelStore: store.scope(state: \.claudePanel, action: \.claudePanel)
+        appStore: store
       )
       .inspectorColumnWidth(min: 280, ideal: 320, max: 480)
       // Match the inspector's accent to the terminal background.
@@ -920,6 +920,12 @@ struct WorktreeDetailView: View {
           tint: chromeTint,
           foreground: chromeForeground,
           onActivate: { onActivateInspector(.claude) }
+        )
+        WorktreeLangGraphToolbarButton(
+          isSelected: inspectorPresented && inspectorPane == .langgraph,
+          tint: chromeTint,
+          foreground: chromeForeground,
+          onActivate: { onActivateInspector(.langgraph) }
         )
         WorktreeGitStatusButton(
           pullRequest: pullRequest,

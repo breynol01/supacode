@@ -238,6 +238,47 @@ struct AppFeatureDeeplinkTests {
     }
   }
 
+  // Fork (LangGraph runs): a run id opens that run, and keeps an open pane open.
+  @Test(.dependencies) func langGraphDeeplinkShowsThePaneAndOpensTheRun() async {
+    let worktree = makeWorktree()
+    let store = makeStore(worktree: worktree)
+    store.exhaustivity = .off
+
+    await store.send(
+      .deeplink(.worktree(id: worktree.id, action: .inspector(pane: .langgraph, mode: .toggle, run: "run-1"))))
+    await store.receive(\.langGraphRuns.open)
+    await store.receive(\.repositories.toggleInspectorPane)
+    #expect(store.state.repositories.inspectorPane == .langgraph)
+    #expect(store.state.repositories.inspectorPresented == true)
+    #expect(store.state.langGraphRuns.pendingLgvizRunID == "run-1")
+
+    // Toggle with a run while the pane shows: opens the run, keeps the pane.
+    await store.send(
+      .deeplink(.worktree(id: worktree.id, action: .inspector(pane: .langgraph, mode: .toggle, run: "run-2"))))
+    await store.receive(\.langGraphRuns.open)
+    #expect(store.state.repositories.inspectorPresented == true)
+    #expect(store.state.langGraphRuns.pendingLgvizRunID == "run-2")
+  }
+
+  @Test(.dependencies) func langGraphPaneScopesRunsToTheWorktreeRepoAndBranch() async {
+    let worktree = makeWorktree(name: "feature-x")
+    let store = TestStore(
+      initialState: AppFeature.State(
+        repositories: makeRepositoriesState(worktree: worktree),
+        settings: SettingsFeature.State()
+      )
+    ) {
+      AppFeature()
+    } withDependencies: {
+      $0.gitClient.remoteInfo = { _ in GithubRemoteInfo(host: "github.com", owner: "Demo", repo: "Agent") }
+      $0.date.now = Date(timeIntervalSince1970: 1_800_000_000)
+    }
+    store.exhaustivity = .off
+    await store.send(.langGraphScopeRequested)
+    await store.receive(\.langGraphRuns.scopeChanged)
+    #expect(store.state.langGraphRuns.worktreeScope == .init(repo: "demo/agent", branch: "feature-x"))
+  }
+
   @Test(.dependencies) func inspectorDeeplinkForAnUnselectedWorktreeIsDropped() async {
     let selected = makeWorktree()
     let other = makeWorktree(id: "/tmp/repo/wt-2", name: "wt-2")
