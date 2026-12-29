@@ -12,6 +12,8 @@ public struct WidgetFetchRecord: Codable, Equatable, Sendable {
   public var peakMegabytes: Double = 0
   public var host: String?
   public var error: String?
+  /// Someone tapped ↻, rather than a push or the schedule.
+  public var isTap: Bool?
 
   static let maxRecords = 40
 
@@ -35,7 +37,7 @@ public struct WidgetFetchRecord: Codable, Equatable, Sendable {
     let memory = [startMegabytes, fetchedMegabytes, peakMegabytes]
       .map { $0.map { String(Int($0.rounded())) } ?? "?" }.joined(separator: "/")
     let result = error.map { "failed: \($0)" } ?? "ok via \(host ?? "?")"
-    return "fetch at \(startedAt.formatted(.iso8601)) \(result) in \(milliseconds) ms, "
+    return "\(isTap == true ? "tapped " : "")fetch at \(startedAt.formatted(.iso8601)) \(result) in \(milliseconds) ms, "
       + "start/fetched/peak \(memory) MB"
   }
 }

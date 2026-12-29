@@ -37,11 +37,12 @@ public struct WidgetContent: Equatable, Sendable {
 }
 
 extension WidgetContent {
-  /// When to redraw the same rows, so "4m" becomes "5m" without a refresh:
-  /// every minute until the next one is due, then slower in case it's late.
+  /// When to redraw the same rows, so "4m" becomes "5m" without a refresh.
+  /// Few, and further apart as they go: WidgetKit draws them all before it
+  /// shows the first, so each one makes a tap on ↻ wait longer.
   public func redrawTimes(from now: Date) -> [Date] {
     guard summary?.rows.contains(where: { $0.since != nil }) == true else { return [now] }
-    let minutes = Array(0..<15) + stride(from: 15, through: 120, by: 5)
+    let minutes = [0, 1, 2, 3, 4, 5, 7, 10, 15, 20, 30, 45, 60, 90, 120]
     return minutes.map { now.addingTimeInterval(TimeInterval($0) * 60) }
   }
 }
@@ -56,6 +57,28 @@ public enum WidgetAge {
     case ..<(24 * 60): return "\(minutes / 60)h"
     default: return "\(minutes / (24 * 60))d"
     }
+  }
+}
+
+/// Taps on ↻. The count makes the arrow spin once per tap: the rows and the
+/// time often look the same after a refresh, so the tap would seem ignored.
+public struct WidgetRefreshTaps: Codable, Equatable, Sendable {
+  public private(set) var count = 0
+  public private(set) var lastAt: Date?
+
+  public init() {}
+
+  public mutating func tap(at now: Date) {
+    count += 1
+    lastAt = now
+  }
+
+  /// Whether a tap still waits for its data; one the Mac never answered stops
+  /// waiting. Saved dates are whole seconds, so the same second counts.
+  public func isWaiting(savedAt: Date?, now: Date) -> Bool {
+    guard let lastAt, now.timeIntervalSince(lastAt) < 30 else { return false }
+    guard let savedAt else { return true }
+    return lastAt.timeIntervalSince1970.rounded(.down) >= savedAt.timeIntervalSince1970.rounded(.down)
   }
 }
 

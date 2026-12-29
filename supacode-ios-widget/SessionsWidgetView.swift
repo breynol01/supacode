@@ -20,7 +20,7 @@ struct SessionsWidgetView: View {
   @ViewBuilder private var content: some View {
     if let summary = entry.content.summary {
       VStack(alignment: .leading, spacing: 6) {
-        SessionsHeader(summary: summary, isStale: entry.content.status == .unreachable)
+        SessionsHeader(summary: summary, isStale: entry.content.status == .unreachable, taps: entry.taps)
         if summary.rows.isEmpty {
           SessionsMessage(title: "All quiet", symbol: "checkmark.circle", detail: "No agents are open.")
         } else {
@@ -33,7 +33,7 @@ struct SessionsWidgetView: View {
         title: "Not connected", symbol: "macbook.and.iphone", detail: "Open Supacode Remote to connect to your Mac.")
     } else {
       VStack(alignment: .trailing) {
-        RefreshButton()
+        RefreshButton(taps: entry.taps)
         SessionsMessage(title: "Can’t reach Mac", symbol: "wifi.slash", detail: "Check that it’s awake and online.")
       }
     }
@@ -69,6 +69,7 @@ struct SessionsLayout {
 private struct SessionsHeader: View {
   let summary: WidgetSummary
   let isStale: Bool
+  let taps: Int
 
   var body: some View {
     HStack(spacing: 6) {
@@ -97,7 +98,9 @@ private struct SessionsHeader: View {
       }
       .font(.caption)
       .foregroundStyle(.secondary)
-      RefreshButton()
+      // Dims from the tap until the new data is in.
+      .invalidatableContent()
+      RefreshButton(taps: taps)
     }
     .lineLimit(1)
   }
@@ -117,16 +120,34 @@ private struct SessionsHeader: View {
 }
 
 private struct RefreshButton: View {
+  let taps: Int
+  /// Room to hit it, without moving the header around it.
+  private static let reach = EdgeInsets(top: 14, leading: 14, bottom: 8, trailing: 14)
+
   var body: some View {
     Button(intent: RefreshSessionsIntent()) {
       Image(systemName: "arrow.clockwise")
         .font(.caption.weight(.semibold))
+        .rotationEffect(.degrees(Double(taps) * 360))
+        .animation(.easeInOut(duration: 0.8), value: taps)
+        .invalidatableContent()
         .padding(4)
+        .padding(Self.reach)
         .contentShape(.rect)
     }
-    .buttonStyle(.plain)
+    .buttonStyle(RefreshButtonStyle())
     .foregroundStyle(.secondary)
     .accessibilityLabel("Refresh")
+    .padding(
+      EdgeInsets(
+        top: -Self.reach.top, leading: -Self.reach.leading, bottom: -Self.reach.bottom, trailing: -Self.reach.trailing))
+  }
+}
+
+/// Answers the finger at once; the data takes a second or two.
+private struct RefreshButtonStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View {
+    configuration.label.opacity(configuration.isPressed ? 0.3 : 1)
   }
 }
 
@@ -138,10 +159,16 @@ private struct SessionsList: View {
   var body: some View {
     // The most rows that fit: larger text or a smaller phone shows fewer.
     ViewThatFits(in: .vertical) {
-      ForEach(Array((1...layout.rows).reversed()), id: \.self) { rows in
+      ForEach(Array((1...mostRows).reversed()), id: \.self) { rows in
         list(rowsPerColumn: rows)
       }
     }
+  }
+
+  /// More than there are to show would lay out the same list again.
+  private var mostRows: Int {
+    let needed = (summary.rows.count + layout.columns - 1) / layout.columns
+    return min(layout.rows, max(1, needed))
   }
 
   private func list(rowsPerColumn: Int) -> some View {

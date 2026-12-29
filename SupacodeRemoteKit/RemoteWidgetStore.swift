@@ -13,6 +13,8 @@ public struct RemoteWidgetStore: Sendable {
     case summary = "summary.json"
     /// The widget push token the Mac last took (`WidgetPushRegistration`).
     case registration = "registration.json"
+    /// Taps on the widget's ↻ (`WidgetRefreshTaps`).
+    case taps = "taps.json"
     /// How the widget's last fetches went (time, memory), for diagnostics.
     case fetchLog = "fetch-log.json"
   }

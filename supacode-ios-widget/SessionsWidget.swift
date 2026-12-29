@@ -33,7 +33,14 @@ struct RefreshSessionsIntent: AppIntent {
   static let title: LocalizedStringResource = "Refresh Sessions"
   static let isDiscoverable = false
 
-  func perform() async throws -> some IntentResult { .result() }
+  func perform() async throws -> some IntentResult {
+    if let store = RemoteWidgetStore.appGroup() {
+      var taps = store.read(WidgetRefreshTaps.self, from: .taps) ?? WidgetRefreshTaps()
+      taps.tap(at: Date())
+      _ = try? store.write(taps, to: .taps)
+    }
+    return .result()
+  }
 }
 
 struct SessionsPushHandler: WidgetPushHandler {
@@ -47,6 +54,8 @@ struct SessionsPushHandler: WidgetPushHandler {
 struct SessionsEntry: TimelineEntry {
   var date: Date
   var content: WidgetContent
+  /// Taps on ↻ so far; the arrow spins when it changes.
+  var taps = 0
 }
 
 struct SessionsProvider: TimelineProvider {
@@ -65,9 +74,10 @@ struct SessionsProvider: TimelineProvider {
     Task {
       let content = await WidgetFetcher.load()
       let now = Date()
+      let taps = RemoteWidgetStore.appGroup()?.read(WidgetRefreshTaps.self, from: .taps)?.count ?? 0
       completion(
         Timeline(
-          entries: content.redrawTimes(from: now).map { SessionsEntry(date: $0, content: content) },
+          entries: content.redrawTimes(from: now).map { SessionsEntry(date: $0, content: content, taps: taps) },
           policy: .after(content.nextRefresh(after: now))))
     }
   }

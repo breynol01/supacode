@@ -34,6 +34,19 @@ struct WidgetLoaderTests {
     #expect(content == WidgetContent(summary: Self.old, status: .live))
   }
 
+  @Test func aTapWaitsUntilNewerDataIsSaved() {
+    var taps = WidgetRefreshTaps()
+    #expect(!taps.isWaiting(savedAt: nil, now: Self.now))
+    taps.tap(at: Self.now + 0.8)
+    #expect(taps.count == 1)
+    #expect(taps.isWaiting(savedAt: nil, now: Self.now + 1))
+    #expect(taps.isWaiting(savedAt: Self.now - 3, now: Self.now + 1))
+    #expect(taps.isWaiting(savedAt: Self.now, now: Self.now + 1))
+    #expect(!taps.isWaiting(savedAt: Self.now + 1, now: Self.now + 2))
+    // The Mac never answered: the next scheduled load isn't this tap's.
+    #expect(!taps.isWaiting(savedAt: Self.now - 3, now: Self.now + 900))
+  }
+
   /// Ten seconds old, or saved by a clock since set back.
   @Test(arguments: [-10.0, 60])
   func otherwiseItFetchesAndSaves(_ age: TimeInterval) async {
@@ -99,6 +112,8 @@ struct WidgetLoaderTests {
     let times = WidgetContent(summary: counting, status: .live).redrawTimes(from: Self.now)
     #expect(times.prefix(3) == [Self.now, Self.now + 60, Self.now + 120])
     #expect(times == times.sorted())
+    // Each costs a tap on ↻ about a tenth of a second.
+    #expect(times.count <= 15)
     #expect(times.last == Self.now + 7_200)
   }
 

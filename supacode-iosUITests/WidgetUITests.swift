@@ -36,6 +36,23 @@ final class WidgetUITests: XCTestCase {
     capture("opened")
   }
 
+  /// For a simulator that already has the widget and a real Mac to ask. The
+  /// frames in SUPACODE_WIDGET_SHOTS show what a tap looks like.
+  func testTappingRefresh() throws {
+    try XCTSkipUnless(
+      ProcessInfo.processInfo.environment["SUPACODE_WIDGET_REFRESH"] == "1", "Needs a widget that can reach a Mac")
+    XCUIDevice.shared.press(.home)
+    let refresh = springboard.buttons["Refresh"].firstMatch
+    for _ in 0..<3 where !(refresh.waitForExistence(timeout: 2) && refresh.isHittable) { springboard.swipeLeft() }
+    XCTAssertTrue(refresh.waitForExistence(timeout: 20), "no Refresh\n\(springboard.debugDescription)")
+    print("REFRESH-FRAME \(refresh.frame)")
+    capture("refresh-before")
+    // Near its corner: it has to be easy to hit.
+    refresh.coordinate(withNormalizedOffset: CGVector(dx: 0.12, dy: 0.88)).tap()
+    for frame in 0..<60 { capture("refresh-\(frame)") }
+    XCTAssertEqual(springboard.state, .runningForeground, "the tap opened the app instead")
+  }
+
   private func addWidget() {
     // An empty spot low on the page; long-pressing it starts editing.
     let edit = springboard.buttons["Edit"].firstMatch

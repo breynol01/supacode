@@ -19,20 +19,26 @@ enum WidgetFetcher {
     }
     let now = Date()
     let token = await pushTokenToRegister(host: host, store: store, now: now)
+    let cached = store.read(WidgetCache.self, from: .summary)
+    let isTap = store.read(WidgetRefreshTaps.self, from: .taps)?.isWaiting(savedAt: cached?.savedAt, now: now) == true
     return await WidgetLoader.load(
       isConfigured: host.isComplete,
-      cached: store.read(WidgetCache.self, from: .summary),
+      cached: cached,
       now: now,
-      // A token waiting to be registered needs a connection anyway.
-      ignoringYoungCache: token != nil,
-      fetch: { try await fetch(host: host, store: store, token: token) },
+      // A token waiting to be registered needs a connection anyway, and
+      // someone who taps ↻ wants to know what's true now.
+      ignoringYoungCache: token != nil || isTap,
+      fetch: { try await fetch(host: host, store: store, token: token, isTap: isTap) },
       save: { _ = try? store.write($0, to: .summary) }
     )
   }
 
-  private static func fetch(host: HostConfig, store: RemoteWidgetStore, token: String?) async throws -> WidgetSummary {
+  private static func fetch(
+    host: HostConfig, store: RemoteWidgetStore, token: String?, isTap: Bool
+  ) async throws -> WidgetSummary {
     let started = ContinuousClock.now
     var record = WidgetFetchRecord(startedAt: Date())
+    record.isTap = isTap
     record.startMegabytes = WidgetFetchRecord.megabytes().now
     let result: Result<RemoteSnapshot, any Error>
     do {
