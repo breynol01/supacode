@@ -293,6 +293,78 @@ public nonisolated enum AgentPresenceOSC {
       + #"[ -n "$__t$__b" ] && printf '\#(payload)' "$__t" "$__b" > "$__tty""#
   }
 
+  // MARK: - Context window usage.
+
+  static let contextKind = "context"
+  static let usedField = "used"
+
+  /// A parsed context-usage signal: how much of the agent's context window the
+  /// session has used. `usedPercent` is nil when the agent reported no figure
+  /// yet (a fresh or just-cleared session), which clears the dial.
+  public struct ContextSignal: Equatable, Sendable {
+    public let agent: String
+    public let usedPercent: Int?
+  }
+
+  /// True when the metadata carries `kind=context`. Field-based, like
+  /// `isNotifyMetadata`, so a value can't misroute.
+  public static func isContextMetadata(_ metadata: String) -> Bool {
+    parseFields(metadata)?[Substring(kindField)] == Substring(contextKind)
+  }
+
+  /// Parse `kind=context;used=<0-100>`. An empty `used` is a valid "no figure
+  /// yet" report; a non-numeric one rejects the signal. Clamped to 0...100.
+  public static func parseContext(id: String, metadata: String) -> ContextSignal? {
+    guard !id.isEmpty else { return nil }
+    guard let fields = parseFields(metadata) else { return nil }
+    guard fields[Substring(kindField)] == Substring(contextKind) else { return nil }
+    guard let raw = fields[Substring(usedField)] else { return nil }
+    if raw.isEmpty { return ContextSignal(agent: id, usedPercent: nil) }
+    guard let value = Int(raw) else { return nil }
+    return ContextSignal(agent: id, usedPercent: min(100, max(0, value)))
+  }
+
+  /// Portable awk that reads Claude Code's status line JSON on stdin and prints
+  /// `context_window.used_percentage` rounded to an integer, `n` when it is
+  /// null, and nothing when the key is absent. The scan is brace-depth aware and
+  /// only accepts the key directly inside the `context_window` object, because
+  /// `rate_limits.*.used_percentage` carries the same key name. Strings are
+  /// skipped whole so braces inside values can't skew the depth. No single
+  /// quote, so it survives single-quoting in shell.
+  static let contextUsedAwk =
+    #"{d=d $0}END{i=index(d,"\"context_window\"");if(i==0)exit;s=substr(d,i+16);"#
+    + #"j=index(s,"{");if(j==0)exit;n=length(s);k=j+1;dep=1;"#
+    + #"while(k<=n&&dep>0){c=substr(s,k,1);"#
+    + #"if(c=="\""){t="";k++;while(k<=n){c=substr(s,k,1);if(c=="\\"){t=t c substr(s,k+1,1);k+=2;continue}"#
+    + #"if(c=="\"")break;t=t c;k++}k++;"#
+    + #"if(dep==1&&t=="used_percentage"){while(k<=n&&index(" \t\r\n:",substr(s,k,1))>0)k++;"#
+    + #"if(substr(s,k,4)=="null"){printf "n";exit}v="";"#
+    + #"while(k<=n&&index("0123456789.",substr(s,k,1))>0){v=v substr(s,k,1);k++}"#
+    + #"if(v!="")printf "%d",int(v+0.5);exit}continue}"#
+    + #"if(c=="{"||c=="[")dep++;else if(c=="}"||c=="]")dep--;k++}}"#
+
+  /// Marker identifying the Supacode-installed status line command, so the
+  /// installer can tell it apart from one the user wrote.
+  public static let statusLineOwnershipMarker = "# supacode-managed-statusline"
+
+  /// Claude Code `statusLine` command: reads the status line JSON, extracts the
+  /// context-used percentage, and emits `kind=context;used=<n>` as OSC 3008 to
+  /// the agent's tty. Prints nothing, so Claude shows no status line text.
+  /// Guarded on `SUPACODE_SURFACE_ID` so it no-ops outside a Supacode surface,
+  /// and never fails, so Claude never sees a broken status line.
+  static func emitContextShell(agent: SkillAgent) -> String {
+    let payload =
+      #"\033]3008;start=\#(agent.rawValue);\#(kindField)=\#(contextKind);\#(usedField)=%s\033\\"#
+    let steps = [
+      readStdinSnippet,
+      #"__u=$(printf '%s' "$__in" | LC_ALL=C awk '\#(contextUsedAwk)')"#,
+      #"if [ -n "$__u" ]; then [ "$__u" = n ] && __u=""; "#
+        + #"\#(ttyResolveSnippet); printf '\#(payload)' "$__u" > "$__tty"; fi"#,
+    ]
+    return #"[ -n "${\#(surfaceEnvVar):-}" ] && { \#(steps.joined(separator: "; ")); } >/dev/null 2>&1; "#
+      + #"true \#(statusLineOwnershipMarker)"#
+  }
+
   // MARK: - Stop-hook API-error probe.
 
   /// Bytes of the transcript tail the Stop-hook probe reads. Bounded so the hook
