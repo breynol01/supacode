@@ -200,3 +200,12 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - The "+" is a `Menu` with a `primaryAction`. A `.contextMenu` on the List section-header button never opened under XCUITest.
 - Lesson: `sync.sh --rebuild` without `--target` syncs to the newest upstream tag. On 2026-12-14 that started a v0.11.11 sync, which conflicted in `fork/link-routing`. For a feature-only rebuild, pass `--target <current base tag>`.
 - QA passed on the iPhone (https://github.com/breynol01/supacode/issues/56#issuecomment-7709656245).
+
+## 2026-12-28: Home Screen widget for Supacode Remote
+- `fork/remote-widget` (new top of the stack): medium, large and extra-large widgets that list sessions and open the tapped tab. Decision: widget only, nudged by a silent push from the Mac; no Live Activity, no answering prompts from the widget. How it works is in `ARCHITECTURE.md`.
+- Same-day fix, "All quiet" while finished sessions waited: a finished agent reports `.idle`, which the widget first treated as nothing to do. It now shows as "Your turn", newest finished first. The Mac keeps state times across relaunches, so a session that finished before that change has no time until it next finishes.
+- Same-day fix, ↻ looked dead: it worked but gave no sign. The rows now pulse and the arrow spins on tap, and a tap always fetches instead of reusing a cache under 10 s old.
+- Lesson: WidgetKit draws every timeline entry before it shows the first. 37 entries took about 3 s in the simulator; 15 took about 1.6 s. Keep entries few.
+- Lesson: a widget UI test run doesn't update a widget that is already installed. Run `xcrun simctl install` first, or the test exercises the old build.
+- Lesson: an iOS-only change can land with `sync.sh --no-install`, so the Mac app needs no relaunch.
+- QA passed on the iPhone for tap-through, ↻, "Your turn" and the large size (https://github.com/breynol01/supacode/issues/56). Not tested: extra-large on a device, the tinted style with real sessions, iPad, and the exact delay from a Mac change to the widget.
