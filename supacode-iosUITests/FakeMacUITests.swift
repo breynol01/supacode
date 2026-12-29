@@ -4,7 +4,7 @@ import XCTest
 /// `supacode-ios/App/UITestSupport.swift`). Deterministic: no SSH, no Mac.
 ///
 /// Fake fixture: repository `demo-repo` with worktrees `main` (tab `zsh`),
-/// `working-y` (tabs `shell`, then `Busy Agent` with a working agent) and
+/// `pinned-p` (pinned, PR #42, context 72%, 2 unread), `working-y` (tabs `shell`, then `Busy Agent` with a working agent) and
 /// `feature-x` (tab `Claude Code`, agent waiting for input).
 @MainActor
 final class FakeMacUITests: XCTestCase {
@@ -20,23 +20,38 @@ final class FakeMacUITests: XCTestCase {
 
   func testListShowsWorktreesAndAgentStatus() {
     XCTAssertTrue(app.staticTexts["feature-x"].exists)
-    XCTAssertTrue(app.staticTexts["demo-repo · Claude Code is waiting for you"].exists)
+    let agents = app.descendants(matching: .any).matching(identifier: "sidebar-agents")
+    XCTAssertTrue(
+      agents.matching(NSPredicate(format: "label CONTAINS %@", "Claude Code is waiting for you")).firstMatch.exists)
   }
 
-  /// Active worktrees float into a top section, most urgent first; idle ones
-  /// stay under their repository.
-  func testActiveWorktreesAreOnTopByUrgency() {
+  /// The Mac's sidebar order: Pinned, then Active (by name, as the Mac sorts
+  /// it), then each repository's remaining rows.
+  func testSectionsFollowTheMacSidebar() {
+    let pinned = app.staticTexts["pinned-section"]
     let active = app.staticTexts["active-section"]
+    XCTAssertTrue(pinned.exists, "no Pinned section")
     XCTAssertTrue(active.exists, "no Active section")
+    let pinnedRow = app.staticTexts["pinned-p"]
     let waiting = app.staticTexts["feature-x"]
     let working = app.staticTexts["working-y"]
     let main = app.staticTexts["main"]
-    let repoHeader = app.staticTexts["demo-repo"]
-    XCTAssertTrue(working.exists)
+    let repoHeader = app.staticTexts["repository-demo-repo"]
+    XCTAssertLessThan(pinned.frame.minY, pinnedRow.frame.minY)
+    XCTAssertLessThan(pinnedRow.frame.minY, active.frame.minY, "Pinned sits above Active")
     XCTAssertLessThan(active.frame.minY, waiting.frame.minY)
-    XCTAssertLessThan(waiting.frame.minY, working.frame.minY, "needs-you should sort above working")
-    XCTAssertLessThan(working.frame.minY, repoHeader.frame.minY, "active rows should sit above the repo section")
-    XCTAssertLessThan(repoHeader.frame.minY, main.frame.minY, "main should stay under its repo")
+    XCTAssertLessThan(waiting.frame.minY, working.frame.minY, "Active is in the Mac's name order")
+    XCTAssertLessThan(working.frame.minY, repoHeader.frame.minY, "hoisted rows sit above the repo section")
+    XCTAssertLessThan(repoHeader.frame.minY, main.frame.minY, "main stays under its repo")
+  }
+
+  /// Badges only the Mac knows (context, PR, unread) reach the phone.
+  func testRowShowsMacBadges() {
+    XCTAssertTrue(app.descendants(matching: .any)["Context 72 percent used"].exists, "no context dial")
+    let pullRequest = app.descendants(matching: .any)["sidebar-pull-request"]
+    XCTAssertTrue(pullRequest.exists, "no PR badge")
+    XCTAssertTrue(pullRequest.label.hasPrefix("#42"), "PR badge reads \(pullRequest.label)")
+    XCTAssertTrue(app.descendants(matching: .any)["sidebar-unread"].exists, "no unread dot")
   }
 
   func testAgentTabIsListedFirst() {
@@ -171,5 +186,25 @@ final class FakeMacUITests: XCTestCase {
   private func waitForNonExistence(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
     let expectation = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: element)
     return XCTWaiter.wait(for: [expectation], timeout: timeout) == .completed
+  }
+}
+
+/// The same fake Mac without `RemoteSnapshot.sidebar` (an older Mac build):
+/// the companion falls back to its own Active rule.
+@MainActor
+final class FakeMacLegacyUITests: XCTestCase {
+  func testLegacyMacStillShowsActiveByUrgency() {
+    continueAfterFailure = false
+    let app = XCUIApplication()
+    app.launchArguments = ["-supacode-uitest-fake", "-supacode-uitest-fake-v1"]
+    app.launch()
+    XCTAssertTrue(app.staticTexts["main"].waitForExistence(timeout: 10), "snapshot never loaded")
+    XCTAssertFalse(app.staticTexts["pinned-section"].exists, "v1 has no Pinned section")
+    let active = app.staticTexts["active-section"]
+    XCTAssertTrue(active.exists)
+    let waiting = app.staticTexts["feature-x"]
+    let working = app.staticTexts["working-y"]
+    XCTAssertLessThan(active.frame.minY, waiting.frame.minY)
+    XCTAssertLessThan(waiting.frame.minY, working.frame.minY, "needs-you sorts above working")
   }
 }

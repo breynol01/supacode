@@ -11,6 +11,9 @@ import SupacodeRemoteKit
 ///   notification-permission prompt that would block the UI.
 enum UITestMode {
   static let fakeArgument = "-supacode-uitest-fake"
+  /// With `fakeArgument`: the fake Mac predates `RemoteSnapshot.sidebar`
+  /// (protocol revision 1), so the companion uses its legacy layout.
+  static let fakeLegacyArgument = "-supacode-uitest-fake-v1"
   static let uiTestArgument = "-supacode-uitest"
 
   static var isFake: Bool {
@@ -48,7 +51,7 @@ enum UITestMode {
   static func prepareIfNeeded() {
     #if DEBUG
       guard isFake else { return }
-      let mac = FakeMac()
+      let mac = FakeMac(sendsSidebar: !ProcessInfo.processInfo.arguments.contains(fakeLegacyArgument))
       prepareDependencies {
         $0.defaultFileStorage = .inMemory
         $0.remoteClient = .fake(mac)
@@ -69,6 +72,8 @@ enum UITestMode {
     static let repositoryID = "%2Ffake%2Fdemo-repo%2F"
 
     private var repositories: [RemoteRepository]
+    /// Revision 2: the snapshot carries the Mac's sidebar presentation.
+    private let sendsSidebar: Bool
     /// Claude sessions by surface ID, for `remote claude` / `remote input`.
     private var chats: [String: FakeChat] = [
       "T-AGENT": FakeChat(
@@ -104,7 +109,8 @@ enum UITestMode {
       ),
     ]
 
-    init() {
+    init(sendsSidebar: Bool = true) {
+      self.sendsSidebar = sendsSidebar
       repositories = [
         RemoteRepository(
           id: Self.repositoryID,
@@ -114,6 +120,8 @@ enum UITestMode {
           isGitRepository: true,
           worktrees: [
             Self.worktree(name: "main", status: .main, tabs: [Self.tab(id: "T-MAIN", title: "zsh")]),
+            // Pinned, with the Mac-only badges the sidebar presentation carries.
+            Self.worktree(name: "pinned-p", status: .pinned, tabs: [Self.tab(id: "T-PIN", title: "notes")]),
             // Listed before feature-x so the Active section's urgency order is visible.
             Self.worktree(
               name: "working-y",
@@ -144,7 +152,60 @@ enum UITestMode {
     }
 
     func snapshot() -> RemoteSnapshot {
-      RemoteSnapshot(hostName: "Fake Mac", generatedAt: .now, repositories: repositories)
+      guard sendsSidebar else {
+        return RemoteSnapshot(
+          protocolRevision: nil, hostName: "Fake Mac", generatedAt: .now, repositories: repositories)
+      }
+      return RemoteSnapshot(hostName: "Fake Mac", generatedAt: .now, repositories: repositories, sidebar: sidebar())
+    }
+
+    /// A small stand-in for the Mac's `sidebarPresentation()`: Pinned, then
+    /// Active by name (as the Mac orders it), then each repository's rest.
+    private func sidebar() -> SidebarPresentation {
+      var rows: [String: SidebarRowPresentation] = [:]
+      var pinned: [String] = []
+      var active: [String] = []
+      var sections: [SidebarPresentation.Section] = []
+      var repositorySections: [SidebarPresentation.Section] = []
+      for repository in repositories {
+        var rest: [String] = []
+        var hoistedPinned = 0
+        var hoistedActive = 0
+        for worktree in repository.worktrees where worktree.status != .archived {
+          let isPinned = worktree.status == .pinned
+          let isActive = !isPinned && worktree.status != .main && !worktree.agents.isEmpty
+          var row = RemoteSidebarLayout.legacyRow(worktree, repository: repository, inHighlight: isPinned || isActive)
+          if worktree.name == "pinned-p" {
+            row.pullRequest = .init(text: "#42", review: .approved)
+            row.pullRequestIcon = .open
+            row.context = .init(percent: 72)
+            row.unreadCount = 2
+          }
+          rows[row.id] = row
+          if isPinned {
+            pinned.append(row.id)
+            hoistedPinned += 1
+          } else if isActive {
+            active.append(row.id)
+            hoistedActive += 1
+          } else {
+            rest.append(row.id)
+          }
+        }
+        repositorySections.append(
+          .repository(
+            .init(
+              id: repository.id, title: repository.name, tint: nil, hostLabel: nil,
+              isGitRepository: repository.isGitRepository, rowIDs: rest,
+              hoistedPinnedCount: hoistedPinned, hoistedActiveCount: hoistedActive
+            )
+          )
+        )
+      }
+      active.sort { (rows[$0]?.title.lowercased() ?? "") < (rows[$1]?.title.lowercased() ?? "") }
+      if !pinned.isEmpty { sections.append(.pinned(rowIDs: pinned)) }
+      if !active.isEmpty { sections.append(.active(rowIDs: active)) }
+      return SidebarPresentation(sections: sections + repositorySections, rows: rows)
     }
 
     /// Mirrors the CLI's stdout: new IDs for creates, empty otherwise.
