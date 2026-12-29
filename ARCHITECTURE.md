@@ -85,7 +85,7 @@ Supacode Remote, an iPhone/iPad app, drives the Mac over SSH. Setup: `docs/remot
 - **Home Screen widget** (`fork/remote-widget`, target `supacode-ios-widget`):
   - `WidgetFetcher` runs `remote snapshot` over SSH; `WidgetLoader` picks cache, fresh or stale (12 s limit); `WidgetSummary` orders the rows. All pure parts live in `SupacodeRemoteKit`.
   - The app shares its key handle, host settings and pinned host keys through the App Group (`RemoteWidgetStore`). The widget never creates a key or trusts a new host key.
-  - Mac: `RemoteActivityClock` stamps `RemoteTab.since`; `WidgetNudger` sends a silent `widgets` push on state changes (5 s burst, one a minute, needs-you at once) to tokens from `register-device --kind widget`, kept apart from alert devices.
+  - Mac: `RemoteActivityClock` stamps `RemoteTab.since` (kept in user defaults across relaunches); `WidgetNudger` sends a silent `widgets` push on state changes (5 s burst, one a minute, needs-you at once) to tokens from `register-device --kind widget`, kept apart from alert devices.
   - Taps are `RemoteDeepLink` URLs (`supacode-remote://open`), handled by `RemoteAppFeature.linkOpened`.
   - Each fetch's time and memory go to `fetch-log.json`, which the app copies into its diagnostics as `[widget]` lines.
 - **Settings:** `~/.config/supacode/remote.json` via `@Shared(.remoteSettings)`, not `GlobalSettings`, so upstream's schema is untouched. UI: Settings → Remote Access.
