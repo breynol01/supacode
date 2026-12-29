@@ -168,6 +168,20 @@ struct AgentPresenceFeature {
   nonisolated static let livenessSweepInterval: Duration = .seconds(2)
 
   var body: some Reducer<State, Action> {
+    // Fork (activity log): session starts and ends, read off the record diff so
+    // every path (hook, OSC 7501, liveness sweep, closed surface) counts once.
+    Reduce { state, action in
+      @Dependency(AnalyticsClient.self) var analyticsClient
+      let before = state.records
+      let effect = core.reduce(into: &state, action: action)
+      for event in Self.sessionEvents(before: before, after: state.records, action: action) {
+        analyticsClient.capture(event.name, event.properties)
+      }
+      return effect
+    }
+  }
+
+  private var core: some Reducer<State, Action> {
     Reduce { state, action in
       @Dependency(\.continuousClock) var clock
       @Dependency(\.zmxClient) var zmxClient
@@ -759,5 +773,48 @@ extension AgentPresenceFeature.State {
     return records.contains { entry in
       entry.value.activity == .compacting && surfaceSet.contains(entry.key.surfaceID)
     }
+  }
+}
+
+// Fork (activity log)
+extension AgentPresenceFeature {
+  struct SessionEvent: Equatable {
+    var name: String
+    var properties: [String: String]
+  }
+
+  /// `agent_session_started` / `agent_session_ended` for records that appeared
+  /// or went away, and `agent_error` for one that turned to error. Restores at
+  /// launch re-seed sessions that were already running, so they don't count.
+  static func sessionEvents(
+    before: [PresenceKey: PresenceRecord], after: [PresenceKey: PresenceRecord], action: Action
+  ) -> [SessionEvent] {
+    switch action {
+    case .restoreFromSnapshot, .restoreFromSnapshotChecked: return []
+    default: break
+    }
+    guard before != after else { return [] }
+    func properties(_ key: PresenceKey) -> [String: String] {
+      ["agent": key.agent.rawValue, "surface": String(key.surfaceID.uuidString.prefix(8))]
+    }
+    var events: [SessionEvent] = []
+    for key in after.keys.sorted(by: Self.keyOrder) {
+      guard let record = after[key] else { continue }
+      if before[key] == nil {
+        events.append(SessionEvent(name: "agent_session_started", properties: properties(key)))
+      }
+      if record.activity == .error, before[key]?.activity != .error {
+        events.append(
+          SessionEvent(name: "agent_error", properties: properties(key).merging(["level": "warning"]) { $1 }))
+      }
+    }
+    for key in before.keys.sorted(by: Self.keyOrder) where after[key] == nil {
+      events.append(SessionEvent(name: "agent_session_ended", properties: properties(key)))
+    }
+    return events
+  }
+
+  private static func keyOrder(_ lhs: PresenceKey, _ rhs: PresenceKey) -> Bool {
+    (lhs.surfaceID.uuidString, lhs.agent.rawValue) < (rhs.surfaceID.uuidString, rhs.agent.rawValue)
   }
 }
