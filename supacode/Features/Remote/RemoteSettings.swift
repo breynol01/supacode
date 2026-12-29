@@ -28,6 +28,9 @@ nonisolated struct RemoteSettings: Codable, Equatable, Sendable {
   /// Mirror the Mac's terminal notifications (OSC 9/777, agent hooks).
   var pushOnTerminalNotifications = true
   var devices: [RemoteDevice] = []
+  /// Fork (remote widget): widget push tokens, apart from `devices` so they
+  /// never get an alert or take one of its slots.
+  var widgetDevices: [RemoteDevice] = []
 
   static let maxDevices = 10
 
@@ -53,6 +56,7 @@ nonisolated struct RemoteSettings: Codable, Equatable, Sendable {
       try container.decodeIfPresent(Bool.self, forKey: .pushOnTerminalNotifications)
       ?? defaults.pushOnTerminalNotifications
     devices = (try? container.decodeIfPresent([RemoteDevice].self, forKey: .devices)) ?? []
+    widgetDevices = (try? container.decodeIfPresent([RemoteDevice].self, forKey: .widgetDevices)) ?? []
   }
 
   var credentials: APNsRequestBuilder.Credentials {
@@ -60,16 +64,22 @@ nonisolated struct RemoteSettings: Codable, Equatable, Sendable {
   }
 
   /// Insert or refresh a device by token, newest first, capped.
-  mutating func register(_ device: RemoteDevice) {
-    devices.removeAll { $0.token == device.token }
-    devices.insert(device, at: 0)
-    if devices.count > Self.maxDevices {
-      devices.removeLast(devices.count - Self.maxDevices)
-    }
+  mutating func register(_ device: RemoteDevice, for target: RemotePushTarget = .alert) {
+    let list = Self.list(for: target)
+    self[keyPath: list].removeAll { $0.token == device.token }
+    self[keyPath: list].insert(device, at: 0)
+    self[keyPath: list] = Array(self[keyPath: list].prefix(Self.maxDevices))
   }
 
-  mutating func removeDevice(token: String) {
-    devices.removeAll { $0.token == token }
+  mutating func removeDevice(token: String, for target: RemotePushTarget = .alert) {
+    self[keyPath: Self.list(for: target)].removeAll { $0.token == token }
+  }
+
+  static func list(for target: RemotePushTarget) -> WritableKeyPath<RemoteSettings, [RemoteDevice]> {
+    switch target {
+    case .alert: \.devices
+    case .widget: \.widgetDevices
+    }
   }
 
   /// Reading a tab's prompt runs the CLI, so only when a push could carry it.

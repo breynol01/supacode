@@ -203,7 +203,11 @@ private actor RemotePushService {
     return URLSession(configuration: configuration)
   }()
 
+  /// Fork (remote widget).
+  private lazy var nudger = WidgetNudger { [weak self] in await self?.nudgeWidgets() }
+
   func presenceChanged(_ updates: [RemotePushClient.SurfaceUpdate]) async {
+    await noteWidgetChanges(updates)
     for update in updates {
       guard let kind = tracker.transition(surfaceID: update.surfaceID, current: update.activity) else { continue }
       // Claim the send slot before the prompt read suspends, so the agent's
@@ -247,6 +251,28 @@ private actor RemotePushService {
     return await send(alert, ignoringAwayRule: true)
   }
 
+  // MARK: Widget.
+
+  /// Before the alerts: reading a prompt suspends, and the times must not wait.
+  private func noteWidgetChanges(_ updates: [RemotePushClient.SurfaceUpdate]) async {
+    let now = Date()
+    let changed = updates.filter { update in
+      RemoteActivityClock.recordShared(surfaceID: update.surfaceID, activity: update.activity, now: now)
+    }
+    @Shared(.remoteSettings) var settings
+    guard !changed.isEmpty, settings.pushEnabled, !settings.widgetDevices.isEmpty else { return }
+    await nudger.changed(needsYou: changed.contains { $0.activity.map(WidgetSummary.State.init)?.needsYou == true })
+  }
+
+  /// Ignores the away rule and the per-alert switches: it makes no sound.
+  private func nudgeWidgets() async {
+    @Shared(.remoteSettings) var settings
+    let result = await send(to: .widget, body: APNsRequestBuilder.widgetBody, settings: settings)
+    if case .failure(let error) = result {
+      Self.logger.warning("Widget refresh push failed: \(error.message)")
+    }
+  }
+
   // MARK: Delivery.
 
   private func deliver(_ alert: APNsRequestBuilder.Alert, surfaceID: UUID, deduplicate: Bool = true) async {
@@ -273,14 +299,28 @@ private actor RemotePushService {
   > {
     @Shared(.remoteSettings) var settings
     let snapshot = settings
-    guard snapshot.credentials.isComplete else {
-      return .failure(.init(message: "Set the Team ID, Key ID and companion bundle ID in Settings → Remote Access."))
-    }
-    guard !snapshot.devices.isEmpty else {
-      return .failure(.init(message: "No devices registered. Open Supacode Remote on your iPhone or iPad once."))
+    let body: Data
+    do {
+      body = try APNsRequestBuilder.body(for: alert)
+    } catch {
+      return .failure(.init(message: "Could not encode the push payload."))
     }
     if !ignoringAwayRule, snapshot.onlyWhenAway, !Self.isAway(afterMinutes: snapshot.awayAfterMinutes) {
       return .success(0)
+    }
+    return await send(to: .alert, body: body, settings: snapshot)
+  }
+
+  /// Sends `body` to every device registered for `target`.
+  private func send(to target: RemotePushTarget, body: Data, settings snapshot: RemoteSettings) async -> Result<
+    Int, RemotePushClient.PushError
+  > {
+    let devices = snapshot[keyPath: RemoteSettings.list(for: target)]
+    guard snapshot.credentials.isComplete else {
+      return .failure(.init(message: "Set the Team ID, Key ID and companion bundle ID in Settings → Remote Access."))
+    }
+    guard !devices.isEmpty else {
+      return .failure(.init(message: "No devices registered. Open Supacode Remote on your iPhone or iPad once."))
     }
     guard let pem = RemotePushKeychain.load() else {
       return .failure(.init(message: "No APNs key in the Keychain. Import your .p8 in Settings → Remote Access."))
@@ -291,21 +331,20 @@ private actor RemotePushService {
     } catch {
       return .failure(.init(message: "The stored APNs key could not sign a token. Re-import the .p8."))
     }
-    let body: Data
-    do {
-      body = try APNsRequestBuilder.body(for: alert)
-    } catch {
-      return .failure(.init(message: "Could not encode the push payload."))
-    }
+    let headers =
+      switch target {
+      case .alert: APNsRequestBuilder.headers(credentials: snapshot.credentials, jwt: jwt)
+      case .widget: APNsRequestBuilder.widgetHeaders(credentials: snapshot.credentials, jwt: jwt)
+      }
 
     var delivered = 0
     var lastFailure: String?
     var deadTokens: [String] = []
-    for device in snapshot.devices {
+    for device in devices {
       var request = URLRequest(url: APNsRequestBuilder.url(environment: device.environment, deviceToken: device.token))
       request.httpMethod = "POST"
       request.httpBody = body
-      for (field, value) in APNsRequestBuilder.headers(credentials: snapshot.credentials, jwt: jwt) {
+      for (field, value) in headers {
         request.setValue(value, forHTTPHeaderField: field)
       }
       do {
@@ -326,8 +365,9 @@ private actor RemotePushService {
       }
     }
     if !deadTokens.isEmpty {
+      @Shared(.remoteSettings) var settings
       $settings.withLock { value in
-        for token in deadTokens { value.removeDevice(token: token) }
+        for token in deadTokens { value.removeDevice(token: token, for: target) }
       }
       Self.logger.info("Dropped \(deadTokens.count) unregistered remote device(s).")
     }
