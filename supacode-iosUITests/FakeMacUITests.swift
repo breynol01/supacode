@@ -263,6 +263,57 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertTrue(app.navigationBars["feature-x"].waitForExistence(timeout: 5), "Done should land on the tab list")
   }
 
+  /// Drafts the session made: unsent first with the recipient and opening
+  /// line, sent ones checked off. With Safari chosen, a tap opens Safari.
+  func testDraftsShowAndOpenInTheChosenPlace() {
+    app.terminate()
+    app.launchArguments = ["-supacode-uitest-fake", "-emailDraftOpenIn", "safari"]
+    app.launch()
+    app.staticTexts["feature-x"].tap()
+    XCTAssertTrue(app.staticTexts["Pick a color for the theme"].waitForExistence(timeout: 10), "chat never loaded")
+    app.staticTexts["Pick a color for the theme"].swipeLeft()
+    let draft = app.buttons["Re: Theme colors"]
+    XCTAssertTrue(draft.waitForExistence(timeout: 10), "draft row missing")
+    XCTAssertTrue(app.staticTexts["Unsent"].exists, "unsent pill missing")
+    XCTAssertTrue(app.staticTexts["To: paula@example.com"].exists, "recipient missing")
+    XCTAssertTrue(app.staticTexts["Hi Paula, the new colors are in."].exists, "snippet missing")
+    XCTAssertTrue(app.buttons["Release notes"].exists, "sent draft missing")
+    XCTAssertTrue(
+      app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'Sent'")).firstMatch.exists, "sent state missing")
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "side-panel-drafts"
+    shot.lifetime = .keepAlways
+    add(shot)
+    draft.tap()
+    let safari = XCUIApplication(bundleIdentifier: "com.apple.mobilesafari")
+    XCTAssertTrue(safari.wait(for: .runningForeground, timeout: 15), "Safari never opened the draft")
+    let opened = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+    opened.name = "draft-in-safari"
+    opened.lifetime = .keepAlways
+    add(opened)
+    safari.terminate()
+  }
+
+  /// In-App Browser opens a Safari sheet over the Claude panel sheet.
+  func testDraftOpensInTheInAppBrowserOverThePanel() {
+    app.terminate()
+    app.launchArguments = ["-supacode-uitest-fake", "-emailDraftOpenIn", "inApp"]
+    app.launch()
+    app.staticTexts["feature-x"].tap()
+    XCTAssertTrue(app.staticTexts["Pick a color for the theme"].waitForExistence(timeout: 10), "chat never loaded")
+    app.staticTexts["Pick a color for the theme"].swipeLeft()
+    let draft = app.buttons["Re: Theme colors"]
+    XCTAssertTrue(draft.waitForExistence(timeout: 10), "draft row missing")
+    draft.tap()
+    let address = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS 'google.com' OR value CONTAINS 'google.com'")).firstMatch
+    XCTAssertTrue(address.waitForExistence(timeout: 15), "in-app browser never opened Gmail")
+    let opened = XCTAttachment(screenshot: app.screenshot())
+    opened.name = "draft-in-app"
+    opened.lifetime = .keepAlways
+    add(opened)
+  }
+
   /// The chat's Panel button opens the shared Claude panel. A tick waits
   /// while Claude is asking something, then lands once it's answered.
   func testPanelButtonOpensTheClaudePanelAndTicks() {
@@ -271,13 +322,15 @@ final class FakeMacUITests: XCTestCase {
     app.buttons["side-panel-toggle"].tap()
     let item = app.descendants(matching: .any)["side-human-h1"]
     XCTAssertTrue(item.waitForExistence(timeout: 10), "panel never opened")
-    XCTAssertTrue(app.staticTexts["Picking a color"].exists, "in-progress task missing")
-    // At half height the drawer sits under the Jira section and the pinned footer: open the sheet fully.
+    // At half height Tasks and the drawer sit under the Jira and Drafts sections: open the sheet fully.
     let grabber = app.buttons["Sheet Grabber"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
     grabber.press(forDuration: 0.1, thenDragTo: grabber.withOffset(CGVector(dx: 0, dy: -350)))
+    XCTAssertTrue(app.staticTexts["Picking a color"].waitForExistence(timeout: 5), "in-progress task missing")
     // Files changed is a drawer, closed until tapped; context is pinned below the list.
     XCTAssertTrue(app.staticTexts["1 file changed"].waitForExistence(timeout: 5), "files drawer missing")
     XCTAssertFalse(app.staticTexts["Theme.swift"].exists, "files drawer should start closed")
+    // The drawer sits low in the list, under the pinned footer: scroll it clear before tapping.
+    app.staticTexts["Picking a color"].swipeUp(velocity: .slow)
     app.buttons["side-files"].tap()
     XCTAssertTrue(app.staticTexts["Theme.swift"].waitForExistence(timeout: 5), "files drawer didn't open")
     XCTAssertTrue(app.staticTexts["90k / 200k"].exists, "context footer missing")
@@ -296,7 +349,11 @@ final class FakeMacUITests: XCTestCase {
     blue.tap()
     XCTAssertTrue(app.staticTexts["You picked Blue"].waitForExistence(timeout: 10))
     app.buttons["side-panel-toggle"].tap()
-    XCTAssertTrue(item.waitForExistence(timeout: 10), "panel never reopened")
+    XCTAssertTrue(app.buttons["Sheet Grabber"].waitForExistence(timeout: 10), "panel never reopened")
+    // It reopens at half height, with Your move below Jira and Drafts: open it fully again.
+    let regrab = app.buttons["Sheet Grabber"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    regrab.press(forDuration: 0.1, thenDragTo: regrab.withOffset(CGVector(dx: 0, dy: -350)))
+    XCTAssertTrue(item.waitForExistence(timeout: 10), "Your move item missing after reopening")
     item.tap()
     XCTAssertTrue(waitForNonExistence(item, timeout: 15), "item stayed open after the tick")
   }
@@ -348,9 +405,13 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertEqual(running.value as? String, "Running")
     attachScreenshot("langgraph-graph")
     scanner.tap()
-    let timeInNode = app.descendants(matching: .any).matching(NSPredicate(format: "label BEGINSWITH %@", "Time in node")).firstMatch
+    let timeInNode = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label BEGINSWITH %@", "Time in node")
+    ).firstMatch
     XCTAssertTrue(timeInNode.waitForExistence(timeout: 5), "node summary never opened")
-    let openInLangSmith = app.descendants(matching: .any).matching(NSPredicate(format: "label == %@", "Open in LangSmith")).firstMatch
+    let openInLangSmith = app.descendants(matching: .any).matching(
+      NSPredicate(format: "label == %@", "Open in LangSmith")
+    ).firstMatch
     XCTAssertTrue(openInLangSmith.exists)
     attachScreenshot("langgraph-node-summary")
   }
