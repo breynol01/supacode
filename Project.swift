@@ -469,6 +469,7 @@ let project = Project(
         .target(name: "SupacodeUI"),  // Fork (shared sidebar)
         .target(name: "SupacodeFeatures"),  // Fork (shared Claude panel)
         .target(name: "supacode-ios-share"),  // Fork (remote upload): embedded in the app
+        .target(name: "supacode-ios-widget"),  // Fork (remote widget): embedded in the app
         .external(name: "ComposableArchitecture"),
         .external(name: "Dependencies"),
         .external(name: "Sharing"),
@@ -536,6 +537,54 @@ let project = Project(
         base: [
           "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
           "TARGETED_DEVICE_FAMILY": "1,2",
+        ],
+        configurations: [
+          .debug(name: .debug, xcconfig: "Configurations/Remote.xcconfig"),
+          .release(name: .release, xcconfig: "Configurations/Remote.xcconfig"),
+        ],
+        defaultSettings: .essential
+      )
+    ),
+    // Fork (remote widget): the Home Screen widget. It fetches the Mac's
+    // snapshot itself, so it compiles the app's SSH files in place (not moved
+    // to a framework: other branches edit them) with SUPACODE_WIDGET set.
+    .target(
+      name: "supacode-ios-widget",
+      destinations: [.iPhone, .iPad],
+      product: .appExtension,
+      productName: "SupacodeRemoteWidget",
+      bundleId: "$(SUPACODE_REMOTE_BUNDLE_ID).widget",
+      deploymentTargets: .iOS("26.0"),
+      infoPlist: .extendingDefault(with: [
+        "CFBundleDisplayName": "Supacode Remote",
+        "SupacodeRemoteAppGroup": "$(SUPACODE_REMOTE_APP_GROUP)",
+        "NSLocalNetworkUsageDescription": "Supacode Remote connects to your Mac over SSH on your local network.",
+        "NSExtension": ["NSExtensionPointIdentifier": "com.apple.widgetkit-extension"],
+      ]),
+      sources: [
+        "supacode-ios-widget/**/*.swift",
+        "supacode-ios/Connection/HostConfig.swift",
+        "supacode-ios/Connection/HostKeyStore.swift",
+        "supacode-ios/Connection/PushEnvironment.swift",
+        "supacode-ios/Connection/RemoteConnection.swift",
+        "supacode-ios/Connection/SSHIdentity.swift",
+        "supacode-ios/Connection/SingleFlight.swift",
+      ],
+      entitlements: .variable("$(SUPACODE_REMOTE_ENTITLEMENTS)"),
+      dependencies: [
+        .target(name: "SupacodeRemoteKit"),
+        .target(name: "SupacodeUI"),
+        .external(name: "Sharing"),
+        .external(name: "Citadel"),
+        .external(name: "NIOSSH"),
+        .external(name: "NIOCore"),
+      ],
+      settings: .settings(
+        base: [
+          "SWIFT_DEFAULT_ACTOR_ISOLATION": "nonisolated",
+          "SWIFT_ACTIVE_COMPILATION_CONDITIONS": "$(inherited) SUPACODE_WIDGET",
+          "TARGETED_DEVICE_FAMILY": "1,2",
+          "OTHER_LDFLAGS": "$(inherited) -ObjC",  // See supacode-ios: NIO's atomics.
         ],
         configurations: [
           .debug(name: .debug, xcconfig: "Configurations/Remote.xcconfig"),

@@ -92,6 +92,15 @@ With **Actionable notifications** on (Settings → Remote Access → Notify Me W
 - **Timing:** each SSH round trip of a button is written to the phone's diagnostics log as `[prompt-action] round trip took …`. iOS gives a notification button about 30 seconds in the background.
 - An older companion build ignores the new fields and shows the push without buttons.
 
+### Home Screen widget
+Hold an empty spot on the Home Screen → Edit → Add Widget → Supacode Remote. Sizes: medium, large, extra-large portrait (iOS 27 and later) and extra-large landscape (iPad).
+
+- **What it shows:** one row per agent tab that's waiting, stopped on an error or working, then idle pinned worktrees. Tap a row to open that tab; tap anywhere else for the list.
+- **How fresh it is:** iOS decides. The widget refreshes itself every 15 minutes while something is running (hourly when quiet), and the Mac sends a silent push when a tab starts waiting, fails, finishes or is answered. iOS budgets both, so it can lag by minutes. It always shows the time of its data, and ↻ refreshes it now.
+- **"Can't reach Mac":** the rows are the last ones it got, dimmed.
+- **Setup:** none beyond the app. Open the app once after installing, so the widget gets its key and your Mac's pinned host key. The widget never trusts a new Mac by itself.
+- **Pushes:** needs steps 1 to 4 above. **Only when I'm away** and the per-event switches don't apply to it, since it makes no sound.
+
 ## 7. Let remote commands through
 Remote tab commands (`tab new` with input, `tab send`) arrive as CLI commands. If **Developer → Allow dangerous actions** doesn't cover the CLI, Supacode shows a confirmation dialog on the Mac and the remote command waits until it times out. Choose an option that includes the CLI.
 
@@ -109,7 +118,8 @@ Remote tab commands (`tab new` with input, `tab send`) arrive as CLI commands. I
   - Needs Remote Login, the simulator's key in `authorized_keys`, and the app's host set to `127.0.0.1`.
   - The archived `uitest-*` worktrees stay in the repository's archive.
 - `make test-ios-push IOS_SIMULATOR_ID=<udid>`: notification tap routing without APNs. It sends local pushes with `xcrun simctl push` (`supacode-iosUITests/Fixtures/awaiting-input.apns`) while a fake-Mac UI test taps the banner and expects the tab's terminal to open. Real delivery through Apple needs the `.p8` key setup in step 6.
-- All three UI suites run headless: they never use the Mac's mouse or keyboard.
+- `make test-ios-widget IOS_SIMULATOR_ID=<udid>`: adds the widget to the simulator's Home Screen and taps a row, against the fake Mac. `WIDGET_SHOTS=<folder>` saves a picture of each size.
+- All four UI suites run headless: they never use the Mac's mouse or keyboard.
 
 ## Troubleshooting
 | Symptom | Check |
@@ -119,6 +129,8 @@ Remote tab commands (`tab new` with input, `tab send`) arrive as CLI commands. I
 | "Host key changed" | Expected after reinstalling macOS; otherwise investigate before forgetting the pin. |
 | Commands hang, then time out | A confirmation dialog is open on the Mac. See step 7. |
 | No pushes | Settings → Remote Access → Send Test Push shows the APNs error. `BadDeviceToken` usually means a sandbox build's token sent to production, or the reverse. Reopen the app to re-register. |
+| The widget says "Open Supacode Remote to connect" | Open the app while it can reach the Mac, then tap ↻. |
+| The widget never updates by itself | Open the app once with the widget added: the first refresh registers it with the Mac. The Mac app must be new enough (remote protocol revision 5). |
 | "That terminal is no longer open on the Mac" | The tab was closed on the Mac. Pull to refresh. |
 | `make test-ios`: "test runner hung before establishing connection" | Run it again; if it repeats, reboot the simulator (`xcrun simctl shutdown all`). |
 | "The Mac rejected this device's key" with the key present | sshd's StrictModes ignores `authorized_keys` when your home folder or `~/.ssh` is writable by others. `chmod 755 ~`. |

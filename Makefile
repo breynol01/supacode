@@ -47,7 +47,7 @@ TEST_RESULT_BUNDLE := build/supacode-tests.xcresult
 SELECT_DEVELOPER_DIR = DEVELOPER_DIR="$$(./scripts/select-developer-dir.sh)"; export DEVELOPER_DIR
 
 .DEFAULT_GOAL := help
-.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream testflight install-ios-device test-ios-live-human test-ios-live-review test-ios-live-attach
+.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream testflight install-ios-device test-ios-live-human test-ios-live-review test-ios-live-attach test-ios-widget
 
 ifdef CI
 TUIST_INSTALL_FLAGS := --force-resolved-versions
@@ -216,6 +216,14 @@ test-ios-push: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # UI test: tapping a (local
 	( for i in $$(seq 1 40); do sleep 5; xcrun simctl push "$(IOS_SIMULATOR_ID)" "$(IOS_BUNDLE_ID)" supacode-iosUITests/Fixtures/awaiting-input.apns >/dev/null 2>&1; done ) & pusher=$$!; \
 	TEST_RUNNER_SUPACODE_PUSH=1 bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/PushRoutingUITests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'; status=$$?; \
 	kill $$pusher 2>/dev/null; exit $$status
+
+# Fork (remote widget): adds the widget to a simulator's Home Screen and taps a
+# row. WIDGET_SHOTS=<folder> also saves a picture of every size.
+WIDGET_SHOTS ?=
+WIDGET_SIZES ?= 3
+test-ios-widget: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # UI test: a Home Screen widget row opens its tab
+	$(SELECT_DEVELOPER_DIR); \
+	TEST_RUNNER_SUPACODE_WIDGET=1 TEST_RUNNER_SUPACODE_WIDGET_SIZES="$(WIDGET_SIZES)" TEST_RUNNER_SUPACODE_WIDGET_SHOTS="$(WIDGET_SHOTS)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/WidgetUITests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
 
 run-app: build-app # Build then launch (Debug) with log streaming
 	@$(SELECT_DEVELOPER_DIR); \
