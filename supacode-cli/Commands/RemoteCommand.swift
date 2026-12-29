@@ -4,9 +4,9 @@ import Foundation
 
 /// Fork (remote companion): commands the Supacode Remote iOS app runs over SSH.
 ///
-/// The wire shapes live in `SupacodeRemoteKit` (`RemoteProtocol`); the CLI
-/// links no shared module to stay dependency-light, so the query and parameter
-/// names below mirror `RemoteProtocol.Query` / `.Param` by hand.
+/// The wire shapes live in `SupacodeRemoteKit` (`RemoteProtocol`). The CLI
+/// links that module only for the activity log (`LogsCommand`); the query and
+/// parameter names below still mirror `RemoteProtocol.Query` / `.Param` by hand.
 struct RemoteCommand: ParsableCommand {
   static let configuration = CommandConfiguration(
     commandName: "remote",
