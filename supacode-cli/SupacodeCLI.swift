@@ -11,6 +11,8 @@ struct SupacodeCLI: ParsableCommand {
       PaneCommand.self,
       TabCommand.self,
       SurfaceCommand.self,
+      BrowserCommand.self,  // Fork (agent browser access)
+      MCPCommand.self,  // Fork (agent browser access)
       RepoCommand.self,
       SettingsCommand.self,
       SocketCommand.self,

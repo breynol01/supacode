@@ -446,6 +446,11 @@ struct SupacodeApp: App {
     let selectedWorktreeID = store.repositories.selectedWorktreeID
 
     switch resource {
+    case let browser where BrowserQueryHandler.handles(browser):
+      // Fork (agent browser access): see `Features/Browser/BrowserAutomation.swift`.
+      BrowserQueryHandler.handle(
+        resource: browser, params: params, clientFD: clientFD,
+        terminalManager: terminalManager, store: store)
     case "repos":
       let data = repos.map {
         ["id": WorktreeStatusQueryResponse.encoded(id: $0.id.rawValue)]
