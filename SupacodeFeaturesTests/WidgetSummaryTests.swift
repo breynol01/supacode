@@ -31,30 +31,37 @@ struct WidgetSummaryTests {
       sidebar: sidebar, staleSince: staleSince)
   }
 
-  @Test func ordersNeedsYouThenWorkingThenIdlePinned() {
+  @Test func ordersNeedsYouThenYourTurnThenWorkingThenPinned() {
     let summary = WidgetSummary(
       snapshot: Self.snapshot([
-        Self.worktree("pinned-idle", .pinned, [Self.tab("P", .idle)]),
+        Self.worktree("no-agent", .pinned, [Self.tab("N", nil)]),
+        Self.worktree("done-unknown", .pinned, [Self.tab("P", .idle)]),
+        Self.worktree("done-old", .unpinned, [Self.tab("O", .idle, since: Self.now - 9_000)]),
         Self.worktree("busy", .unpinned, [Self.tab("B", .busy, since: Self.now - 900)]),
         Self.worktree("fresh", .unpinned, [Self.tab("F", .awaitingInput, since: Self.now - 60)]),
         Self.worktree("failed", .unpinned, [Self.tab("E", .error, since: Self.now - 600)]),
         Self.worktree("before-launch", .unpinned, [Self.tab("L", .awaitingInput)]),
-        Self.worktree("quiet", .unpinned, [Self.tab("Q", .idle)]),
+        Self.worktree("done-new", .unpinned, [Self.tab("Q", .idle, since: Self.now - 30)]),
         Self.worktree("old", .archived, [Self.tab("A", .awaitingInput)]),
       ]))
-    #expect(summary.rows.map(\.title) == ["before-launch", "failed", "fresh", "busy", "pinned-idle"])
-    #expect(summary.rows.map(\.state) == [.waiting, .error, .waiting, .working, .idle])
+    #expect(summary.rows.map(\.title) == [
+        "before-launch", "failed", "fresh", "done-new", "done-old", "done-unknown", "busy", "no-agent",
+      ])
+    #expect(summary.rows.map(\.state) == [
+        .waiting, .error, .waiting, .yourTurn, .yourTurn, .yourTurn, .working, .idle,
+      ])
     #expect(summary.needsYouCount == 3)
+    #expect(summary.yourTurnCount == 3)
     #expect(summary.workingCount == 1)
   }
 
-  @Test func eachActiveTabGetsARowAndLinksToItself() {
+  @Test func eachAgentTabGetsARowAndLinksToItself() {
     let summary = WidgetSummary(
       snapshot: Self.snapshot([
         Self.worktree(
           "feature", .pinned, [Self.tab("1", .compacting), Self.tab("2", .awaitingInput), Self.tab("3", .idle)])
       ]))
-    #expect(summary.rows.map(\.surfaceID) == ["2", "1"])
+    #expect(summary.rows.map(\.surfaceID) == ["2", "3", "1"])
     #expect(summary.rows[0].link == .open(worktreeID: "%2Frepo%2Ffeature", surfaceID: "2"))
   }
 

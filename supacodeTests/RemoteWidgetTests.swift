@@ -33,6 +33,31 @@ struct RemoteWidgetTests {
     #expect(!stillGone)
   }
 
+  @Test func clockKeepsTimesAcrossARelaunch() {
+    let (same, changed, unseen, old) = (UUID(), UUID(), UUID(), UUID())
+    var before = RemoteActivityClock()
+    for surface in [same, changed, unseen, old] {
+      _ = before.record(surfaceID: surface, activity: .busy, now: Self.start)
+      _ = before.record(
+        surfaceID: surface, activity: .idle, now: surface == old ? Self.start : Self.start + 3_000_000)
+    }
+    let relaunch = Self.start + 3_000_100
+    var after = RemoteActivityClock(saved: before.saved, now: relaunch)
+    #expect(after.entries.isEmpty)
+    let restored = after.record(surfaceID: same, activity: .idle, now: relaunch)
+    #expect(restored)
+    #expect(after.entries[same]?.since == Self.start + 3_000_000)
+    // It moved on while nobody watched, so when is unknown.
+    _ = after.record(surfaceID: changed, activity: .busy, now: relaunch)
+    #expect(after.entries[changed] == .init(state: .working, since: nil))
+    _ = after.record(surfaceID: old, activity: .idle, now: relaunch)
+    #expect(after.entries[old]?.since == nil)
+    // A tab not seen yet survives a second quick relaunch.
+    var again = RemoteActivityClock(saved: after.saved, now: relaunch)
+    _ = again.record(surfaceID: unseen, activity: .idle, now: relaunch)
+    #expect(again.entries[unseen]?.since == Self.start + 3_000_000)
+  }
+
   // MARK: Nudges.
 
   @Test func nudgesCollapseBurstsAndSpaceOut() {

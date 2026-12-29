@@ -22,7 +22,7 @@ struct SessionsWidgetView: View {
       VStack(alignment: .leading, spacing: 6) {
         SessionsHeader(summary: summary, isStale: entry.content.status == .unreachable)
         if summary.rows.isEmpty {
-          SessionsMessage(title: "All quiet", symbol: "checkmark.circle", detail: "Nothing needs you or is running.")
+          SessionsMessage(title: "All quiet", symbol: "checkmark.circle", detail: "No agents are open.")
         } else {
           SessionsList(summary: summary, layout: layout, now: entry.date)
             .opacity(entry.content.status == .unreachable ? 0.55 : 1)
@@ -72,7 +72,10 @@ private struct SessionsHeader: View {
 
   var body: some View {
     HStack(spacing: 6) {
-      Text(title)
+      ViewThatFits(in: .horizontal) {
+        Text(title(includingWorking: true))
+        Text(title(includingWorking: false))
+      }
         .font(.subheadline.weight(.semibold))
         .widgetAccentable()
         .layoutPriority(1)
@@ -99,12 +102,14 @@ private struct SessionsHeader: View {
     .lineLimit(1)
   }
 
-  private var title: String {
+  /// "1 needs you · 3 your turn · 2 working".
+  private func title(includingWorking: Bool) -> String {
     var parts: [String] = []
     if summary.needsYouCount > 0 {
       parts.append(summary.needsYouCount == 1 ? "1 needs you" : "\(summary.needsYouCount) need you")
     }
-    if summary.workingCount > 0 { parts.append("\(summary.workingCount) working") }
+    if summary.yourTurnCount > 0 { parts.append("\(summary.yourTurnCount) your turn") }
+    if summary.workingCount > 0, includingWorking || parts.isEmpty { parts.append("\(summary.workingCount) working") }
     // With no rows, the message below says it.
     if parts.isEmpty { return summary.rows.isEmpty ? "Sessions" : "All quiet" }
     return parts.joined(separator: " · ")
@@ -258,6 +263,7 @@ extension WidgetSummary.State {
     switch self {
     case .waiting: "exclamationmark.bubble.fill"
     case .error: "xmark.octagon.fill"
+    case .yourTurn: "checkmark.circle.fill"
     case .working: "circle.dotted"
     case .idle: "moon.zzz"
     }
@@ -267,6 +273,7 @@ extension WidgetSummary.State {
     switch self {
     case .waiting: "Waiting for you"
     case .error: "Error"
+    case .yourTurn: "Your turn"
     case .working: "Working"
     case .idle: "Idle"
     }
@@ -276,6 +283,7 @@ extension WidgetSummary.State {
     switch self {
     case .waiting: AnyShapeStyle(.orange)
     case .error: AnyShapeStyle(.red)
+    case .yourTurn: AnyShapeStyle(.green)
     case .working: AnyShapeStyle(.blue)
     case .idle: AnyShapeStyle(.secondary)
     }

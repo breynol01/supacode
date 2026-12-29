@@ -95,7 +95,7 @@ With **Actionable notifications** on (Settings → Remote Access → Notify Me W
 ### Home Screen widget
 Hold an empty spot on the Home Screen → Edit → Add Widget → Supacode Remote. Sizes: medium, large, extra-large portrait (iOS 27 and later) and extra-large landscape (iPad).
 
-- **What it shows:** one row per agent tab that's waiting, stopped on an error or working, then idle pinned worktrees. Tap a row to open that tab; tap anywhere else for the list.
+- **What it shows:** one row per agent tab: waiting on a prompt or stopped by an error, then "Your turn" (finished, newest first), then working, then pinned worktrees with no agent. Tap a row to open that tab; tap anywhere else for the list.
 - **How fresh it is:** iOS decides. The widget refreshes itself every 15 minutes while something is running (hourly when quiet), and the Mac sends a silent push when a tab starts waiting, fails, finishes or is answered. iOS budgets both, so it can lag by minutes. It always shows the time of its data, and ↻ refreshes it now.
 - **"Can't reach Mac":** the rows are the last ones it got, dimmed.
 - **Setup:** none beyond the app. Open the app once after installing, so the widget gets its key and your Mac's pinned host key. The widget never trusts a new Mac by itself.

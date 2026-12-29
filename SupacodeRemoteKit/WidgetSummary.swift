@@ -6,7 +6,10 @@ public struct WidgetSummary: Codable, Equatable, Sendable {
   public enum State: String, Codable, Sendable, CaseIterable {
     case waiting
     case error
+    /// The agent finished and waits for your next message.
+    case yourTurn
     case working
+    /// A pinned worktree with no agent.
     case idle
 
     /// Busy and compacting are one state: neither is worth a refresh.
@@ -15,23 +18,25 @@ public struct WidgetSummary: Codable, Equatable, Sendable {
       case .awaitingInput: self = .waiting
       case .error: self = .error
       case .busy, .compacting: self = .working
-      case .idle: self = .idle
+      case .idle: self = .yourTurn
       }
     }
 
+    /// Blocked on a prompt, or stopped by an error.
     public var needsYou: Bool { self == .waiting || self == .error }
 
-    /// Display order: needs you, working, idle.
+    /// Display order: needs you, your turn, working, idle.
     var rank: Int {
       switch self {
       case .waiting, .error: 0
-      case .working: 1
-      case .idle: 2
+      case .yourTurn: 1
+      case .working: 2
+      case .idle: 3
       }
     }
   }
 
-  /// One agent tab, or one pinned worktree with nothing going on.
+  /// One agent tab, or one pinned worktree without an agent.
   public struct Row: Codable, Equatable, Identifiable, Sendable {
     public var worktreeID: String
     /// Nil for an idle pinned worktree, which opens as a worktree.
@@ -93,9 +98,8 @@ public struct WidgetSummary: Codable, Equatable, Sendable {
       }
     }
     let sorted = rows.enumerated().sorted { lhs, rhs in
-      // An unknown start predates the Mac app's launch, so it's the longest.
-      let left = (lhs.element.state.rank, lhs.element.since ?? .distantPast, lhs.offset)
-      let right = (rhs.element.state.rank, rhs.element.since ?? .distantPast, rhs.offset)
+      let left = (lhs.element.state.rank, Self.sortTime(lhs.element), lhs.offset)
+      let right = (rhs.element.state.rank, Self.sortTime(rhs.element), rhs.offset)
       return left < right
     }
     self.init(
@@ -103,6 +107,13 @@ public struct WidgetSummary: Codable, Equatable, Sendable {
       updatedAt: snapshot.staleSince ?? snapshot.generatedAt,
       rows: sorted.map(\.element)
     )
+  }
+
+  /// Longest first, except finished sessions: the latest is the likeliest to
+  /// matter, and old ones left open sink. An unknown start counts as longest.
+  private static func sortTime(_ row: Row) -> TimeInterval {
+    let since = (row.since ?? .distantPast).timeIntervalSinceReferenceDate
+    return row.state == .yourTurn ? -since : since
   }
 
   private static func rows(
@@ -125,17 +136,18 @@ public struct WidgetSummary: Codable, Equatable, Sendable {
         unreadCount: sidebar?.unreadCount ?? 0
       )
     }
-    let active: [Row] = worktree.tabs.compactMap { tab in
+    let agents: [Row] = worktree.tabs.compactMap { tab in
       let states = tab.agents.map { State($0.activity) }
-      let order: [State] = [.waiting, .error, .working]
+      let order: [State] = [.waiting, .error, .working, .yourTurn]
       guard let state = order.first(where: states.contains) else { return nil }
       return row(state, surfaceID: tab.surfaceID, since: tab.since)
     }
-    if !active.isEmpty { return active }
+    if !agents.isEmpty { return agents }
     return isPinned ? [row(.idle, surfaceID: nil, since: nil)] : []
   }
 
   public var needsYouCount: Int { rows.count { $0.state.needsYou } }
+  public var yourTurnCount: Int { rows.count { $0.state == .yourTurn } }
   public var workingCount: Int { rows.count { $0.state == .working } }
 
   /// The rows that fit, and how many don't.
