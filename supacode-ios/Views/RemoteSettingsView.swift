@@ -5,6 +5,9 @@ import SwiftUI
 struct RemoteSettingsView: View {
   @Bindable var store: StoreOf<RemoteSettingsFeature>
   @Environment(\.dismiss) private var dismiss
+  // Fork (quick worktree): phone preferences, saved as they change.
+  @Shared(.quickWorktreeEnabled) private var quickWorktreeEnabled
+  @Shared(.quickWorktreeStartCommand) private var quickWorktreeStartCommand
 
   var body: some View {
     NavigationStack {
@@ -32,6 +35,32 @@ struct RemoteSettingsView: View {
         } footer: {
           Text(
             "Use the Mac's Tailscale name to reach it from anywhere. The home Wi-Fi address (the Mac's .local name) is tried when that can't be reached, so home works with Tailscale off. The CLI path is shown in Supacode → Settings → Remote Access."
+          )
+        }
+
+        Section {
+          Toggle("Quick create on +", isOn: Binding($quickWorktreeEnabled))
+            .accessibilityIdentifier("quick-worktree-toggle")
+          TextField(
+            "Start command", text: Binding($quickWorktreeStartCommand),
+            prompt: Text("Blank opens a shell"), axis: .vertical
+          )
+          .textInputAutocapitalization(.never)
+          .autocorrectionDisabled()
+          .font(.footnote.monospaced())
+          .disabled(!quickWorktreeEnabled)
+          .accessibilityIdentifier("quick-worktree-start-command")
+          if quickWorktreeStartCommand != QuickWorktreeSettings.defaultStartCommand {
+            Button("Use Claude in plan mode", systemImage: "arrow.uturn.backward") {
+              $quickWorktreeStartCommand.withLock { $0 = QuickWorktreeSettings.defaultStartCommand }
+            }
+            .disabled(!quickWorktreeEnabled)
+          }
+        } header: {
+          Text("New Worktree")
+        } footer: {
+          Text(
+            "With quick create on, + makes a randomly named worktree, runs the start command in it after the repository's setup script, and opens it. Press and hold + for the full New Worktree sheet."
           )
         }
 
