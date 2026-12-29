@@ -1,10 +1,19 @@
 import Foundation
+import NIOCore
 import SupacodeRemoteKit
 @preconcurrency import WidgetKit  // `WidgetCenter` predates Sendable.
 
 /// Asks the Mac for its snapshot, over the same SSH path as the app.
 enum WidgetFetcher {
+  /// One network thread, not one per core: each costs memory, and iOS gives a
+  /// widget little. Has to happen before anything touches NIO.
+  private static let useOneNetworkThread: Void = {
+    NIOSingletons.groupLoopCountSuggestion = 1
+    NIOSingletons.blockingPoolThreadCountSuggestion = 1
+  }()
+
   static func load() async -> WidgetContent {
+    _ = useOneNetworkThread
     guard let store = RemoteWidgetStore.appGroup(), let host = store.read(HostConfig.self, from: .host) else {
       return WidgetContent(summary: nil, status: .needsSetup)
     }
@@ -24,10 +33,12 @@ enum WidgetFetcher {
   private static func fetch(host: HostConfig, store: RemoteWidgetStore, token: String?) async throws -> WidgetSummary {
     let started = ContinuousClock.now
     var record = WidgetFetchRecord(startedAt: Date(), milliseconds: 0, peakMegabytes: 0)
+    record.startMegabytes = WidgetFetchRecord.megabytes().now
     let result: Result<RemoteSnapshot, any Error>
     do {
       let data = try await RemoteConnection.shared.run(
         host.commands.snapshot(), config: host, deadline: WidgetLoader.timeout)
+      record.fetchedMegabytes = WidgetFetchRecord.megabytes().peak
       let snapshot = try RemoteCoding.decoder().decode(RemoteSnapshot.self, from: data)
       guard snapshot.protocolVersion <= RemoteProtocol.version else {
         throw RemoteConnectionError.unsupportedMac(protocolVersion: snapshot.protocolVersion)
@@ -40,7 +51,7 @@ enum WidgetFetcher {
     }
     let elapsed = started.duration(to: .now).components
     record.milliseconds = Int(elapsed.seconds) * 1_000 + Int(elapsed.attoseconds / 1_000_000_000_000_000)
-    record.peakMegabytes = WidgetFetchRecord.peakMegabytes()
+    record.peakMegabytes = WidgetFetchRecord.megabytes().peak
     WidgetFetchRecord.append(record, to: store)
     if case .success(let snapshot) = result, let token { await register(token, with: snapshot, host: host, store: store) }
     // iOS suspends the process next; a socket left open would be dead on wake.

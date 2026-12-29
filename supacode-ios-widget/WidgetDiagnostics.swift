@@ -27,6 +27,10 @@ enum DiagnosticsStore {
 struct WidgetFetchRecord: Codable, Sendable {
   var startedAt: Date
   var milliseconds: Int
+  /// Memory before the fetch, and the peak once connected and once decoded.
+  /// iOS kills a widget that goes over its limit, without a word.
+  var startMegabytes: Double?
+  var fetchedMegabytes: Double?
   var peakMegabytes: Double
   var host: String?
   var error: String?
@@ -38,8 +42,8 @@ struct WidgetFetchRecord: Codable, Sendable {
     _ = try? store.write(Array((earlier + [record]).suffix(maxRecords)), to: .fetchLog)
   }
 
-  /// The most memory this process has used, as the system's limit counts it.
-  static func peakMegabytes() -> Double {
+  /// What this process uses now, as the system's limit counts it, and its most.
+  static func megabytes() -> (now: Double, peak: Double) {
     var info = task_vm_info_data_t()
     var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<integer_t>.size)
     let result = withUnsafeMutablePointer(to: &info) {
@@ -47,7 +51,7 @@ struct WidgetFetchRecord: Codable, Sendable {
         task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count)
       }
     }
-    guard result == KERN_SUCCESS else { return 0 }
-    return Double(info.ledger_phys_footprint_peak) / 1_048_576
+    guard result == KERN_SUCCESS else { return (0, 0) }
+    return (Double(info.phys_footprint) / 1_048_576, Double(info.ledger_phys_footprint_peak) / 1_048_576)
   }
 }
