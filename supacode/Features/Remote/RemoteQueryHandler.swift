@@ -52,6 +52,7 @@ enum RemoteQueryHandler {
         hideSubtitleOnMatch: hideSubtitleOnMatch,
         views: RemoteViewRegistry.load()
       )
+      RemoteSnapshotCache.store(snapshot)  // Fork (remote hardening)
       reply(clientFD: clientFD, encoding: snapshot)
 
     case RemoteProtocol.Query.attachInfo:

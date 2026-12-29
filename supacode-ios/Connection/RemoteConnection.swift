@@ -9,6 +9,9 @@ enum RemoteConnectionError: LocalizedError, Equatable {
   case authenticationRejected
   case commandFailed(exitCode: Int, message: String)
   case unsupportedMac(protocolVersion: Int)
+  /// Fork (remote hardening): the command outlived `RemoteConnection.commandDeadline`;
+  /// its channel was closed so sshd hung up the CLI (#102).
+  case timedOut(seconds: Int)
 
   var errorDescription: String? {
     switch self {
@@ -21,6 +24,8 @@ enum RemoteConnectionError: LocalizedError, Equatable {
       message.isEmpty ? "The command failed on the Mac (exit \(exitCode))." : message
     case .unsupportedMac(let version):
       "The Mac runs a newer Supacode (remote protocol \(version)). Update Supacode Remote."
+    case .timedOut(let seconds):
+      "The Mac didn't finish the command within \(seconds) s."
     }
   }
 }
@@ -133,37 +138,88 @@ actor RemoteConnection {
     )
   }
 
+  /// Fork (remote hardening): how long `run` waits before closing the channel.
+  /// Above the CLI's bounded reads (10 s + 5 s grace) so their own "did not
+  /// answer" exit arrives first; one-shot writes return well inside it.
+  static let commandDeadline: Duration = .seconds(30)
+
   /// Runs a shell command line on the Mac and returns stdout. A non-zero exit
   /// throws with the command's stderr, which carries the CLI's error message.
-  func run(_ command: String, config: HostConfig) async throws -> Data {
+  /// Fork (remote hardening): past `deadline` the exec channel is closed, so
+  /// sshd hangs up the CLI instead of leaving it waiting on the Mac (#102).
+  func run(_ command: String, config: HostConfig, deadline: Duration = commandDeadline) async throws -> Data {
     let client = try await client(for: config)
-    let streams = try await client.executeCommandPair(command)
-    var stdout = Data()
-    var stderr = Data()
-    var failure: Int?
-    do {
-      for try await chunk in streams.stdout {
-        stdout.append(contentsOf: chunk.readableBytesView)
-      }
-    } catch let error as SSHClient.CommandFailed {
-      failure = error.exitCode
+    let work = Task { try await Self.exec(command, on: client) }
+    let timer = Task {
+      try await Task.sleep(for: deadline)
+      work.cancel()
     }
-    do {
-      for try await chunk in streams.stderr {
-        stderr.append(contentsOf: chunk.readableBytesView)
-      }
-    } catch let error as SSHClient.CommandFailed {
-      failure = failure ?? error.exitCode
+    defer { timer.cancel() }
+    let output = try await withTaskCancellationHandler {
+      try await work.value
+    } onCancel: {
+      work.cancel()
     }
-    if let failure {
+    if output.cancelled {
+      // Cancelled from outside (a newer poll replaced this one): not a timeout.
+      try Task.checkCancellation()
+      let seconds = Int(deadline.components.seconds)
+      DiagnosticsStore.log(
+        "ssh", "command timed out after \(seconds) s: \(Self.commandSummary(command))", level: .warning)
+      throw RemoteConnectionError.timedOut(seconds: seconds)
+    }
+    if let failure = output.exitCode {
       // The command words only: arguments can carry a typed prompt.
       DiagnosticsStore.log("ssh", "command exited \(failure): \(Self.commandSummary(command))", level: .warning)
-      let message = String(decoding: stderr, as: UTF8.self)
+      let message = String(decoding: output.stderr, as: UTF8.self)
         .trimmingCharacters(in: .whitespacesAndNewlines)
         .replacingOccurrences(of: "Error: ", with: "")
       throw RemoteConnectionError.commandFailed(exitCode: failure, message: message)
     }
-    return stdout
+    return output.stdout
+  }
+
+  private struct ExecOutput: Sendable {
+    var stdout = Data()
+    var stderr = Data()
+    var exitCode: Int?
+    /// The read stopped because the task was cancelled (deadline or caller).
+    var cancelled = false
+  }
+
+  /// One exec channel. `withExec` closes the channel when the body returns,
+  /// including when cancellation ends the read early. When the command ran to
+  /// the end, sshd has usually closed the channel already, so that close
+  /// throws `ChannelError.alreadyClosed`: the output is complete by then, so
+  /// it is not a failure.
+  private static func exec(_ command: String, on client: SSHClient) async throws -> ExecOutput {
+    var output = ExecOutput()
+    var finishedReading = false
+    do {
+      try await runExec(command, on: client, into: &output, finishedReading: &finishedReading)
+    } catch ChannelError.alreadyClosed where finishedReading {
+      // The command's own close beat ours; see above.
+    }
+    return output
+  }
+
+  private static func runExec(
+    _ command: String, on client: SSHClient, into output: inout ExecOutput, finishedReading: inout Bool
+  ) async throws {
+    try await client.withExec(command) { inbound, _ in
+      do {
+        for try await chunk in inbound {
+          switch chunk {
+          case .stdout(let buffer): output.stdout.append(contentsOf: buffer.readableBytesView)
+          case .stderr(let buffer): output.stderr.append(contentsOf: buffer.readableBytesView)
+          }
+        }
+      } catch let error as SSHClient.CommandFailed {
+        output.exitCode = error.exitCode
+      }
+      output.cancelled = Task.isCancelled
+      finishedReading = true
+    }
   }
 
   /// Runs a long-lived command and yields its stdout a line at a time, as it
