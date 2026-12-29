@@ -11,6 +11,7 @@ struct SupacodeRemoteApp: App {
   var body: some Scene {
     WindowGroup {
       RemoteRootView(store: appDelegate.store)
+        .emailDraftOpening()
     }
   }
 }
