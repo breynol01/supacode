@@ -2903,7 +2903,8 @@ struct RepositoriesFeature {
               branchAtQueryTime: branchSnapshot[worktreeID],
             )
           )
-          if !previousMerged, nextMerged {  // Fork (activity log)
+          // Fork (activity log): an unloaded row is not an observed merge (#145).
+          if let previousPullRequest, previousPullRequest.state != .merged, nextMerged {
             analyticsClient.capture("pull_request_merged", ["merged_action": "\(resolvedMergedAction)"])
           }
           let mergedLifecycle = state.sidebarItems[id: worktreeID]?.lifecycle ?? .idle
