@@ -57,6 +57,9 @@ struct RemoteAppFeature {
     var pollTicksToSkip = 0
     /// A snapshot is out: a poll tick never stacks a second one on it.
     var snapshotInFlight = false
+    /// A snapshot the app cut off itself by leaving the foreground is not an
+    /// outage (#144).
+    var isSceneActive = true
     /// When diagnostics last went to the Mac from a failed poll (#104).
     var failureDiagnosticsShippedAt: Date?
     /// Fork (remote upload): what the Share Extension saved, until the chat
@@ -234,12 +237,18 @@ struct RemoteAppFeature {
       case .scenePhaseChanged(let isActive):
         guard isActive else {
           // iOS suspends sockets in the background; stop polling and drop the
-          // connection so the next foreground reconnects cleanly.
+          // connection so the next foreground reconnects cleanly. A cancelled
+          // snapshot may never answer, and a poll tick waits on this flag.
+          state.isSceneActive = false
+          state.snapshotInFlight = false
           return .merge(
             .cancel(id: CancelID.polling),
+            .cancel(id: CancelID.snapshot),
             .run { _ in await remoteClient.disconnect() }
           )
         }
+        guard !state.isSceneActive else { return .none }
+        state.isSceneActive = true
         state.diagnosticsShipped = false
         state.pollTicksToSkip = 0
         return state.host.isComplete ? .merge(startPolling(&state), checkSharedItems()) : .none
@@ -298,6 +307,7 @@ struct RemoteAppFeature {
 
       case .snapshotResponse(.failure(let error)):
         state.snapshotInFlight = false
+        guard state.isSceneActive else { return .none }
         let failure = RemoteFailure(error)
         state.consecutiveSnapshotFailures += 1
         state.pollTicksToSkip = Self.backoffTicks(afterFailures: state.consecutiveSnapshotFailures)

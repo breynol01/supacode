@@ -144,6 +144,72 @@ struct RemoteAppFeatureTests {
     await store.send(.pollTick)
   }
 
+  @Test func leavingTheAppMidSnapshotIsNotAFailure() async {
+    let snapshots = LockIsolated(0)
+    let disconnects = LockIsolated(0)
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.snapshot = { _ in
+        let call = snapshots.withValue {
+          $0 += 1
+          return $0
+        }
+        // The first one is still out when the app leaves the foreground.
+        if call == 1 { try await Task.never() }
+        return Self.snapshot()
+      }
+      $0.remoteClient.disconnect = { disconnects.withValue { $0 += 1 } }
+      $0.continuousClock = TestClock()
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    await store.send(.refresh) { $0.snapshotInFlight = true }
+    await store.send(.scenePhaseChanged(isActive: false)) {
+      $0.isSceneActive = false
+      $0.snapshotInFlight = false
+    }
+    .finish()
+    #expect(disconnects.value == 1)
+    #expect(store.state.consecutiveSnapshotFailures == 0)
+    #expect(store.state.pollTicksToSkip == 0)
+    #expect(store.state.lastFailure == nil)
+    #expect(store.state.connection == .connecting)
+
+    await store.send(.scenePhaseChanged(isActive: true)) { $0.isSceneActive = true }
+    await store.receive(\.refresh) { $0.snapshotInFlight = true }
+    await store.receive(\.snapshotResponse.success) {
+      $0.snapshotInFlight = false
+      $0.connection = .connected
+    }
+    #expect(snapshots.value == 2)
+
+    await store.send(.scenePhaseChanged(isActive: false)).finish()
+  }
+
+  @Test func aSnapshotFailureWhileInactiveIsIgnored() async {
+    var state = RemoteAppFeature.State()
+    state.$host.withLock { $0 = Self.host }
+    state.isSceneActive = false
+    state.snapshotInFlight = true
+    state.connection = .connected
+    let store = TestStore(initialState: state) { RemoteAppFeature() }
+    // Exhaustive: no count, no backoff, no `lastFailure`, no `connection` change.
+    await store.send(.snapshotResponse(.failure(RemoteConnectionError.authenticationRejected))) {
+      $0.snapshotInFlight = false
+    }
+  }
+
+  @Test func becomingActiveWhileActiveDoesNothing() async {
+    var state = RemoteAppFeature.State()
+    state.$host.withLock { $0 = Self.host }
+    state.diagnosticsShipped = true
+    let store = TestStore(initialState: state) { RemoteAppFeature() }
+    // Exhaustive: restarting the poll would send `.refresh`.
+    await store.send(.scenePhaseChanged(isActive: true))
+  }
+
   @Test func appNotAnsweringSaysSoAndShipsDiagnosticsOnce() async {
     let uploads = LockIsolated(0)
     let clock = LockIsolated(Date(timeIntervalSince1970: 1_000))
