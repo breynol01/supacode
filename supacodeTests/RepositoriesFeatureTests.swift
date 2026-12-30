@@ -7490,6 +7490,61 @@ struct RepositoriesFeatureTests {
     await store.finish()
   }
 
+  @Test func repositoryPullRequestsLoadedSkipsMergedEventOnFirstLoad() async {
+    let captures = await mergedEventCaptures(
+      previous: nil,
+      next: makePullRequest(state: .merged, headRefName: "feature")
+    )
+    #expect(captures.isEmpty)
+  }
+
+  @Test func repositoryPullRequestsLoadedRecordsMergedEventOnObservedMerge() async {
+    let captures = await mergedEventCaptures(
+      previous: makePullRequest(state: .open, headRefName: "feature"),
+      next: makePullRequest(state: .merged, headRefName: "feature")
+    )
+    #expect(captures == ["pull_request_merged"])
+  }
+
+  @Test func repositoryPullRequestsLoadedSkipsMergedEventWhenAlreadyMerged() async {
+    let captures = await mergedEventCaptures(
+      previous: makePullRequest(state: .merged, headRefName: "feature"),
+      next: makePullRequest(state: .merged, headRefName: "feature", mergedAt: Date(timeIntervalSince1970: 100))
+    )
+    #expect(captures.isEmpty)
+  }
+
+  private func mergedEventCaptures(previous: ForgePullRequest?, next: ForgePullRequest) async -> [String] {
+    let repoRoot = "/tmp/repo"
+    let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let featureWorktree = makeWorktree(id: "\(repoRoot)/feature", name: "feature", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [mainWorktree, featureWorktree])
+    var state = makeState(repositories: [repository])
+    state.mergedWorktreeAction = .ignore
+    state.reconcileSidebarForTesting()
+    if let previous {
+      state.setWorktreeInfoForTesting(id: featureWorktree.id, pullRequest: previous)
+    }
+    let captures = LockIsolated<[String]>([])
+    let store = TestStore(initialState: state) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.analyticsClient.capture = { event, _ in
+        captures.withValue { $0.append(event) }
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .repositoryPullRequestsLoaded(
+        repositoryID: repository.id,
+        pullRequestsByWorktreeID: [featureWorktree.id: next]
+      )
+    )
+    await store.finish()
+    return captures.value.filter { $0 == "pull_request_merged" }
+  }
+
   @Test func repositoryPullRequestsLoadedSkipsAutoActionForArchivedWorktree() async {
     let repoRoot = "/tmp/repo"
     let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
