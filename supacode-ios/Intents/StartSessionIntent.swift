@@ -57,11 +57,16 @@ struct StartSessionIntent: LongRunningIntent {
   /// Siri goes ahead with a project whose whole name was said, even when the
   /// name is also part of others ("acme" and "acme-website"), so ask here.
   private func chosenProject() async throws -> ProjectEntity {
+    let question = ProjectQuestion()
+    if question.isAnswered(by: project.id) { return project }
     let others = await ProjectQuery().lookalikes(of: project)
     guard !others.isEmpty else { return project }
     let choices = [project] + others
     let names = choices.map(\.name).formatted(.list(type: .or))
-    return try await $project.requestDisambiguation(among: choices, dialog: "Which project: \(names)?")
+    question.asked(choices.map(\.id))
+    let chosen = try await $project.requestDisambiguation(among: choices, dialog: "Which project: \(names)?")
+    question.forget()
+    return chosen
   }
 }
 
