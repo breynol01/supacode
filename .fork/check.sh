@@ -9,12 +9,14 @@ cd "$REPO" || exit 1
 notify() { osascript -e "display notification \"$2\" with title \"Supacode fork\" subtitle \"$1\"" >/dev/null 2>&1; }
 log() { echo "$(date '+%F %T') $*"; }
 
-# Harness PRs (harness/issue-N -> personal) never merge on their own: an agent
-# session lands them on fork/* branches (FORK.md, Overnight harness work).
-parked="$(gh pr list --repo breynol01/supacode --state open --search 'head:harness/' --json number --jq length 2>/dev/null || echo 0)"
-if [ "${parked:-0}" -gt 0 ]; then
-  log "$parked harness PR(s) waiting to land"
-  notify "$parked harness PR(s) to land" "Ask Claude to land the parked supacode harness PRs (FORK.md)."
+# land.sh lands approved harness PRs daily. What it holds needs a person: list
+# each with the reason it gave (FORK.md, Overnight harness work).
+held="$(gh pr list --repo breynol01/supacode --state open --label landing-held --json number,comments \
+  --jq '.[] | "#\(.number): " + ([.comments[].body | select(startswith("The daily landing is holding this PR: "))] | last // "no reason recorded" | sub("^The daily landing is holding this PR: "; "") | sub("\\. Land it by hand.*$"; ""))' 2>/dev/null)"
+if [ -n "$held" ]; then
+  count="$(wc -l <<<"$held" | tr -d ' ')"
+  log "$count harness PR(s) held:"; echo "$held"
+  notify "$count fix(es) held" "Ask Claude to look at the held supacode harness PRs. Reasons: ~/Library/Logs/supacode-fork-sync.log"
 fi
 
 git fetch -q upstream --tags || { log "fetch failed"; exit 1; }

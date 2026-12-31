@@ -232,3 +232,14 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - The liveness sweep seeds an idle, pid-bearing Claude record for a live `claude` (found by `SUPACODE_SURFACE_ID`) on a surface with no Claude record. A root `clear` idles a pid-bearing record instead of removing it; otherwise the sweep would seed it straight back and log a session end and start each time.
 - Agent-run relaunches use `env -i HOME="$HOME" USER="$USER" open -a supacode` (FORK.md).
 
+## 2026-12-22: long main-thread stalls always carry a sample, issue #114
+
+- Five stalls of 7–19 s on Dec 18 were blocked in WindowServer surface allocation (`RB::SharedSurfaceGroup::add_subsurface`), with no Supacode frame on the stack; only the first had a sample. The watchdog now samples any stall that started unsampled and passes 10 s, outside the one-per-10-min limit (`main_thread_stall_sampled`, which the digest attaches to the open stall).
+- Not changed, on purpose: the animated views (ping dots, shimmer, badges) and `ghostty_surface_free` on the main queue. The trigger is unconfirmed, `ShimmerHost` already animates in Core Animation, and the free was moved off the reducer turn but kept on main by upstream. Change them only after a reproduction (iOS UI tests looping in a simulator, Mac app visible with active agents) shows which one it is.
+
+## 2026-12-31: parked harness fixes landed; landing is automatic
+- 29 harness PRs had parked since 2026-12-17 because landing needed an agent session started by hand. The fixes now live on `fork/harness-fixes`, on top of the stack, and `.fork/land.sh` lands new ones daily (FORK.md, Overnight harness work). This replaces the 2026-12-10 rule that an agent session lands them.
+- None of it had been compiled. Several fixes were written against the same code without knowing of each other; the SSH connection (#115, #116, #141, #150) had to be merged by hand.
+- Two problems only showed up when the fixes met: blocking background dials (#150) would have stopped "start a session with Siri", which runs in the background, and a remembered address (#141) would have kept being dialed after it stopped working.
+- Lesson: the harness records its verdict as a comment ("## Code Review: APPROVED"), not as a GitHub review. `reviewDecision` is always empty.
+- Lesson: a worktree create still wastes one reload when it lands during the 30 s background refresh. The replacement is also a full load, so nothing is lost.

@@ -72,6 +72,8 @@ prepare_clone() {
   done
   git -C "$CLONE" config rerere.enabled true
   git -C "$CLONE" config rerere.autoupdate true
+  # Notes are appended to MEMORY.md, so two of them always collide at its end.
+  echo 'MEMORY.md merge=union' >"$CLONE/.git/info/attributes"
   # Known personal-merge resolutions, the public-repo push check, device signing.
   if [ -d "$common/rr-cache" ]; then mkdir -p "$CLONE/.git/rr-cache" && cp -Rn "$common/rr-cache/." "$CLONE/.git/rr-cache/" 2>/dev/null; fi
   if [ -f "$common/hooks/pre-push" ]; then cp "$common/hooks/pre-push" "$CLONE/.git/hooks/pre-push" || return 1; fi
