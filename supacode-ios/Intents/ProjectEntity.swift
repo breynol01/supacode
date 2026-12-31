@@ -25,12 +25,14 @@ struct ProjectEntity: AppEntity {
   }
 }
 
-struct ProjectQuery: EntityStringQuery {
+struct ProjectQuery: EntityStringQuery, EnumerableEntityQuery {
   private var session: SpokenSession { SpokenSession() }
 
   func projects() async -> [RemoteProject] {
     SiriRehearsal.isOn ? SiriRehearsal.projects : await session.projects()
   }
+
+  func allEntities() async throws -> [ProjectEntity] { await projects().map(ProjectEntity.init) }
 
   /// The other projects this one's name could mean.
   func lookalikes(of entity: ProjectEntity) async -> [ProjectEntity] {
@@ -39,10 +41,10 @@ struct ProjectQuery: EntityStringQuery {
     return RepositoryMatcher(projects: projects).lookalikes(of: project).map(ProjectEntity.init)
   }
 
-  func suggestedEntities() async throws -> [ProjectEntity] { await projects().map(ProjectEntity.init) }
+  func suggestedEntities() async throws -> [ProjectEntity] { try await allEntities() }
 
   func entities(for identifiers: [ProjectEntity.ID]) async throws -> [ProjectEntity] {
-    await projects().map(ProjectEntity.init).filter { identifiers.contains($0.id) }
+    try await allEntities().filter { identifiers.contains($0.id) }
   }
 
   func entities(matching string: String) async throws -> [ProjectEntity] {
