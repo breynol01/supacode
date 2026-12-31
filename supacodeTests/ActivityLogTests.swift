@@ -101,9 +101,11 @@ struct ActivityDigestTests {
 
   private static func event(
     _ name: String, _ time: Date, source: String = "mac", outcome: ActivityEvent.Outcome? = nil,
-    durationMs: Int? = nil
+    durationMs: Int? = nil, attributes: [String: String] = [:]
   ) -> ActivityEvent {
-    ActivityEvent(timestamp: time, source: source, event: name, outcome: outcome, durationMs: durationMs)
+    ActivityEvent(
+      timestamp: time, source: source, event: name, outcome: outcome, durationMs: durationMs,
+      attributes: attributes)
   }
 
   @Test func masksIdsPathsAndNumbersIntoOneSignature() {
@@ -197,6 +199,37 @@ struct ActivityDigestTests {
     #expect(digest.storms.count == 1)
     #expect(digest.storms.first?.count == 5)
     #expect(digest.storms.first?.source == "iPad-1")
+  }
+
+  @Test func repeatsOnDifferentSurfacesAreNotAStorm() {
+    let events = ["AAAAAAAA", "BBBBBBBB", "CCCCCCCC"].enumerated().map { index, surface in
+      Self.event(
+        "push_tapped", Self.at(3, seconds: Double(index) * 5), source: "iPhone-1",
+        attributes: ["kind": "tab", "surface": surface])
+    }
+    #expect(ActivityDigest(events: events, reports: [], window: Self.window).storms.isEmpty)
+  }
+
+  @Test func repeatsOnOneSurfaceAreAStormNamingIt() {
+    let events = (0..<3).map {
+      Self.event(
+        "push_tapped", Self.at(3, seconds: Double($0) * 5), source: "iPhone-1",
+        attributes: ["kind": "tab", "surface": "AAAAAAAA"])
+    }
+    let digest = ActivityDigest(events: events, reports: [], window: Self.window)
+    #expect(digest.storms.count == 1)
+    #expect(digest.storms.first?.count == 3)
+    #expect(digest.storms.first?.surface == "AAAAAAAA")
+    #expect(digest.markdown().contains("(surface AAAAAAAA)"))
+  }
+
+  @Test func answersInARowOnOneSurfaceAreNotAStorm() {
+    let events = (0..<5).map {
+      Self.event(
+        "choice_answered", Self.at(3, seconds: Double($0) * 5), source: "iPhone-1",
+        attributes: ["kind": "choice", "surface": "AAAAAAAA"])
+    }
+    #expect(ActivityDigest(events: events, reports: [], window: Self.window).storms.isEmpty)
   }
 
   @Test func logLinesNeverCountAsAStorm() {

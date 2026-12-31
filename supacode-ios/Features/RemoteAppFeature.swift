@@ -120,7 +120,9 @@ struct RemoteAppFeature {
   }
 
   enum PendingOpen: Equatable, Sendable {
-    case surface(worktreeID: String?, surfaceID: String)
+    /// `fromPush`: a notification tap asked for it, so the activity log notes
+    /// whether the tab opened.
+    case surface(worktreeID: String?, surfaceID: String, fromPush: Bool = false)
     case tab(worktreeID: String, tabID: String)
     /// Fork (quick worktree): a just-created worktree's first tab.
     case firstTab(worktreeID: String)
@@ -499,10 +501,12 @@ struct RemoteAppFeature {
         return .none
 
       case .pushTapped(let payload):
-        activityRecorder("push_tapped", attributes: ["kind": payload.surfaceID == nil ? "worktree" : "tab"])
+        var tapAttributes = ["kind": payload.surfaceID == nil ? "worktree" : "tab"]
+        if let surfaceID = payload.surfaceID { tapAttributes["surface"] = ActivityEvent.shortID(surfaceID) }
+        activityRecorder("push_tapped", attributes: tapAttributes)
         if let worktreeID = payload.worktreeID { state.selectedWorktreeID = worktreeID }
         guard let surfaceID = payload.surfaceID else { return .send(.refresh) }
-        state.pendingOpen = .surface(worktreeID: payload.worktreeID, surfaceID: surfaceID)
+        state.pendingOpen = .surface(worktreeID: payload.worktreeID, surfaceID: surfaceID, fromPush: true)
         state.pendingOpenMisses = 0
         // A tap from the lock screen arrives before the first snapshot: it
         // resolves (or expires) as fresh snapshots come in.
@@ -528,8 +532,8 @@ struct RemoteAppFeature {
         }
 
       case .pendingOpenExpired:
-        guard state.pendingOpen != nil else { return .none }
-        activityRecorder("open_tab", outcome: .failed, message: Self.tabClosedMessage)
+        guard let pending = state.pendingOpen else { return .none }
+        recordFailedOpen(pending)
         state.pendingOpen = nil
         state.pendingOpenAsChat = false
         state.banner = Self.tabClosedMessage
@@ -724,9 +728,17 @@ struct RemoteAppFeature {
     guard case .surface = pending else { return .none }
     state.pendingOpenMisses += 1
     guard state.pendingOpenMisses >= 2 else { return .none }
+    recordFailedOpen(pending)
     state.pendingOpen = nil
     state.banner = Self.tabClosedMessage
     return .cancel(id: CancelID.pendingOpen)
+  }
+
+  /// Fork (activity log): a pending open that never found its tab.
+  private func recordFailedOpen(_ pending: PendingOpen) {
+    var attributes: [String: String] = [:]
+    if case .surface(_, let surfaceID, _) = pending { attributes["surface"] = ActivityEvent.shortID(surfaceID) }
+    activityRecorder("open_tab", outcome: .failed, message: Self.tabClosedMessage, attributes: attributes)
   }
 
   /// Opens the pending tab if the current snapshot has it.
@@ -736,7 +748,7 @@ struct RemoteAppFeature {
     let worktrees = snapshot.repositories.flatMap(\.worktrees)
     let match: (RemoteWorktree, RemoteTab)? =
       switch pending {
-      case .surface(_, let surfaceID):
+      case .surface(_, let surfaceID, _):
         worktrees.lazy.compactMap { worktree in
           worktree.tabs.first { $0.surfaceID.caseInsensitiveCompare(surfaceID) == .orderedSame }
             .map { (worktree, $0) }
@@ -751,6 +763,10 @@ struct RemoteAppFeature {
         }
       }
     guard let (worktree, tab) = match else { return false }
+    // Fork (activity log): the tap's tab opened; a tap without this led nowhere.
+    if case .surface(_, let surfaceID, true) = pending {
+      activityRecorder("open_tab", outcome: .ok, attributes: ["surface": ActivityEvent.shortID(surfaceID)])
+    }
     state.pendingOpen = nil
     state.pendingOpenMisses = 0
     state.selectedWorktreeID = worktree.id

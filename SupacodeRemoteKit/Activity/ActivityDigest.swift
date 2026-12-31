@@ -67,6 +67,8 @@ public struct ActivityDigest: Equatable, Sendable {
     public var source: String
     public var count: Int
     public var start: Date
+    /// The short surface ID the repeats share, when the event carries one.
+    public var surface: String?
   }
 
   /// Fork (remote hardening): a main-thread stall the Mac watchdog saw (#99).
@@ -132,6 +134,8 @@ public struct ActivityDigest: Equatable, Sendable {
   public static let stormExempt: Set<String> = [
     ActivityEvent.logEvent, "app_launched", "connect", heartbeatEvent, "cli_query_slow", "cli_query_abandoned",
     "remote_snapshot_served_stale", "cli_step_slow",
+    // A multi-question prompt records one per question, then one for Submit.
+    "choice_answered",
   ]
 
   // MARK: Building.
@@ -344,10 +348,12 @@ public struct ActivityDigest: Equatable, Sendable {
     return result.sorted { $0.p95Ms > $1.p95Ms }
   }
 
+  /// Events that name a `surface` group per surface: repeats on one tab are
+  /// friction, the same action across several tabs is normal use.
   private static func findStorms(_ events: [ActivityEvent]) -> [Storm] {
     var bySource: [String: [ActivityEvent]] = [:]
     for event in events where !stormExempt.contains(event.event) {
-      bySource["\(event.source)|\(event.event)", default: []].append(event)
+      bySource["\(event.source)|\(event.event)|\(event.attributes["surface"] ?? "")", default: []].append(event)
     }
     var result: [Storm] = []
     for group in bySource.values {
@@ -364,7 +370,10 @@ public struct ActivityDigest: Equatable, Sendable {
             end += 1
           }
           let first = group[start]
-          result.append(Storm(event: first.event, source: first.source, count: end - start + 1, start: first.timestamp))
+          result.append(
+            Storm(
+              event: first.event, source: first.source, count: end - start + 1, start: first.timestamp,
+              surface: first.attributes["surface"]))
           index = end + 1
           start = index
           continue
@@ -457,9 +466,10 @@ public struct ActivityDigest: Equatable, Sendable {
       lines.append("")
       lines.append("## Repeated quickly (friction?)")
       for storm in storms {
+        let surface = storm.surface.map { " (surface \($0))" } ?? ""
         lines.append(
           "- \(storm.event) ×\(storm.count) within \(Int(Self.stormInterval)) s on \(storm.source)"
-            + " at \(storm.start.formatted(time))")
+            + " at \(storm.start.formatted(time))\(surface)")
       }
     }
 
