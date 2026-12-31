@@ -478,8 +478,6 @@ struct SupacodeApp: App {
     case "panes":
       handlePanesQuery(
         params: params, repos: repos, clientFD: clientFD, terminalManager: terminalManager)
-    case "owner":
-      handleOwnerQuery(params: params, repos: repos, clientFD: clientFD, terminalManager: terminalManager)
     case "surfaces":
       guard let worktreeID = params["worktreeID"], let tabID = params["tabID"] else {
         AgentHookSocketServer.sendCommandResponse(
@@ -520,6 +518,9 @@ struct SupacodeApp: App {
     } else if LangSmithQueryHandler.handles(resource) {
       // Fork (LangGraph runs): `supacode langsmith set-key`.
       LangSmithQueryHandler.handle(params: params, clientFD: clientFD, store: store)
+    } else if resource == "owner" {
+      handleOwnerQuery(
+        params: params, repos: store.repositories.repositories, clientFD: clientFD, terminalManager: terminalManager)
     } else {
       AgentHookSocketServer.sendCommandResponse(
         clientFD: clientFD, ok: false, error: "Unknown resource: \(resource)")
