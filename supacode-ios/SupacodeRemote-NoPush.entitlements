@@ -3,5 +3,11 @@
 <plist version="1.0">
 <!-- Fork (remote companion): for personal (free) teams, which can't sign the
      Push Notifications capability. Selected via SUPACODE_REMOTE_ENTITLEMENTS in RemoteLocal.xcconfig. -->
-<dict/>
+<dict>
+	<!-- Fork (remote upload): shared with the Share Extension. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>$(SUPACODE_REMOTE_APP_GROUP)</string>
+	</array>
+</dict>
 </plist>
