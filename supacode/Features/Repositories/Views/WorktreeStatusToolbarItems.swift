@@ -1,4 +1,6 @@
+import ComposableArchitecture
 import Sharing
+import SupacodeFeatures
 import SupacodeSettingsShared
 import SwiftUI
 
@@ -154,6 +156,65 @@ struct WorktreeFilesToolbarButton: View {
     .tint(tint)
     .help(AppShortcut.helpText("Toggle Files Inspector", shortcut: shortcut))
     .accessibilityLabel("Files")
+  }
+}
+
+/// Fork (shared Claude panel): trailing toolbar button that toggles the Claude
+/// inspector pane. An orange dot marks pending "Your move" items.
+struct WorktreeClaudeToolbarButton: View {
+  let pendingCount: Int
+  let isSelected: Bool
+  let tint: Color
+  let foreground: Color
+  let onActivate: () -> Void
+  @Shared(.settingsFile) private var settingsFile
+
+  var body: some View {
+    let shortcut = AppShortcuts.toggleClaudeInspector.effective(from: settingsFile.global.shortcutOverrides)
+    Toggle(isOn: Binding(get: { isSelected }, set: { _ in onActivate() })) {
+      Label("Claude", systemImage: "checklist")
+        .foregroundStyle(isSelected ? AnyShapeStyle(foreground) : AnyShapeStyle(.primary))
+        .overlay(alignment: .topTrailing) {
+          if pendingCount > 0 {
+            Circle()
+              .fill(.orange)
+              .frame(width: 6, height: 6)
+              .offset(x: 2, y: -1)
+              .accessibilityHidden(true)
+          }
+        }
+    }
+    .tint(tint)
+    .help(AppShortcut.helpText(pendingHelp, shortcut: shortcut))
+    .accessibilityLabel(pendingCount > 0 ? "Claude, \(pendingCount) waiting on you" : "Claude")
+  }
+
+  private var pendingHelp: String {
+    switch pendingCount {
+    case 0: "Toggle Claude Inspector"
+    case 1: "Toggle Claude Inspector (1 step waiting on you)"
+    default: "Toggle Claude Inspector (\(pendingCount) steps waiting on you)"
+    }
+  }
+}
+
+/// Reads the panel's pending count in its own body, so per-poll changes never
+/// re-render the toolbar around it.
+struct ClaudeToolbarButtonHost: View {
+  let appStore: StoreOf<AppFeature>?
+  let isSelected: Bool
+  let tint: Color
+  let foreground: Color
+  let onActivate: () -> Void
+
+  var body: some View {
+    WorktreeClaudeToolbarButton(
+      pendingCount: appStore?.claudePanel?.pendingHumanCount ?? 0,
+      isSelected: isSelected,
+      tint: tint,
+      foreground: foreground,
+      onActivate: onActivate
+    )
   }
 }
 

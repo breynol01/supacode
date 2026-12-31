@@ -124,6 +124,12 @@ private nonisolated enum DeeplinkParser {
 
   // MARK: - Worktree.
 
+  /// Worktree actions that take no arguments, keyed by their path segment.
+  private static let simpleWorktreeActions: [String: Deeplink.WorktreeAction] = [
+    "run": .run, "stop": .stop, "archive": .archive, "unarchive": .unarchive,
+    "delete": .delete, "pin": .pin, "unpin": .unpin,
+  ]
+
   private static func parseWorktree(
     pathSegments: [String],
     queryItems: [URLQueryItem]
@@ -144,22 +150,11 @@ private nonisolated enum DeeplinkParser {
       return .worktree(id: worktreeID, action: .select)
     }
     let action = pathSegments[1]
+    if let simple = simpleWorktreeActions[action] {
+      return .worktree(id: worktreeID, action: simple)
+    }
 
     switch action {
-    case "run":
-      return .worktree(id: worktreeID, action: .run)
-    case "stop":
-      return .worktree(id: worktreeID, action: .stop)
-    case "archive":
-      return .worktree(id: worktreeID, action: .archive)
-    case "unarchive":
-      return .worktree(id: worktreeID, action: .unarchive)
-    case "delete":
-      return .worktree(id: worktreeID, action: .delete)
-    case "pin":
-      return .worktree(id: worktreeID, action: .pin)
-    case "unpin":
-      return .worktree(id: worktreeID, action: .unpin)
     case "appearance":
       return parseWorktreeAppearance(worktreeID: worktreeID, queryItems: queryItems)
     case "tab":
@@ -176,10 +171,37 @@ private nonisolated enum DeeplinkParser {
       )
     case "script":
       return parseWorktreeScript(worktreeID: worktreeID, pathSegments: pathSegments)
+    // Fork (shared Claude panel): inspector/<pane>?action=show|hide|toggle.
+    case "inspector":
+      return parseWorktreeInspector(worktreeID: worktreeID, pathSegments: pathSegments, queryItems: queryItems)
     default:
       logger.warning("Unrecognized worktree action: \(action)")
       return nil
     }
+  }
+
+  private static func parseWorktreeInspector(
+    worktreeID: Worktree.ID,
+    pathSegments: [String],
+    queryItems: [URLQueryItem]
+  ) -> Deeplink? {
+    let paneRaw = pathSegments.count >= 3 ? pathSegments[2] : ""
+    let pane: WorktreeInspectorPane
+    switch paneRaw {
+    case "git": pane = .git
+    case "files": pane = .files
+    case "notifications": pane = .notifications
+    case "claude": pane = .claude
+    default:
+      logger.warning("Unknown inspector pane '\(paneRaw)'.")
+      return nil
+    }
+    let modeRaw = queryItems.first(where: { $0.name == "action" })?.value ?? "toggle"
+    guard let mode = Deeplink.InspectorMode(rawValue: modeRaw) else {
+      logger.warning("Unknown inspector action '\(modeRaw)'.")
+      return nil
+    }
+    return .worktree(id: worktreeID, action: .inspector(pane: pane, mode: mode))
   }
 
   private static func parseWorktreeAppearance(
