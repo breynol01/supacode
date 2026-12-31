@@ -192,7 +192,7 @@ struct SocketReplyRegistryTests {
   private static let staleReport = SocketReplyRegistry.Report(
     event: "remote_snapshot_served_stale", properties: ["age_ms": "1200"])
 
-  private static let busyReport = SocketReplyRegistry.Report(
+  nonisolated private static let busyReport = SocketReplyRegistry.Report(
     event: "test_fallback_served", properties: ["age_ms": "7"])
 
   private static func blockMainThread(until semaphore: DispatchSemaphore) -> Bool {

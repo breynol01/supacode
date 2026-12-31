@@ -143,7 +143,7 @@ struct RepositorySettingsKeyTests {
         domain: NSCocoaErrorDomain,
         code: NSFileReadUnknownError,
         userInfo: [
-          NSFilePathKey: "/tmp/repo/supacode.json",
+          NSFilePathErrorKey: "/tmp/repo/supacode.json",
           NSUnderlyingErrorKey: NSError(domain: NSPOSIXErrorDomain, code: posixCode),
         ]
       )
