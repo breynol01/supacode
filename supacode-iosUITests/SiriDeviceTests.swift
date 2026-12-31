@@ -75,9 +75,15 @@
         ProcessInfo.processInfo.environment["SUPACODE_SIRI"] == "1", "run with make test-ios-siri")
       try launch(argument: "-supacode-siri-rehearsal-on")
       let start = IntentDefinitions(bundleIdentifier: bundleID).intents["StartSessionIntent"]
+      // `make test-ios-siri SIRI_ONLY=orion SIRI_REPEAT=5` repeats the matching requests.
+      let environment = ProcessInfo.processInfo.environment
+      let only = environment["SUPACODE_SIRI_ONLY"].flatMap { $0.isEmpty ? nil : $0.lowercased() }
+      let matching = Self.requests.filter { request in only.map { request.says.lowercased().contains($0) } ?? true }
+      let count = environment["SUPACODE_SIRI_REPEAT"].flatMap(Int.init) ?? 1
+      let requests = Array(repeating: matching, count: count).flatMap(\.self)
       var report: [String] = []
       var passed = 0
-      for request in Self.requests {
+      for request in requests {
         let turn = UserTurn(request.says) { Calls { start } }
         let answer = request.answer.map { UserTurn($0) { Calls { start } } }
         let scenario = SiriScenario {
@@ -85,7 +91,7 @@
           if let answer { answer }
         }
         var ok = false
-        report.append("SAID     \(request.says)")
+        report.append("SAID     \(request.says)   [\(Date().formatted(date: .omitted, time: .standard))]")
         do {
           let transcript = try await SiriService.run(scenario: scenario).siriTranscript
           var asked = true
@@ -115,12 +121,13 @@
         report.append(ok ? "PASS\n" : "FAIL\n")
       }
       try launch(argument: "-supacode-siri-rehearsal-off")
-      let text = "SIRI REPORT \(passed)/\(Self.requests.count)\n\n" + report.joined(separator: "\n")
+      let text = "SIRI REPORT \(passed)/\(requests.count)\n\n" + report.joined(separator: "\n")
       print(text)
       let attachment = XCTAttachment(string: text)
       attachment.lifetime = .keepAlways
       add(attachment)
-      XCTAssertGreaterThanOrEqual(passed, 10, text)
+      // Siri's wording and choices vary between runs.
+      XCTAssertGreaterThanOrEqual(passed * 6, requests.count * 5, text)
     }
 
     @MainActor private func launch(argument: String) throws {
