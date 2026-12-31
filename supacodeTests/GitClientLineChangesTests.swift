@@ -159,6 +159,20 @@ struct GitClientLineChangesTests {
     #expect(calls.count == 1)
   }
 
+  @Test(arguments: [(nil, false), (128, true), (1, false), (127, false)] as [(Int32?, Bool)])
+  func onlyGitExit128MarksARepositoryUnreadable(exitCode: Int32?, isUnreadable: Bool) async {
+    let shell = ShellClient(
+      run: { _, _, _ in
+        if let exitCode {
+          throw ShellClientError(command: "git rev-parse", stdout: "", stderr: "fatal", exitCode: exitCode)
+        }
+        return ShellOutput(stdout: ".git\n", stderr: "", exitCode: 0)
+      },
+      runLoginImpl: { _, _, _, _ in ShellOutput(stdout: "", stderr: "", exitCode: 0) }
+    )
+    #expect(await GitClient(shell: shell).isRepositoryUnreadable(URL(fileURLWithPath: "/tmp/repo")) == isUnreadable)
+  }
+
   @Test func symbolicHeadBranchNamesAnUnbornBranch() async {
     let shell = ShellClient(
       run: { _, arguments, _ in

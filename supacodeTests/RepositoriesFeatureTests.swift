@@ -8231,6 +8231,41 @@ struct RepositoriesFeatureTests {
     )
   }
 
+  @Test(.dependencies) func readableRepositoryWithoutAProjectClearsItsBackoff() async {
+    let repoRoot = "/tmp/repo"
+    let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [mainWorktree])
+    var initialState = makeState(repositories: [repository])
+    initialState.githubIntegrationAvailability = .available
+    let start = Date(timeIntervalSince1970: 1_000)
+    initialState.unreadableRepositoryRefreshBackoffByRepositoryID[repository.id] =
+      RepositoriesFeature.UnreadableRepositoryRefreshBackoff(failureCount: 3, retryAfter: start)
+    let store = TestStore(initialState: initialState) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.date = .constant(start.addingTimeInterval(1))
+      $0.repositoryLocalSettingsStorage = RepositoryLocalSettingsTestStorage().storage
+      $0.githubCLI.resolveRemoteInfo = { _ in nil }
+      $0.gitClient.remoteInfo = { _ in nil }
+      $0.gitClient.isRepositoryUnreadable = { _ in false }
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .worktreeInfoEvent(
+        .repositoryPullRequestRefresh(
+          repositoryRootURL: URL(fileURLWithPath: repoRoot),
+          worktreeIDs: [mainWorktree.id],
+          trigger: .automatic
+        )
+      )
+    )
+    await store.receive(\.repositoryPullRequestRefreshPreflightResolved)
+    await store.receive(\.repositoryPullRequestRefreshCompleted)
+    await store.finish()
+    #expect(store.state.unreadableRepositoryRefreshBackoffByRepositoryID.isEmpty)
+  }
+
   @Test func unreadableRepositoryRefreshBackoffCapsAtThirtyMinutes() {
     typealias Backoff = RepositoriesFeature.UnreadableRepositoryRefreshBackoff
     #expect(Backoff.delay(afterFailures: 1) == 60)
