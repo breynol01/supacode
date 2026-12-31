@@ -59,6 +59,7 @@ struct HostFallbackTests {
     #expect(
       RemoteConnection.connectAttributes(host: "mac.local", elapsed: .seconds(44.5))
         == ["host": "mac.local", ActivityDigest.spannedBackgroundAttribute: "true"])
+  }
 
   @Test func theLastAddressThatConnectedIsDialedFirst() {
     let host = Self.host("mac.example.ts.net", fallback: "mac.local")
