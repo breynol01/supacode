@@ -143,10 +143,12 @@ log "backup tag: $backup"
 
 # fork/harness-fixes sits on whichever branch is listed before it, and other
 # sessions push that branch without touching this one. Merge it forward, or the
-# next rebase would replay the whole stack instead of the fixes alone.
+# next rebase would replay the whole stack instead of the fixes alone. Only
+# when they share fork commits: a neighbor it isn't stacked on stays out.
 below=""
 for b in "${branches[@]}"; do
   if [ "$b" = fork/harness-fixes ] && git rev-parse -q --verify "refs/remotes/origin/$below" >/dev/null \
+    && ! git merge-base --is-ancestor "$(git merge-base "refs/remotes/origin/$below" "$b")" "$target" \
     && ! git merge-base --is-ancestor "refs/remotes/origin/$below" "$b" && ! git merge-base --is-ancestor "$below" "$b"; then
     if ! tree="$(git merge-tree --write-tree "$b" "refs/remotes/origin/$below" 2>/dev/null)"; then
       log "CONFLICT merging $below into $b. Merge it by hand, then re-run this script."; exit 2
