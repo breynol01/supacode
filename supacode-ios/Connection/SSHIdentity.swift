@@ -2,6 +2,7 @@ import CryptoKit
 import Foundation
 @preconcurrency import NIOSSH
 import Security
+import SupacodeRemoteKit
 
 /// The companion's SSH identity: a P-256 key that never leaves the device.
 ///
@@ -28,7 +29,34 @@ struct SSHIdentity: @unchecked Sendable {
   /// Loads the identity, creating it on first use.
   static func loadOrCreate() throws -> SSHIdentity {
     if let existing = try load() { return existing }
-    return try create()
+    #if SUPACODE_WIDGET
+      // Fork (remote widget): only the app makes keys; one made here would
+      // never be in the Mac's authorized_keys.
+      throw RemoteConnectionError.notConfigured
+    #else
+      let created = try create()
+      shareWithWidget()
+      return created
+    #endif
+  }
+
+  /// Fork (remote widget): copies the key's Keychain item into the App Group,
+  /// so the widget can connect with the same identity. An enclave key's item is
+  /// only a handle; the private key stays in this device's Secure Enclave.
+  static func shareWithWidget(accessGroup: String? = RemoteWidgetStore.appGroupID()) {
+    guard let accessGroup else { return }
+    for kind in [Kind.secureEnclave, .software] {
+      guard let data = readKeychain(kind) else { continue }
+      var item = query(kind)
+      item[kSecAttrAccessGroup as String] = accessGroup
+      SecItemDelete(item as CFDictionary)
+      item[kSecValueData as String] = data
+      item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+      let status = SecItemAdd(item as CFDictionary, nil)
+      if status != errSecSuccess {
+        DiagnosticsStore.log("widget", "sharing the SSH key failed (\(status))", level: .warning)
+      }
+    }
   }
 
   /// Discards the key; the next `loadOrCreate` makes a new one that must be

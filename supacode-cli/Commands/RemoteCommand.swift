@@ -44,6 +44,7 @@ struct RemoteCommand: ParsableCommand {
     static let token = "token"
     static let environment = "environment"
     static let deviceName = "deviceName"
+    static let kind = "kind"
     static let attachmentName = "attachmentName"
     static let attachmentMime = "attachmentMime"
     static let caption = "caption"
@@ -124,9 +125,16 @@ extension RemoteCommand {
     @Option(name: .long, help: "Device name shown in Settings → Remote Access.")
     var name: String = "iOS device"
 
+    /// Mirrors `RemotePushTarget`.
+    @Option(name: .long, help: "What the token is for: alert or widget.")
+    var kind: String = "alert"
+
     @OptionGroup var timeoutOption: TimeoutOption
 
     func validate() throws {
+      guard ["alert", "widget"].contains(kind) else {
+        throw ValidationError("--kind must be alert or widget.")
+      }
       guard ["sandbox", "production"].contains(environment) else {
         throw ValidationError("--environment must be sandbox or production.")
       }
@@ -136,9 +144,11 @@ extension RemoteCommand {
     }
 
     func run() throws {
+      var params = [Param.token: token, Param.environment: environment, Param.deviceName: name]
+      if kind != "alert" { params[Param.kind] = kind }
       try QueryDispatcher.commandQuery(
         resource: Query.registerDevice,
-        params: [Param.token: token, Param.environment: environment, Param.deviceName: name],
+        params: params,
         timeoutSeconds: timeoutOption.timeout
       )
       print("registered")
