@@ -1,6 +1,5 @@
 import AppIntents
 import SupacodeRemoteKit
-import UIKit
 
 /// Fork (remote voice): "in Supacode, start a session in Billing, let's fix the
 /// retry". Makes a worktree and gives Claude the words as its first message, in
@@ -46,20 +45,12 @@ struct StartSessionIntent: LongRunningIntent {
         do {
           try await SpokenSession().start(projectID: project.id, projectName: project.name, prompt: message)
         } catch {
-          await Self.disconnectIfInBackground()
+          await SpokenSession().voiceSessionClient.notifyFailure(error.localizedDescription)
           throw error
         }
-        await Self.disconnectIfInBackground()
       }
     }
     return .result(dialog: "Started in \(project.name).")
-  }
-
-  /// iOS suspends the app soon after this; an open connection would only fail
-  /// later. While the app is on screen, its polling keeps the connection.
-  private static func disconnectIfInBackground() async {
-    guard await UIApplication.shared.applicationState == .background else { return }
-    await SpokenSession().remoteClient.disconnect()
   }
 }
 

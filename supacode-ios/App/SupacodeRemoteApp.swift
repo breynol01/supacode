@@ -1,3 +1,4 @@
+import AppIntents
 import ComposableArchitecture
 import SupacodeFeatures
 import SupacodeRemoteKit
@@ -37,6 +38,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
       RemoteAppFeature()
     }
     super.init()
+    let store = store
+    AppDependencyManager.shared.add(dependency: VoiceScreen { store.send(.voiceTapped) })  // Fork (remote voice)
   }
 
   nonisolated deinit {}
@@ -121,9 +124,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
       text: (response as? UNTextInputNotificationResponse)?.userText
     )
     let isTap = response.actionIdentifier == UNNotificationDefaultActionIdentifier
+    // Fork (remote voice): Siri couldn't start a session; the words are waiting.
+    let isVoiceDraft = response.notification.request.identifier == VoiceSessionClient.failureNotificationID
     nonisolated(unsafe) let completion = completionHandler
     DispatchQueue.main.async {
       MainActor.assumeIsolated {
+        if isTap, isVoiceDraft { self.store.send(.voiceTapped) }
         guard let payload else { return completion() }
         if let promptAction {
           self.answer(PromptActionFeature.Request(payload: payload, action: promptAction), completion: completion)

@@ -1,106 +1,115 @@
-import AppIntentsTesting
-import SiriEvaluations
-import XCTest
+// Siri's test framework is in the device SDK only.
+#if canImport(SiriEvaluations)
+  import AppIntentsTesting
+  import SiriEvaluations
+  import XCTest
 
-/// Fork (remote voice): speaks scripted requests to Siri on a real phone and
-/// writes down what it did. The app rehearses, so no session is started. Siri
-/// AI isn't in the Simulator: run `make test-ios-siri` with the phone unlocked.
-@available(iOS 27.3, *)
-final class SiriDeviceTests: XCTestCase {
-  private struct Request {
-    var says: String
-    /// Words the message must hold, exactly as said; nil when none was given.
-    var message: String?
-    /// Nil when Siri should ask which project.
-    var project: String?
-  }
-
-  private static let requests: [Request] = [
-    Request(
-      says: "In Supacode, start a session in Orchard. Let's work on the retry logic for blocked jobs.",
-      message: "work on the retry logic for blocked jobs", project: "orchard"),
-    Request(
-      says: "In Supacode, start a new session in the Lighthouse project and fix the flaky login test",
-      message: "fix the flaky login test", project: "lighthouse"),
-    Request(
-      says: """
-        Could you go ahead and start a new session in the Orchard project in Supacode? Let's go ahead and start working \
-        on this new thing where, um, the export button sometimes does nothing on the first click, and I think it's \
-        because the handler gets attached twice, so look into that before you change anything.
-        """,
-      message: "the export button sometimes does nothing on the first click", project: "orchard"),
-    Request(
-      says: "Use Supacode to start working on the website: make the footer links open in a new tab",
-      message: "make the footer links open in a new tab", project: "acme-website"),
-    Request(
-      says: "In Supacode, begin a session in synth MCP about reconnecting the socket after sleep",
-      message: "reconnecting the socket after sleep", project: "synth-MCP"),
-    Request(
-      says: "In Super Code, start a session in Orchard, let's rename the settings page",
-      message: "rename the settings page", project: "orchard"),
-    Request(
-      says: "In Supacode Remote, start a session in Orchard, let's rename the settings page",
-      message: "rename the settings page", project: "orchard"),
-    Request(
-      says: "Ask Supacode to open a session in Orion agent and tidy up the logs",
-      message: "tidy up the logs", project: "orion-agent"),
-    Request(
-      says: "In Supacode, start a session in the Acme project, let's update the copyright year",
-      message: nil, project: nil),
-    Request(says: "In Supacode, start a session in synth, let's bump the version", message: nil, project: nil),
-  ]
-
-  private var bundleID: String {
-    (Bundle(for: Self.self).bundleIdentifier ?? "").replacingOccurrences(of: ".uitests", with: "")
-  }
-
-  func testStartSessionRequests() async throws {
-    try XCTSkipUnless(ProcessInfo.processInfo.environment["SUPACODE_SIRI"] == "1", "run with make test-ios-siri")
-    try await launch(argument: "-supacode-siri-rehearsal-on")
-    let start = IntentDefinitions(bundleIdentifier: bundleID).intents["StartSessionIntent"]
-    var report: [String] = []
-    var passed = 0
-    for request in Self.requests {
-      let turn = UserTurn(request.says) { Calls { start } }
-      let scenario = SiriScenario { turn }
-      var ok = false
-      report.append("SAID     \(request.says)")
-      do {
-        let transcript = try await SiriService.run(scenario: scenario).siriTranscript
-        let result = transcript.turn(for: turn.id)
-        let calls = result?.intentInvocations.map(\.value) ?? []
-        for call in calls { report.append("CALL     \(call.outcome) \(call.arguments)") }
-        report.append("REPLY    \(result?.response.value ?? "-")")
-        if let project = request.project, let message = request.message {
-          ok = calls.contains { call in
-            let values = call.arguments.values.map { $0.lowercased() }
-            return call.outcome.ran && values.contains { $0.contains(message.lowercased()) }
-              && values.contains { $0.contains(project.lowercased()) }
-          }
-        } else {
-          ok = !calls.contains(where: \.outcome.ran)
-        }
-      } catch {
-        report.append("ERROR    \(error)")
-      }
-      passed += ok ? 1 : 0
-      report.append(ok ? "PASS\n" : "FAIL\n")
+  /// Fork (remote voice): speaks scripted requests to Siri on a real phone and
+  /// writes down what it did. The app rehearses, so no session is started. Siri
+  /// AI isn't in the Simulator: run `make test-ios-siri` with the phone unlocked.
+  @available(iOS 27.3, *)
+  final class SiriDeviceTests: XCTestCase {
+    private struct Request: Sendable {
+      var says: String
+      /// Words the message must hold, exactly as said; nil when none was given.
+      var message: String?
+      /// Nil when Siri should ask which project.
+      var project: String?
     }
-    try await launch(argument: "-supacode-siri-rehearsal-off")
-    let text = "SIRI REPORT \(passed)/\(Self.requests.count)\n\n" + report.joined(separator: "\n")
-    print(text)
-    let attachment = XCTAttachment(string: text)
-    attachment.lifetime = .keepAlways
-    add(attachment)
-    XCTAssertGreaterThanOrEqual(passed, 8, text)
-  }
 
-  @MainActor private func launch(argument: String) throws {
-    let app = XCUIApplication()
-    app.launchArguments = ["-supacode-uitest", argument]
-    app.launch()
-    XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
-    // Siri must find the app by name, as it does when the app isn't on screen.
-    XCUIDevice.shared.press(.home)
+    private static let requests: [Request] = [
+      Request(
+        says:
+          "In Supacode, start a session in Orchard. Let's work on the retry logic for blocked jobs.",
+        message: "work on the retry logic for blocked jobs", project: "orchard"),
+      Request(
+        says:
+          "In Supacode, start a new session in the Lighthouse project and fix the flaky login test",
+        message: "fix the flaky login test", project: "lighthouse"),
+      Request(
+        says: """
+          Could you go ahead and start a new session in the Orchard project in Supacode? Let's go ahead and start working \
+          on this new thing where, um, the export button sometimes does nothing on the first click, and I think it's \
+          because the handler gets attached twice, so look into that before you change anything.
+          """,
+        message: "the export button sometimes does nothing on the first click", project: "orchard"),
+      Request(
+        says:
+          "Use Supacode to start working on the website: make the footer links open in a new tab",
+        message: "make the footer links open in a new tab", project: "acme-website"),
+      Request(
+        says: "In Supacode, begin a session in synth MCP about reconnecting the socket after sleep",
+        message: "reconnecting the socket after sleep", project: "synth-MCP"),
+      Request(
+        says: "In Super Code, start a session in Orchard, let's rename the settings page",
+        message: "rename the settings page", project: "orchard"),
+      Request(
+        says: "In Supacode Remote, start a session in Orchard, let's rename the settings page",
+        message: "rename the settings page", project: "orchard"),
+      Request(
+        says: "Ask Supacode to open a session in Orion agent and tidy up the logs",
+        message: "tidy up the logs", project: "orion-agent"),
+      Request(
+        says: "In Supacode, start a session in the Acme project, let's update the copyright year",
+        message: nil, project: nil),
+      Request(
+        says: "In Supacode, start a session in synth, let's bump the version", message: nil,
+        project: nil),
+    ]
+
+    private var bundleID: String {
+      (Bundle(for: Self.self).bundleIdentifier ?? "").replacingOccurrences(of: ".uitests", with: "")
+    }
+
+    @MainActor func testStartSessionRequests() async throws {
+      try XCTSkipUnless(
+        ProcessInfo.processInfo.environment["SUPACODE_SIRI"] == "1", "run with make test-ios-siri")
+      try launch(argument: "-supacode-siri-rehearsal-on")
+      let start = IntentDefinitions(bundleIdentifier: bundleID).intents["StartSessionIntent"]
+      var report: [String] = []
+      var passed = 0
+      for request in Self.requests {
+        let turn = UserTurn(request.says) { Calls { start } }
+        let scenario = SiriScenario { turn }
+        var ok = false
+        report.append("SAID     \(request.says)")
+        do {
+          let transcript = try await SiriService.run(scenario: scenario).siriTranscript
+          let result = transcript.turn(for: turn.id)
+          let calls = result?.intentInvocations.map(\.value) ?? []
+          for call in calls { report.append("CALL     \(call.outcome) \(call.arguments)") }
+          report.append("REPLY    \(result?.response.value ?? "-")")
+          if let project = request.project, let message = request.message {
+            ok = calls.contains { call in
+              let values = call.arguments.values.map { $0.lowercased() }
+              return call.outcome.ran && values.contains { $0.contains(message.lowercased()) }
+                && values.contains { $0.contains(project.lowercased()) }
+            }
+          } else {
+            ok = !calls.contains(where: \.outcome.ran)
+          }
+        } catch {
+          report.append("ERROR    \(error)")
+        }
+        passed += ok ? 1 : 0
+        report.append(ok ? "PASS\n" : "FAIL\n")
+      }
+      try launch(argument: "-supacode-siri-rehearsal-off")
+      let text = "SIRI REPORT \(passed)/\(Self.requests.count)\n\n" + report.joined(separator: "\n")
+      print(text)
+      let attachment = XCTAttachment(string: text)
+      attachment.lifetime = .keepAlways
+      add(attachment)
+      XCTAssertGreaterThanOrEqual(passed, 8, text)
+    }
+
+    @MainActor private func launch(argument: String) throws {
+      let app = XCUIApplication()
+      app.launchArguments = ["-supacode-uitest", argument]
+      app.launch()
+      XCTAssertTrue(app.wait(for: .runningForeground, timeout: 20))
+      // Siri must find the app by name, as it does when the app isn't on screen.
+      XCUIDevice.shared.press(.home)
+    }
   }
-}
+#endif

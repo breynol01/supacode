@@ -38,9 +38,10 @@ struct SpokenSessionTests {
         guard let mac else { throw RemoteConnectionError.authenticationRejected }
         return Self.snapshot(mac)
       }
-      $0.voiceSessionClient = VoiceSessionClient(
-        projects: { [cache] in cache.value }, saveProjects: { [cache] in cache.setValue($0) },
-        draft: { [draft] in draft.value }, saveDraft: { [draft] in draft.setValue($0) })
+      $0.voiceSessionClient.projects = { [cache] in cache.value }
+      $0.voiceSessionClient.saveProjects = { [cache] in cache.setValue($0) }
+      $0.voiceSessionClient.draft = { [draft] in draft.value }
+      $0.voiceSessionClient.saveDraft = { [draft] in draft.setValue($0) }
       $0.activityRecorder = ActivityRecorder { [events] event in events.withValue { $0.append(event) } }
     } operation: {
       @Shared(.hostConfig) var host

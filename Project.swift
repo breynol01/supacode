@@ -424,6 +424,8 @@ let project = Project(
         "NSLocalNetworkUsageDescription": "Supacode Remote connects to your Mac over SSH on your local network.",
         // Fork (remote upload): the composer's Camera option.
         "NSCameraUsageDescription": "Take a photo to attach to a message for Claude Code on your Mac.",
+        // Fork (remote voice): the voice screen.
+        "NSMicrophoneUsageDescription": "Say what Claude Code should work on. Your voice stays on this device.",
         // Fork (remote voice): what people call the app when they talk to Siri.
         "INAlternativeAppNames": [
           ["INAlternativeAppName": "Supacode", "INAlternativeAppNamePronunciationHint": "super code"]

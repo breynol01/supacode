@@ -146,6 +146,8 @@ struct RemoteAppFeature {
     case settingsTapped
     /// Fork (LangGraph runs).
     case runsTapped
+    /// Fork (remote voice): the microphone button, or anything that opens the voice screen.
+    case voiceTapped
     case commandFinished(Result<String, any Error>)
     case pushTokenReceived(token: String, deviceName: String)
     case pushRegistered(String)
@@ -171,6 +173,8 @@ struct RemoteAppFeature {
   enum Destination {
     case settings(RemoteSettingsFeature)
     case newWorktree(NewWorktreeFeature)
+    /// Fork (remote voice).
+    case voice(VoiceSessionFeature)
     /// Fork (LangGraph runs): reads LangSmith directly, so it works while the Mac sleeps.
     case langGraphRuns(LangGraphRunsFeature)
     case alert(AlertState<RemoteAppFeature.Action.Alert>)
@@ -238,7 +242,11 @@ struct RemoteAppFeature {
           // connection so the next foreground reconnects cleanly.
           return .merge(
             .cancel(id: CancelID.polling),
-            .run { _ in await remoteClient.disconnect() }
+            .run { [remoteClient, voiceSessionClient] _ in
+              // Fork (remote voice): a session being started closes it when done.
+              guard !voiceSessionClient.isStarting() else { return }
+              await remoteClient.disconnect()
+            }
           )
         }
         state.diagnosticsShipped = false
@@ -413,11 +421,7 @@ struct RemoteAppFeature {
 
       case .quickWorktreeCreated(.success(let worktreeID)):
         state.quickCreatingRepositoryID = nil
-        state.selectedWorktreeID = worktreeID
-        state.pendingOpen = .firstTab(worktreeID: worktreeID)
-        state.pendingOpenAsChat = Self.runsClaude(state.quickWorktreeStartCommand)
-        state.pendingOpenMisses = 0
-        return .merge(.send(.refresh), expirePendingOpen())
+        return open(newWorktree: worktreeID, asChat: Self.runsClaude(state.quickWorktreeStartCommand), &state)
 
       case .quickWorktreeCreated(.failure(let error)):
         state.quickCreatingRepositoryID = nil
@@ -431,6 +435,18 @@ struct RemoteAppFeature {
       case .runsTapped:
         state.destination = .langGraphRuns(LangGraphRunsFeature.State())
         return .none
+
+      case .voiceTapped:
+        guard state.host.isComplete else { return .none }  // Settings is already asking for it.
+        if case .voice = state.destination { return .none }  // Don't throw away what was said.
+        state.pager = nil
+        state.destination = .voice(
+          VoiceSessionFeature.State(projects: state.snapshot.map(RemoteProject.projects(in:)) ?? []))
+        return .none
+
+      case .destination(.presented(.voice(.delegate(.started(let worktreeID))))):
+        state.destination = nil
+        return open(newWorktree: worktreeID, asChat: true, &state)
 
       case .commandFinished(.success):
         state.actionInFlight = false
@@ -475,6 +491,8 @@ struct RemoteAppFeature {
           state.pager = nil
           state.selectedWorktreeID = nil
           return .none
+        case .voice:
+          return .send(.voiceTapped)
         case .share, nil:
           return checkSharedItems()
         }
@@ -638,6 +656,15 @@ struct RemoteAppFeature {
       }
       await send(.quickWorktreeCreated(result))
     }
+  }
+
+  /// Opens a worktree just made on the Mac at its first tab, once a snapshot has it.
+  private func open(newWorktree worktreeID: String, asChat: Bool, _ state: inout State) -> Effect<Action> {
+    state.selectedWorktreeID = worktreeID
+    state.pendingOpen = .firstTab(worktreeID: worktreeID)
+    state.pendingOpenAsChat = asChat
+    state.pendingOpenMisses = 0
+    return .merge(.send(.refresh), expirePendingOpen())
   }
 
   private func expirePendingOpen() -> Effect<Action> {

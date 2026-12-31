@@ -68,17 +68,27 @@ struct SpokenSession: Sendable {
   // MARK: Starting.
 
   /// Starts the session, keeping the words on the phone until the Mac has them.
-  func start(projectID: String, projectName: String, prompt: String) async throws {
+  /// Returns the new worktree's ID.
+  @discardableResult
+  func start(projectID: String, projectName: String, prompt: String) async throws -> String {
+    let task = await voiceSessionClient.began()
+    let result = await Result { try await launch(projectID: projectID, projectName: projectName, prompt: prompt) }
+    if await voiceSessionClient.ended(task) { await remoteClient.disconnect() }
+    return try result.get()
+  }
+
+  private func launch(projectID: String, projectName: String, prompt: String) async throws -> String {
     let prompt = prompt.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !prompt.isEmpty else { throw Problem.emptyPrompt }
     var draft = VoiceDraft(text: prompt, projectID: projectID)
     await voiceSessionClient.saveDraft(draft)
     let started = ContinuousClock.now
+    let worktreeID: String
     do {
       @Shared(.hostConfig) var host
       @Shared(.quickWorktreeStartCommand) var startCommand
       guard host.isComplete else { throw Problem.notSetUp }
-      _ = try await SessionLauncher(run: remoteClient.run).launch(
+      worktreeID = try await SessionLauncher(run: remoteClient.run).launch(
         .init(repositoryID: projectID, startCommand: startCommand, prompt: prompt), on: host)
     } catch {
       let problem = Self.problem(error, projectName: projectName)
@@ -90,6 +100,7 @@ struct SpokenSession: Sendable {
     }
     await voiceSessionClient.saveDraft(nil)
     activityRecorder("voice_session", outcome: .ok, duration: started.duration(to: .now))
+    return worktreeID
   }
 
   static func problem(_ error: any Error, projectName: String) -> Problem {
