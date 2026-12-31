@@ -81,8 +81,8 @@ struct SidePanelFeatureTests {
     // No claude-surface lookup: the panel is the tab's own.
     #expect(
       Array(commands.value.prefix(2)) == [
-        "'supacode' 'remote' 'claude' '--surface' '\(Self.claudeTab)' '--since' '\(Int.max)'",
-        "'supacode' 'remote' 'input' '--surface' '\(Self.claudeTab)' '--text' '/done h1'",
+        "'supacode' 'remote' 'claude' '--surface' '\(Self.claudeTab)' '--since' '\(Int.max)' '--timeout' '10'",
+        "'supacode' 'remote' 'input' '--surface' '\(Self.claudeTab)' '--text' '/done h1' '--timeout' '10'",
       ])
   }
 
@@ -118,13 +118,13 @@ struct SidePanelFeatureTests {
     let typed = commands.value.filter { $0.contains("'input'") }
     #expect(
       typed == [
-        "'supacode' 'remote' 'input' '--surface' '\(Self.claudeTab)' '--text' '/done h1'",
-        "'supacode' 'remote' 'input' '--surface' '\(Self.claudeTab)' '--text' '/done drop h2'",
+        "'supacode' 'remote' 'input' '--surface' '\(Self.claudeTab)' '--text' '/done h1' '--timeout' '10'",
+        "'supacode' 'remote' 'input' '--surface' '\(Self.claudeTab)' '--text' '/done drop h2' '--timeout' '10'",
       ])
     #expect(
       Array(commands.value.prefix(2)) == [
         "'supacode' 'remote' 'claude-surface' '--session' 's1'",
-        "'supacode' 'remote' 'claude' '--surface' '\(Self.claudeTab)' '--since' '\(Int.max)'",
+        "'supacode' 'remote' 'claude' '--surface' '\(Self.claudeTab)' '--since' '\(Int.max)' '--timeout' '10'",
       ])
   }
 

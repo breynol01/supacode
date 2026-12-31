@@ -9,6 +9,13 @@ nonisolated enum SocketClient {
     case writeFailed(errno: Int32)
     case readFailed(errno: Int32)
     case responseError(String)
+    /// Fork (remote hardening): the app accepted the connection but sent
+    /// nothing back before the read timeout (#103).
+    case appNotAnswering(seconds: Int)
+
+    /// `EX_TEMPFAIL`: exit code for `appNotAnswering`, so a caller over SSH (the
+    /// iOS app) can tell a hung app from a failed command.
+    static let appNotAnsweringExitCode: Int32 = 75
 
     var errorDescription: String? {
       switch self {
@@ -26,6 +33,8 @@ nonisolated enum SocketClient {
         "Failed to read from socket: \(String(cString: strerror(code)))"
       case .responseError(let message):
         message
+      case .appNotAnswering(let seconds):
+        "Supacode app did not answer within \(seconds) s."
       }
     }
   }
@@ -64,7 +73,7 @@ nonisolated enum SocketClient {
         if bytesRead < 0 {
           let err = errno
           guard err != EAGAIN, err != EWOULDBLOCK else {
-            throw Error.responseError("Timed out waiting for response from Supacode.")
+            throw Error.appNotAnswering(seconds: readTimeoutSeconds)
           }
           guard err == EINTR else {
             throw Error.readFailed(errno: err)

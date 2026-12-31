@@ -93,6 +93,155 @@ struct RemoteAppFeatureTests {
     }
   }
 
+  // MARK: Fork (remote hardening).
+
+  @Test func failuresBackOffAndSuccessResets() async {
+    let snapshots = LockIsolated(0)
+    let fail = LockIsolated(true)
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.snapshot = { _ in
+        snapshots.withValue { $0 += 1 }
+        if fail.value { throw RemoteConnectionError.commandFailed(exitCode: 75, message: "") }
+        return Self.snapshot()
+      }
+      $0.date = .constant(Date(timeIntervalSince1970: 1_000))
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    // Failures 1, 2, 3 skip 0, 1, 3 ticks: retries 3, 6, 12 s apart.
+    for (failures, skipped) in [(1, 0), (2, 1), (3, 3)] {
+      await store.send(.refresh)
+      await store.receive(\.snapshotResponse.failure) {
+        $0.consecutiveSnapshotFailures = failures
+        $0.pollTicksToSkip = skipped
+        $0.lastFailure = .macAppNotAnswering
+      }
+      for _ in 0..<skipped { await store.send(.pollTick) }
+      #expect(store.state.pollTicksToSkip == 0)
+    }
+    #expect(snapshots.value == 3)
+    // A tick while backing off sends nothing; a tick at zero refreshes.
+    fail.setValue(false)
+    await store.send(.pollTick)
+    await store.receive(\.refresh)
+    await store.receive(\.snapshotResponse.success) {
+      $0.consecutiveSnapshotFailures = 0
+      $0.pollTicksToSkip = 0
+      $0.lastFailure = nil
+    }
+    #expect(RemoteAppFeature.backoffTicks(afterFailures: 9) == 9)
+  }
+
+  @Test func pollTickNeverStacksOnAnInFlightSnapshot() async {
+    var state = RemoteAppFeature.State()
+    state.$host.withLock { $0 = Self.host }
+    state.snapshotInFlight = true
+    let store = TestStore(initialState: state) { RemoteAppFeature() }
+    // Exhaustive: a `.refresh` here would fail the test.
+    await store.send(.pollTick)
+  }
+
+  @Test func appNotAnsweringSaysSoAndShipsDiagnosticsOnce() async {
+    let uploads = LockIsolated(0)
+    let clock = LockIsolated(Date(timeIntervalSince1970: 1_000))
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.snapshot = { _ in throw RemoteConnectionError.commandFailed(exitCode: 75, message: "x") }
+      $0.remoteClient.run = { _, _ in
+        uploads.withValue { $0 += 1 }
+        return ""
+      }
+      $0.diagnosticsShipper = DiagnosticsShipper(
+        items: { [.init(name: "breadcrumbs.log", data: Data("a".utf8), localURL: nil)] }, delivered: { _ in })
+      $0.date = DateGenerator { clock.value }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    await store.send(.refresh)
+    await store.receive(\.snapshotResponse.failure) {
+      $0.connection = .failed(RemoteFailure.macAppNotAnswering.message)
+    }
+    await store.receive(\.diagnosticsShipped)
+    #expect(uploads.value == 1)
+
+    // Inside the 10 minutes: no second ship.
+    clock.withValue { $0.addTimeInterval(60) }
+    await store.send(.refresh)
+    await store.receive(\.snapshotResponse.failure)
+    #expect(uploads.value == 1)
+
+    // After it: one more.
+    clock.withValue { $0.addTimeInterval(RemoteAppFeature.failureDiagnosticsInterval) }
+    await store.send(.refresh)
+    await store.receive(\.snapshotResponse.failure)
+    await store.receive(\.diagnosticsShipped)
+    #expect(uploads.value == 2)
+  }
+
+  @Test func unreachableMacShipsNothing() async {
+    let uploads = LockIsolated(0)
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.snapshot = { _ in throw URLError(.notConnectedToInternet) }
+      $0.remoteClient.run = { _, _ in
+        uploads.withValue { $0 += 1 }
+        return ""
+      }
+      $0.diagnosticsShipper = DiagnosticsShipper(
+        items: { [.init(name: "breadcrumbs.log", data: Data("a".utf8), localURL: nil)] }, delivered: { _ in })
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+    await store.send(.refresh)
+    await store.receive(\.snapshotResponse.failure) {
+      $0.lastFailure = .networkUnreachable
+    }
+    #expect(uploads.value == 0)
+  }
+
+  @Test func aCachedSnapshotShowsTheMacAsBusy() async {
+    let stale = {
+      var snapshot = Self.snapshot()
+      snapshot.staleSince = Date(timeIntervalSince1970: 0)
+      return snapshot
+    }()
+    let snapshots = LockIsolated([stale, Self.snapshot()])
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.snapshot = { _ in snapshots.withValue { $0.removeFirst() } }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+    await store.send(.refresh)
+    await store.receive(\.snapshotResponse.success)
+    #expect(store.state.busySince == Date(timeIntervalSince1970: 0))
+    await store.send(.refresh)
+    await store.receive(\.snapshotResponse.success)
+    #expect(store.state.busySince == nil)
+  }
+
+  @Test func failureClassification() {
+    #expect(RemoteFailure(RemoteConnectionError.commandFailed(exitCode: 75, message: "")) == .macAppNotAnswering)
+    #expect(RemoteFailure(RemoteConnectionError.timedOut(seconds: 30)) == .macAppNotAnswering)
+    #expect(
+      RemoteFailure(RemoteConnectionError.commandFailed(exitCode: 1, message: "No such tab."))
+        == .commandError("No such tab."))
+    #expect(RemoteFailure(RemoteConnectionError.notConfigured) == .notConfigured)
+    if case .sshRejected = RemoteFailure(RemoteConnectionError.authenticationRejected) {} else {
+      Issue.record("auth rejection should classify as sshRejected")
+    }
+    #expect(RemoteFailure(URLError(.timedOut)) == .networkUnreachable)
+    #expect(RemoteFailure.macAppNotAnswering.reachedMac)
+    #expect(!RemoteFailure.networkUnreachable.reachedMac)
+  }
+
   @Test func newTabOpensTheTerminalOnceTheTabAppears() async {
     let snapshots = LockIsolated([Self.snapshot(tabs: [])])
     let store = TestStore(initialState: RemoteAppFeature.State()) {
@@ -678,8 +827,8 @@ struct RemoteAppFeatureTests {
       $0.offset = 20
       $0.pendingPrompt = nil
     }
-    #expect(commands.value[1].contains("'remote' 'input' '--surface' 'S1' '--text' 'hello'"))
-    #expect(commands.value[2].contains("'--since' '10'"))
+    #expect(commands.value[1].contains("'remote' 'input' '--surface' 'S1' '--text' 'hello' '--timeout' '10'"))
+    #expect(commands.value[2].contains("'--since' '10' '--timeout' '10'"))
   }
 
   @Test func chatStreamsFramesAndDoesNotPollMeanwhile() async {
@@ -714,7 +863,7 @@ struct RemoteAppFeatureTests {
 
     await store.send(.poll)
     #expect(commands.value.count == 1)
-    #expect(commands.value.first?.hasSuffix("'remote' 'claude' '--surface' 'S1' '--follow'") == true)
+    #expect(commands.value.first?.hasSuffix("'remote' 'claude' '--surface' 'S1' '--timeout' '10' '--follow'") == true)
     await task.cancel()
   }
 
@@ -748,7 +897,7 @@ struct RemoteAppFeatureTests {
     await store.receive(\.response.success)
     #expect(commands.value.count == 2)
     #expect(commands.value.allSatisfy { !$0.contains("--follow") })
-    #expect(commands.value.last?.contains("'--since' '10'") == true)
+    #expect(commands.value.last?.contains("'--since' '10' '--timeout' '10'") == true)
 
     // Streaming is tried again after a spell of polling.
     #expect(streamAttempts.value == 1)
@@ -788,7 +937,7 @@ struct RemoteAppFeatureTests {
     await store.receive(\.response.success) { $0.offset = 20 }
     #expect(store.state.isStreaming)
     #expect(commands.value.count == 2)
-    #expect(commands.value.last?.hasSuffix("'--since' '10' '--follow'") == true)
+    #expect(commands.value.last?.hasSuffix("'--since' '10' '--timeout' '10' '--follow'") == true)
     await store.skipInFlightEffects()
   }
 
@@ -845,7 +994,7 @@ struct RemoteAppFeatureTests {
     }
     await store.receive(\.keyTapped)
     await store.receive(\.inputFinished)
-    #expect(commands.value.first?.hasSuffix("'--key' '2'") == true)
+    #expect(commands.value.first?.hasSuffix("'--key' '2' '--timeout' '10'") == true)
   }
 
   @Test func multiSelectTapsToggleInPlaceAndSubmitPressesRight() async {
@@ -875,8 +1024,8 @@ struct RemoteAppFeatureTests {
     await store.receive(\.keyTapped)
     await store.skipReceivedActions()
     #expect(store.state.screen.choices.count == 2)
-    #expect(commands.value.first?.hasSuffix("'--key' '2'") == true)
-    #expect(commands.value.contains { $0.hasSuffix("'--key' 'right'") })
+    #expect(commands.value.first?.hasSuffix("'--key' '2' '--timeout' '10'") == true)
+    #expect(commands.value.contains { $0.hasSuffix("'--key' 'right' '--timeout' '10'") })
   }
 
   /// Screen reads that predate a tap don't flip the box back.
@@ -974,8 +1123,8 @@ struct RemoteAppFeatureTests {
     await store.receive(\.inputFinished)
     await store.receive(\.response.success)
     #expect(store.state.plan == nil)
-    #expect(commands.value[1].hasSuffix("'--key' '3'"))
-    #expect(commands.value[3].contains("'--text' 'split step 2'"))
+    #expect(commands.value[1].hasSuffix("'--key' '3' '--timeout' '10'"))
+    #expect(commands.value[3].contains("'--text' 'split step 2' '--timeout' '10'"))
   }
 
   @Test func aChoiceTappedWhileTypingInTheFreeTextFieldLeavesTheFieldFirst() async {
@@ -1019,8 +1168,8 @@ struct RemoteAppFeatureTests {
     // One key command (↑ then 2); a screen re-read may follow it.
     let keys = commands.value.filter { $0.contains("'input'") }
     #expect(keys.count == 1)
-    #expect(keys.first?.contains("'--key' 'up' && sleep 0.2 && ") == true)
-    #expect(keys.first?.hasSuffix("'--key' '2'") == true)
+    #expect(keys.first?.contains("'--key' 'up' '--timeout' '10' && sleep 0.2 && ") == true)
+    #expect(keys.first?.hasSuffix("'--key' '2' '--timeout' '10'") == true)
 
     let choosing = ClaudeScreen(lines: [
       "  ❯ 1. Red",
