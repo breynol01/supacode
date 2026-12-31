@@ -210,6 +210,7 @@ let project = Project(
       ],
       dependencies: [
         .external(name: "ArgumentParser"),
+        .target(name: "SupacodeRemoteKit"),  // Fork (activity log): `supacode logs digest`
       ],
       settings: .settings(
         base: [
@@ -326,6 +327,7 @@ let project = Project(
         .external(name: "Dependencies"),
         .external(name: "PostHog"),
         .external(name: "Sharing"),
+        .target(name: "SupacodeRemoteKit"),  // Fork (activity log): ActivityEvent, ActivityLogWriter
       ],
       settings: .settings(
         base: [

@@ -11,6 +11,11 @@ struct RemoteClient: Sendable {
   var disconnect: @Sendable () async -> Void
   /// The address the live connection used, when one is up.
   var connectedHost: @Sendable () async -> String? = { nil }
+  /// Runs a long-lived command and yields its stdout line by line. The default
+  /// fails at once, which callers treat as "this Mac can't stream".
+  var stream: @Sendable (_ command: String, HostConfig) -> AsyncThrowingStream<String, any Error> = { _, _ in
+    AsyncThrowingStream { $0.finish(throwing: RemoteConnectionError.notConfigured) }
+  }
 }
 
 extension RemoteClient: DependencyKey {
@@ -28,7 +33,8 @@ extension RemoteClient: DependencyKey {
       return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     },
     disconnect: { await RemoteConnection.shared.disconnect() },
-    connectedHost: { await RemoteConnection.shared.connectedHost }
+    connectedHost: { await RemoteConnection.shared.connectedHost },
+    stream: { command, config in RemoteConnection.shared.lines(command, config: config) }
   )
 
   static let testValue = RemoteClient(
