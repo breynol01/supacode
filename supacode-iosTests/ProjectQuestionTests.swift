@@ -1,5 +1,6 @@
 import Dependencies
 import Foundation
+import Sharing
 import Testing
 
 @testable import SupacodeRemote
