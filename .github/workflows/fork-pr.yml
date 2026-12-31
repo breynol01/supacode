@@ -1,0 +1,127 @@
+# Fork-owned PR check (#44). The only workflow enabled on breynol01/supacode;
+# upstream's are disabled in repo settings, not edited here. See
+# docs/github-integration-audit.md.
+name: fork-pr
+
+on:
+  pull_request:
+    branches:
+      - personal
+      - fork/**
+  # A PR can only read caches from its base or the default branch, so each
+  # regenerated `personal` warms the Ghostty and zmx builds for later PRs.
+  push:
+    branches:
+      - personal
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MISE_HTTP_TIMEOUT: 120
+  MISE_GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+jobs:
+  changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      mac: ${{ steps.sort.outputs.mac }}
+      ios: ${{ steps.sort.outputs.ios }}
+    steps:
+      # The PR's merge commit: its first parent is the base branch.
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - id: sort
+        shell: bash
+        run: |
+          set -euo pipefail
+          mac=false ios=false
+          files="$(git diff --name-only --no-renames HEAD^1 HEAD)"
+          while IFS= read -r file; do
+            case "$file" in
+              "" | *.md | docs/* | apps/* | assets/* | .fork/* | .claude/* | .agents/* | LICENSE | .github/ISSUE_TEMPLATE/*) continue ;;
+            esac
+            mac=true
+            case "$file" in
+              supacode-ios* | SupacodeRemoteKit/* | SupacodeFeatures* | SupacodeUI/* | Project.swift | Workspace.swift | Tuist* | .package.resolved | Configurations/* | Makefile | mise.toml | scripts/* | .github/workflows/fork-pr.yml | .github/actions/setup-fork-macos/*) ios=true ;;
+            esac
+          done <<<"$files"
+          # Lower fork/* branches don't carry the iOS app.
+          [ -d supacode-ios ] || ios=false
+          printf '%s\n' "$files"
+          echo "mac=$mac ios=$ios"
+          printf 'mac=%s\nios=%s\n' "$mac" "$ios" >> "$GITHUB_OUTPUT"
+
+  mac:
+    needs: changes
+    if: needs.changes.outputs.mac == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/setup-fork-macos
+      - run: make lint
+      - run: make build-app
+      - run: make test
+
+  ios:
+    needs: changes
+    if: needs.changes.outputs.ios == 'true'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/setup-fork-macos
+      - run: make build-ios
+      # Several iOS runtimes ship an iPhone 17; take the newest by id.
+      - name: Pick a simulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          id="$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | contains("iOS")) | {os: (.key | [scan("[0-9]+")] | map(tonumber)), dev: .value[]} | select(.dev.name == "iPhone 17")] | sort_by(.os) | last | .dev.udid // empty')"
+          [ -n "$id" ] || { echo "::error::no iPhone 17 simulator"; xcrun simctl list devices available; exit 1; }
+          echo "IOS_SIMULATOR_ID=$id" >> "$GITHUB_ENV"
+      - run: make test-ios
+
+  # Always reports, so a docs-only PR gets a passing check too.
+  fork-pr:
+    if: always() && github.event_name == 'pull_request'
+    needs: [changes, mac, ios]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          CHANGES: ${{ needs.changes.result }}
+          MAC: ${{ needs.mac.result }}
+          IOS: ${{ needs.ios.result }}
+        run: |
+          echo "changes=$CHANGES mac=$MAC ios=$IOS"
+          [ "$CHANGES" = success ] || exit 1
+          for result in "$MAC" "$IOS"; do
+            case "$result" in success | skipped) ;; *) exit 1 ;; esac
+          done
+
+  warm-caches:
+    if: github.event_name == 'push'
+    runs-on: xcode-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: ./.github/actions/setup-fork-macos

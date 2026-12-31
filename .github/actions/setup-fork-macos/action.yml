@@ -1,0 +1,61 @@
+name: Setup macOS build deps (fork)
+description: Upstream's setup-macos without the Tuist login (the fork has no access to upstream's Tuist project), pinned to the Xcode the fork builds with.
+
+inputs:
+  xcode:
+    description: Xcode version, as named in /Applications on the xcode-27 image.
+    default: "27.3"
+
+runs:
+  using: composite
+  steps:
+    - name: Limit mise to the tools CI needs
+      shell: bash
+      run: echo "MISE_DISABLE_TOOLS=spm:swiftlang/swift-format,npm:create-dmg" >> "$GITHUB_ENV"
+    # The Siri intents need the iOS 27.3 SDK; the image defaults to an older Xcode.
+    - name: Select Xcode
+      shell: bash
+      env:
+        XCODE: ${{ inputs.xcode }}
+      run: |
+        set -euo pipefail
+        developer_dir="/Applications/Xcode_${XCODE}.app/Contents/Developer"
+        [ -d "$developer_dir" ] || { echo "::error::Xcode $XCODE is not on this image"; ls -d /Applications/Xcode*; exit 1; }
+        sudo xcode-select -s "$developer_dir"
+        echo "DEVELOPER_DIR=$developer_dir" >> "$GITHUB_ENV"
+        xcodebuild -version
+        version="$(xcodebuild -version | tr '\n' '-' | sed 's/[^A-Za-z0-9._-]/_/g; s/-$//')"
+        echo "XCODE_VERSION=$version" >> "$GITHUB_ENV"
+    - uses: jdx/mise-action@v4
+      with:
+        version: 2026.3.0
+        cache: true
+    - name: Install Fish
+      shell: bash
+      run: brew list fish >/dev/null 2>&1 || brew install fish
+    - name: ThirdParty cache keys
+      shell: bash
+      run: |
+        set -euo pipefail
+        echo "GHOSTTY_SHA=$(git -C ThirdParty/ghostty rev-parse HEAD)" >> "$GITHUB_ENV"
+        echo "ZMX_SHA=$(git -C ThirdParty/zmx rev-parse HEAD)" >> "$GITHUB_ENV"
+    - name: Ghostty cache
+      id: ghostty_cache
+      uses: actions/cache@v5
+      with:
+        path: .build/ghostty
+        key: fork-${{ runner.arch }}-${{ env.XCODE_VERSION }}-ghostty-${{ env.GHOSTTY_SHA }}-${{ hashFiles('scripts/build-ghostty.sh', 'mise.toml', '.gitmodules', 'patches/ghostty/*.patch') }}
+    - name: Build ghostty
+      if: steps.ghostty_cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: make build-ghostty-xcframework
+    - name: zmx cache
+      id: zmx_cache
+      uses: actions/cache@v5
+      with:
+        path: .build/zmx
+        key: fork-${{ runner.arch }}-${{ env.XCODE_VERSION }}-zmx-${{ env.ZMX_SHA }}-${{ hashFiles('scripts/build-zmx.sh', 'mise.toml', '.gitmodules', 'patches/zmx/*.patch') }}
+    - name: Build zmx
+      if: steps.zmx_cache.outputs.cache-hit != 'true'
+      shell: bash
+      run: make build-zmx
