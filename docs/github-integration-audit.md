@@ -106,3 +106,4 @@ All four carry `needs-discussion`, a harness skip label, so nothing starts until
 - #45: cross-repo view of open PRs and issues for the signed-in account.
 - #46: harness-label awareness (`ai-task`, `harness-blocked`, `reason:*`) on PRs and issues.
 - #47: sidebar quick actions for pull requests.
+
