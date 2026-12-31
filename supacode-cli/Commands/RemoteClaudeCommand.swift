@@ -14,11 +14,12 @@ extension RemoteCommand {
       commandName: "claude",
       abstract: "Print the Claude Code session running in a tab, as JSON.",
       discussion: """
-        Prints {sessionID, status, offset, lines, screen, plan}. `lines` are the \
+        Prints {sessionID, status, offset, lines, screen, plan, attachments}. `lines` are the \
         session transcript's renderable JSONL lines after --since (a byte offset \
         from the previous call); without it, the newest few hundred. `screen` \
         is the tab's visible screen text, for the live mode and choice prompts. \
-        `plan` is the plan file's Markdown while a plan-approval prompt shows.
+        `plan` is the plan file's Markdown while a plan-approval prompt shows. \
+        `attachments` are the files sent with `supacode remote send`.
         """
     )
 
@@ -52,6 +53,11 @@ extension RemoteCommand {
         let screen = attach.screen()
         output["screen"] = screen
         if let plan = ClaudePlanReader.plan(screen: screen, transcript: transcript) { output["plan"] = plan }
+      }
+      // Fork (remote send): files sent to this tab's chat, oldest first.
+      if let surfaceID = UUID(uuidString: surface) {
+        let attachments = RemoteOutbox().attachments(surfaceID: surfaceID)
+        if !attachments.isEmpty { output["attachments"] = attachments }
       }
       let data = try JSONSerialization.data(withJSONObject: output, options: [.sortedKeys])
       FileHandle.standardOutput.write(data)
@@ -99,6 +105,27 @@ extension RemoteCommand {
       } else if let key {
         try session.send(key.bytes)
       }
+    }
+  }
+}
+
+extension RemoteCommand {
+  /// Fork (remote send): the tab a Claude Code session runs in. A `/side`
+  /// panel is its own split pane, so the phone asks which tab to type
+  /// `/done` into from the session ID the panel carries.
+  struct ClaudeSurface: ParsableCommand {
+    static let configuration = CommandConfiguration(
+      commandName: "claude-surface",
+      abstract: "Print the surface UUID of the tab running a Claude Code session.")
+
+    @Option(name: .long, help: "Claude Code session ID.")
+    var session: String
+
+    func run() throws {
+      guard let surface = ClaudeSessionFinder.surface(sessionID: session) else {
+        throw ValidationError("No running Claude Code session \(session) in a Supacode tab.")
+      }
+      print(surface)
     }
   }
 }
@@ -231,6 +258,24 @@ nonisolated enum ClaudeSessionFinder {
       }
     }
     return best
+  }
+
+  /// The `SUPACODE_SURFACE_ID` of the live process running `sessionID`.
+  static func surface(sessionID: String) -> String? {
+    let directory = claudeDirectory.appending(path: "sessions")
+    guard let files = try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
+    else { return nil }
+    for file in files where file.pathExtension == "json" {
+      guard let data = try? Data(contentsOf: file),
+        let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+        json["sessionId"] as? String == sessionID,
+        let pid = (json["pid"] as? NSNumber)?.int32Value,
+        kill(pid, 0) == 0,
+        let surface = environment(pid: pid)["SUPACODE_SURFACE_ID"]
+      else { continue }
+      return surface
+    }
+    return nil
   }
 
   /// Claude encodes the project folder lossily, so find the file by session ID.

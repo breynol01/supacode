@@ -40,6 +40,25 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
     line(["remote", "view", "--surface", surfaceID])
   }
 
+  /// Fork (remote send): `length` bytes of a sent file from `offset`, printed
+  /// as base64 (`RemoteAttachment`). The reverse of `diagnosticsUpload`.
+  public func outboxRead(
+    surfaceID: String,
+    id: String,
+    variant: RemoteAttachment.Variant,
+    offset: Int,
+    length: Int
+  ) -> String {
+    line([
+      "remote", "outbox", "read",
+      "--surface", surfaceID,
+      "--id", id,
+      "--variant", variant.rawValue,
+      "--offset", String(offset),
+      "--length", String(length),
+    ])
+  }
+
   // MARK: Writes.
 
   /// Keys `supacode remote input --key` accepts.
@@ -64,6 +83,11 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
   }
 
   /// Submits a prompt to the tab without taking over its size (unlike attach).
+  /// The surface UUID of the tab running Claude Code session `sessionID`.
+  public func claudeSurface(sessionID: String) -> String {
+    line(["remote", "claude-surface", "--session", sessionID])
+  }
+
   public func claudeInput(surfaceID: String, text: String) -> String {
     line(["remote", "input", "--surface", surfaceID, "--text", text])
   }
@@ -148,6 +172,25 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
     line(
       ["remote", "diagnostics", "upload", "--device", device, "--name", name, "--data", base64]
         + (append ? ["--append"] : []))
+  }
+
+  /// Fork (remote upload): one base64 chunk of a file for the tab's inbox
+  /// (`RemoteUpload`). Prints the file's path on the Mac once `total` bytes
+  /// have arrived, nothing before that.
+  public func upload(surfaceID: String, name: String, offset: Int, total: Int, base64: String) -> String {
+    line([
+      "remote", "upload",
+      "--surface", surfaceID,
+      "--name", name,
+      "--offset", String(offset),
+      "--total", String(total),
+      "--data", base64,
+    ])
+  }
+
+  /// Drops a half-sent file from the tab's inbox.
+  public func uploadAbort(surfaceID: String, name: String) -> String {
+    line(["remote", "upload", "--surface", surfaceID, "--name", name, "--abort"])
   }
 
   /// The Mac-side checks, as a `RemoteDoctorReport` JSON document.
