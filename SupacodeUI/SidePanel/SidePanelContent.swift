@@ -59,6 +59,11 @@ public struct SidePanelContent: View {
         ForEach(issues) { JiraRow(issue: $0) }
       }
     }
+    if !panel.listedDrafts.isEmpty {
+      Section("Drafts") {
+        ForEach(panel.listedDrafts) { DraftRow(draft: $0) }
+      }
+    }
     if let goal = panel.goal, let condition = goal.condition, goal.status != "cleared" {
       Section("Goal") {
         VStack(alignment: .leading, spacing: 4) {
@@ -324,6 +329,127 @@ struct JiraRow: View {
         Text(meta.joined(separator: " · ")).font(.caption).foregroundStyle(.secondary).lineLimit(1)
       }
     }
+  }
+}
+
+/// A Gmail draft: the subject opens it (where the host's opener says), with
+/// Unsent or Sent beside it; the recipient and, while unsent, the opening
+/// line under it. The context menu opens it somewhere else or copies the link.
+struct DraftRow: View {
+  let draft: SidePanel.EmailDraft
+  @Environment(\.emailDraftOpener) private var opener
+  /// Bumped after a remembered choice, so the row re-reads where it opens.
+  @State private var choiceVersion = 0
+
+  var body: some View {
+    VStack(alignment: .leading, spacing: 2) {
+      HStack(alignment: .firstTextBaseline, spacing: 6) {
+        Image(systemName: draft.isSent ? "checkmark.circle.fill" : "envelope")
+          .foregroundStyle(draft.isSent ? AnyShapeStyle(.green) : AnyShapeStyle(.orange))
+          .accessibilityHidden(true)
+        openControl
+          .lineLimit(2)
+        Spacer(minLength: 0)
+        status
+      }
+      if let to = draft.to, !to.isEmpty {
+        Text("To: \(to)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+      }
+      if !draft.isSent, let snippet = draft.snippet, !snippet.isEmpty {
+        Text(snippet).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+      }
+      if let error = draft.error {
+        Text(error).font(.caption).foregroundStyle(.secondary)
+      }
+    }
+    .id(choiceVersion)
+    .contextMenu { menuItems }
+    .accessibilityIdentifier("side-draft-\(draft.id)")
+  }
+
+  @ViewBuilder
+  private var openControl: some View {
+    if let opener {
+      if let target = opener.resolved(draft) {
+        Button(draft.title) { opener.open(draft, target, false) }
+          .draftLinkStyle()
+          .help("Open this draft in \(target.title)")
+      } else {
+        Menu(draft.title) { targetButtons(opener) }
+          .menuStyle(.button)
+          .draftLinkStyle()
+          .help("Choose where to open this draft; it is remembered")
+      }
+    } else if let link = draft.link {
+      Link(draft.title, destination: link).help("Open this draft in Gmail")
+    } else {
+      Text(draft.title)
+    }
+  }
+
+  @ViewBuilder
+  private var status: some View {
+    if draft.isSent {
+      Group {
+        if let sent = draft.sentDate {
+          Text("Sent \(sent, format: .relative(presentation: .named))")
+        } else {
+          Text("Sent")
+        }
+      }
+      .font(.caption)
+      .foregroundStyle(.secondary)
+      .help("Sent from Gmail")
+    } else {
+      Text("Unsent")
+        .font(.caption.weight(.medium))
+        .padding(.horizontal, 6)
+        .padding(.vertical, 1)
+        .foregroundStyle(.orange)
+        .background(.orange.opacity(0.15), in: .capsule)
+        .help("Waiting for you to review and send it in Gmail")
+    }
+  }
+
+  @ViewBuilder
+  private var menuItems: some View {
+    if let opener {
+      Menu("Open In") { targetButtons(opener) }
+    }
+    if let link = draft.link {
+      Button("Copy Link", systemImage: "doc.on.doc") { Self.copy(link.absoluteString) }
+    }
+  }
+
+  @ViewBuilder
+  private func targetButtons(_ opener: EmailDraftOpener) -> some View {
+    ForEach(opener.targets(draft)) { target in
+      Button(target.title, systemImage: target.systemImage) {
+        opener.open(draft, target, true)
+        choiceVersion += 1
+      }
+    }
+  }
+
+  private static func copy(_ text: String) {
+    #if os(macOS)
+      NSPasteboard.general.clearContents()
+      NSPasteboard.general.setString(text, forType: .string)
+    #else
+      UIPasteboard.general.string = text
+    #endif
+  }
+}
+
+extension View {
+  /// A draft's subject reads as a link: the link style on the Mac, borderless tint on the phone.
+  @ViewBuilder
+  fileprivate func draftLinkStyle() -> some View {
+    #if os(macOS)
+      buttonStyle(.link)
+    #else
+      buttonStyle(.borderless)
+    #endif
   }
 }
 

@@ -266,7 +266,8 @@ enum UITestMode {
         let text = value("-i") ?? ""
         mutateWorktree(value("-w")) { worktree in
           // No `-t` means the focused tab, as the CLI resolves it: the first here.
-          let index = value("-t").map { tabID in worktree.tabs.firstIndex { $0.id == tabID } } ?? worktree.tabs.indices.first
+          let index =
+            value("-t").map { tabID in worktree.tabs.firstIndex { $0.id == tabID } } ?? worktree.tabs.indices.first
           guard let index else { return }
           worktree.tabs[index].title = "sent: \(text)"
         }
@@ -394,6 +395,17 @@ enum UITestMode {
           key: "REL-74", url: "https://alternativepartners.atlassian.net/browse/REL-74",
           summary: "Theme colors on the phone", status: "In Progress", statusCategory: "indeterminate",
           priority: "High", due: "2026-12-20", assignee: "Sam Lee", source: "prompt")
+      ],
+      drafts: [
+        SidePanel.EmailDraft(
+          id: "r-12", threadId: "ff", account: "sam@example.com", to: "paula@example.com",
+          subject: "Re: Theme colors", snippet: "Hi Paula, the new colors are in.",
+          url:
+            "https://mail.google.com/mail/?authuser=sam%40example.com#all?compose=thread-f:255%2Bmsg-a:r-12",
+          status: "draft"),
+        SidePanel.EmailDraft(
+          id: "r-7", account: "sam@example.com", to: "dev@example.com", subject: "Release notes",
+          status: "sent", sentAt: Date.now.timeIntervalSince1970 * 1000 - 120_000),
       ]
     )
 
@@ -488,14 +500,18 @@ enum UITestMode {
     static var fake: Self {
       let start = Date().addingTimeInterval(-90)
       let project = LangSmithProject(id: "p-demo", name: "demo-agent", tenantID: "t1", lastRunStartTime: start)
-      func run(_ id: String, node: String?, status: LangSmithRunStatus, from: TimeInterval, to: TimeInterval?, model: String? = nil)
+      func run(
+        _ id: String, node: String?, status: LangSmithRunStatus, from: TimeInterval, to: TimeInterval?,
+        model: String? = nil
+      )
         -> LangSmithRun
       {
         LangSmithRun(
           id: id, traceID: "trace-1", projectID: project.id, name: node ?? "devops_loop",
           runType: model == nil ? "chain" : "llm", status: status, startTime: start.addingTimeInterval(from),
           endTime: to.map { start.addingTimeInterval($0) }, parentRunIDs: node == nil ? [] : ["trace-1"],
-          metadata: LangSmithRunMetadata(langgraphNode: node, graphName: "devops_loop", graphHash: "h-fake", modelName: model),
+          metadata: LangSmithRunMetadata(
+            langgraphNode: node, graphName: "devops_loop", graphHash: "h-fake", modelName: model),
           totalTokens: model == nil ? nil : 1200)
       }
       let root = run("trace-1", node: nil, status: .pending, from: 0, to: nil)
