@@ -2955,9 +2955,10 @@ struct RepositoriesFeature {
           outage.probedRepositoryIDs.removeAll()
         }
         // Repositories known to be on GitHub first, then by path.
+        let resolvedForges = state.resolvedForgeByRepositoryID
         let probeOrder = { (id: Repository.ID, pending: PendingPullRequestRefresh) in
           (
-            state.resolvedForgeByRepositoryID[id] == .github ? 0 : 1,
+            resolvedForges[id] == .github ? 0 : 1,
             pending.repositoryRootURL.path(percentEncoded: false)
           )
         }
