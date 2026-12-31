@@ -88,6 +88,11 @@ Supacode Remote, an iPhone/iPad app, drives the Mac over SSH. Setup: `docs/remot
   - Mac: `RemoteActivityClock` stamps `RemoteTab.since` (kept in user defaults across relaunches); `WidgetNudger` sends a silent `widgets` push on state changes (5 s burst, one a minute, needs-you at once) to tokens from `register-device --kind widget`, kept apart from alert devices.
   - Taps are `RemoteDeepLink` URLs (`supacode-remote://open`), handled by `RemoteAppFeature.linkOpened`.
   - Each fetch's time and memory go to `fetch-log.json`, which the app copies into its diagnostics as `[widget]` lines.
+- **Voice sessions** (`fork/remote-voice`, iOS only):
+  - `SessionLauncher` is the one path for "+", Siri and the voice screen: upload the prompt as a file, `worktree-new`, then type the `claude` command that reads the file. Nothing is retried once the worktree command is sent.
+  - Siri: `StartSessionIntent` (a `ToolIntent`, iOS 27.3) → `ProjectQuery` → `chosenProject()`. Siri picks the project from the full list; `RepositoryMatcher.doubts(about:said:)` checks that pick against the words said (`spokenProject`) and the action asks when they fit several. Siri answers by running the action again, so `ProjectQuestion` remembers for 90 s that it asked.
+  - Voice screen: `VoiceSessionFeature` over `SpeechClient` (`SpeechAnalyzer` with `DictationTranscriber`, on the device). It finds the project in the transcript with the same matcher.
+  - The words are saved on the phone (`voice-draft.json`) before anything is sent, and never logged. A failed Siri start posts a notification that opens the voice screen with them.
 - **Settings:** `~/.config/supacode/remote.json` via `@Shared(.remoteSettings)`, not `GlobalSettings`, so upstream's schema is untouched. UI: Settings → Remote Access.
 - **iOS app** (`supacode-ios/`): TCA `RemoteAppFeature` (3s polling, `pendingOpen` for new tabs and push taps), `NewWorktreeFeature`, `RemoteSettingsFeature`; `RemoteConnection` actor (one SSH session, exec channel per command); `SSHIdentity` (Secure Enclave P-256); `HostKeyStore` (TOFU).
   - Citadel and NIO are Tuist externals; SwiftTerm uses Xcode's native package integration (`.package.resolved`) because its build plugin generates sources.

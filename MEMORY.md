@@ -215,3 +215,13 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - Links in the tour point at `fork/*` branches, so renaming or dropping a branch breaks them.
 - Lesson: the `pre-push` hook checks commits only. Issue, PR and comment text is just as public and nothing scans it; a repro link in an issue carried a private name. Use a generic URL (`https://<site>.example/...`) in repro steps.
 - Lesson: editing an issue leaves the old text in its public edit history. Refile a clean copy, repoint any PR that closes the old one, then delete the old issue.
+
+## 2026-12-31: start a session by voice (Siri and a voice screen)
+- `fork/remote-voice` (new top of the stack, https://github.com/breynol01/supacode/issues/154): name a project and a task, and the words become the first message of a plan-mode session in a new worktree. How it works is in `ARCHITECTURE.md`.
+- Decisions: Siri first, then a voice screen for long messages; Siri stays hands-free and never opens the app; the phone must be unlocked; a clear project starts, an unclear one asks. A name that is also part of a longer one counts as unclear.
+- Lesson: Siri AI can't be trusted to ask. It finds names in the enumerable list, not through `entities(matching:)`, and sometimes guesses at a vague one. The check belongs in the action.
+- Lesson: `requestDisambiguation` doesn't resume a Siri tool call. Siri runs the action again from the start with the answer, so an action that asks must remember that it did, or it asks forever.
+- Lesson: Siri's choices vary between runs. One pass proves little: repeat a case (`make test-ios-siri SIRI_ONLY="orion|synth" SIRI_REPEAT=5`). The phone needs Siri AI on, Auto-Lock on Never, and someone to approve the automation prompt within about 40 s.
+- Lesson: `devicectl device info lockState` tells from the Mac whether the phone is locked. It showed that a session "started while locked" only started after Face ID had unlocked the phone.
+- Fixed in `sync.sh`: started from a worktree that doesn't have `personal`, it merged every fork branch into the branch checked out there and would have pushed it. It now stops with exit 1.
+- QA passed on the iPhone (https://github.com/breynol01/supacode/issues/156). Not tested: the notification after a failed Siri start on a real phone, and the iPad.
