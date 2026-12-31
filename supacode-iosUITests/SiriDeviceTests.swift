@@ -78,7 +78,7 @@
       // `make test-ios-siri SIRI_ONLY="orion|synth" SIRI_REPEAT=5` repeats the matching requests.
       let environment = ProcessInfo.processInfo.environment
       let only = environment["SUPACODE_SIRI_ONLY"].flatMap { $0.isEmpty ? nil : $0.lowercased().split(separator: "|") }
-      let matching = Self.requests.filter { request in 
+      let matching = Self.requests.filter { request in
         only?.contains { request.says.lowercased().contains($0) } ?? true
       }
       let count = environment["SUPACODE_SIRI_REPEAT"].flatMap(Int.init) ?? 1

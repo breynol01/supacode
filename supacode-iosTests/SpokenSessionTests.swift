@@ -126,7 +126,7 @@ struct SpokenSessionTests {
     cache.setValue(["orion-agent", "orion"].map(Self.project))
     #expect(try await withSession { await $0.candidates(for: "orion") }.map(\.name) == ["orion"])
     let orion = ProjectEntity(Self.project("orion"))
-    let doubts = await withSession { _ in await ProjectQuery().doubts(about: orion, said: nil) }
+    let doubts = try await withSession { _ in await ProjectQuery().doubts(about: orion, said: nil) }
     #expect(doubts.map(\.name) == ["orion", "orion-agent"])
   }
 
