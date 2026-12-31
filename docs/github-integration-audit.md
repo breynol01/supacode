@@ -4,12 +4,12 @@ Audit for #5, taken 2026-12-05 against `personal`. It covers the eight upstream 
 
 ## Summary
 
-- Keep Actions **off** for now. None of the nine upstream workflows does useful work on this fork: each one either never triggers, cannot find its runner, fails on missing secrets, or enforces upstream's contribution policy against the fork's own rules.
+- Actions is **on** since 2026-12-31, for one workflow: the fork-owned `fork-pr` check (#44). None of the nine upstream workflows does useful work on this fork: each one either never triggers, cannot find its runner, fails on missing secrets, or enforces upstream's contribution policy against the fork's own rules. They are disabled in repo settings.
 - The in-app GitHub integration does not depend on Actions. It shells out to the local `gh` CLI.
-- The one thing worth paying for is a pull-request check on `personal` and `fork/*`. Without it the harness parks every PR as `reason:ci-never-triggered`. That is #44; re-enable Actions when it lands.
+- `fork-pr` runs on every pull request into `personal` or `fork/*`. Without it the harness parked every PR as `reason:ci-never-triggered`. See [The fork PR check](#the-fork-pr-check).
 - Do not delete or edit upstream's workflow files. Disable them per workflow in repo settings instead (see [Decision](#decision)), so syncs never conflict on them.
 
-## Current state
+## State before the change
 
 Live signals on 2026-12-05:
 
@@ -49,7 +49,7 @@ The PR popover, merge-queue state and availability polling run on the Mac throug
 
 The cost is GitHub API rate limit on the signed-in `gh` account (5,000 REST and 5,000 GraphQL points an hour), not Actions minutes.
 
-What is degraded while Actions is off:
+What was degraded while Actions was off:
 
 - The checks list in the PR popover is empty for this repo, because no check runs exist for `statusCheckRollup` to return. Statuses from other sources (GitHub Apps, commit statuses) still show.
 - `latestRun`, "re-run failed jobs" and the run-log actions have nothing to act on.
@@ -58,9 +58,7 @@ What is degraded while Actions is off:
 
 ## Decision
 
-**Keep Actions disabled until #44 ships a fork-owned PR check.** Enabling it today buys nothing and arms nine workflows that are wrong for the fork.
-
-When #44 is ready, re-enable in this order. These are repo settings, so they are left to the owner; the harness token cannot read or write them.
+**Actions is on with an allowlist, and only `fork-pr` is enabled** (done 2026-12-31). To redo it, disable the upstream workflows (step 2) before enabling (step 1), so none of them is ever armed. These are repo settings; the harness token cannot read or write them.
 
 1. Enable Actions with an allowlist. GitHub-owned actions cover `actions/checkout`, `actions/cache` and `actions/upload-artifact`; `jdx/mise-action` is the only third-party action the macOS setup needs.
 
@@ -81,9 +79,12 @@ When #44 is ready, re-enable in this order. These are repo settings, so they are
    gh workflow list --all --repo breynol01/supacode
    ```
 
-3. Cancel the two stuck `Pull request policy` runs (`gh run cancel <id>`).
+3. Require approval before an outside contributor's pull request runs:
 
-Approved workflow list after that: the #44 workflow only.
+   ```sh
+   gh api -X PUT repos/breynol01/supacode/actions/permissions/fork-pr-contributor-approval \
+     -f approval_policy=all_external_contributors
+   ```
 
 Standing caveat: a workflow file that upstream adds in a later release arrives enabled. After each sync, run `gh workflow list --all` and disable anything new. With `allowed_actions=selected`, a new workflow that uses an unlisted third-party action fails at startup instead of running.
 
@@ -91,9 +92,22 @@ Standing caveat: a workflow file that upstream adds in a later release arrives e
 
 Each fork change is a `fork/*` branch rebased onto every upstream release. Deleting or editing upstream's workflow files turns each upstream edit to them into a rebase conflict. A per-workflow disable has the same effect with no diff.
 
-### Self-hosted runner (fallback for #44)
+### The fork PR check
 
-Standard `macos-26` is the first choice: it is free on a public repo and needs no upkeep. Use a self-hosted runner on the Mac only if hosted cold builds prove too slow without upstream's Tuist cache.
+`.github/workflows/fork-pr.yml`, with its setup in `.github/actions/setup-fork-macos` (upstream's `setup-macos` minus the Tuist login).
+
+- `changes` sorts the diff. Docs, `apps/`, `assets/` and `.fork/` changes skip the Mac jobs and still get a passing `fork-pr`.
+- `mac`: `make lint`, `make build-app`, `make test`.
+- `ios`: `make build-ios`, `make test-ios`, only when iOS, shared-package or project files change and the branch carries the iOS app.
+- `fork-pr` always reports; read this one.
+- `warm-caches` runs when `personal` is pushed. A pull request can only read caches from its base or the default branch, so this keeps the Ghostty and zmx builds warm.
+- Runner: hosted `xcode-27`, free on a public repo, pinned to Xcode 27.3. `macos-26` stops at Xcode 26.6 and the Siri intents need the iOS 27.3 SDK. When the fork moves to a newer Xcode, change the default in the setup action.
+- GitHub runs no `pull_request` workflow on a pull request with merge conflicts, so a conflicting harness PR still shows no check.
+- First run: @@DURATION@@
+
+### Self-hosted runner (not used)
+
+The hosted runner is the first choice: it is free on a public repo and needs no upkeep. Use a self-hosted runner on the Mac only if hosted cold builds prove too slow without upstream's Tuist cache.
 
 - Register under Settings > Actions > Runners > New self-hosted runner, with labels `self-hosted, macOS, ARM64, supacode-fork`, and target it with `runs-on: [self-hosted, supacode-fork]`.
 - Give the job its own checkout and derived-data path. Other sessions build in the main checkout, which is the reason `.fork/sync.sh` already builds in a private one.
@@ -103,7 +117,7 @@ Standard `macos-26` is the first choice: it is free on a public repo and needs n
 
 All four carry `needs-discussion`, a harness skip label, so nothing starts until it is chosen. Remove the label and add `ai-task` to hand one to the harness.
 
-- #44: fork PR check on `personal` and `fork/*`, so harness PRs stop parking as `reason:ci-never-triggered`.
+- #44: fork PR check on `personal` and `fork/*`. Shipped 2026-12-31.
 - #45: cross-repo view of open PRs and issues for the signed-in account.
 - #46: harness-label awareness (`ai-task`, `harness-blocked`, `reason:*`) on PRs and issues.
 - #47: sidebar quick actions for pull requests.

@@ -215,3 +215,9 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - Links in the tour point at `fork/*` branches, so renaming or dropping a branch breaks them.
 - Lesson: the `pre-push` hook checks commits only. Issue, PR and comment text is just as public and nothing scans it; a repro link in an issue carried a private name. Use a generic URL (`https://<site>.example/...`) in repro steps.
 - Lesson: editing an issue leaves the old text in its public edit history. Refile a clean copy, repoint any PR that closes the old one, then delete the old issue.
+
+## 2026-12-31: fork PR check (GitHub Actions back on)
+- Supersedes "GitHub Actions is disabled on the fork" (2026-11-11). Only the fork-owned `fork-pr` workflow is enabled (https://github.com/breynol01/supacode/issues/44); upstream's nine are disabled in repo settings. Details: `docs/github-integration-audit.md`.
+- Decided: GitHub's hosted `xcode-27` runner, not a self-hosted one. The repo is public, so a self-hosted runner would let outside pull requests run code on the Mac.
+- The 2026-12-10 split stands: the harness builds, an agent session lands. The check only tells us whether a PR compiles and passes.
+- Lesson: a stuck run created while Actions was off can't be cancelled, before or after turning it back on.

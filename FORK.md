@@ -14,7 +14,7 @@ A local `pre-push` hook (`.git/hooks/pre-push`, not versioned) blocks pushes tha
 - Each fork change lives on its own `fork/*` branch, small enough to offer upstream as a PR.
 
 ## Overnight harness work (decided 2026-12-10)
-The autonomous harness builds; an agent session lands. GitHub Actions is off on this fork, and the repo's default branch is `personal`, so harness PRs (`harness/issue-N` → `personal`) never get CI and park as `ci-never-triggered`. That's expected; don't merge them. `personal` is regenerated on every sync, so a merge there would be lost anyway.
+The autonomous harness builds; an agent session lands. Harness PRs (`harness/issue-N` → `personal`) are compiled and tested by the `fork-pr` check (since 2026-12-31, `docs/github-integration-audit.md`); a PR with merge conflicts gets no check. Green means ready to land, not to merge: don't merge them. `personal` is regenerated on every sync, so a merge there would be lost anyway.
 - **Cadence:** `.fork/check.sh` (Monday launchd) notifies when `harness/*` PRs are open, so they get landed weekly instead of piling up (eleven had by 2026-12-16).
 - **Landing:**
   - cherry-pick the PR's own commits (`git log $(git merge-base <pr> <old personal>)..<pr>`) onto the `fork/*` branch that owns the code;
@@ -22,7 +22,7 @@ The autonomous harness builds; an agent session lands. GitHub Actions is off on 
   - rebase the branches stacked above it;
   - run `sync.sh --rebuild`, plus `make build-ios` / `make test-ios` for iOS code;
   - install, then close the PR with a comment naming the landed commits.
-- The harness writes iOS code on Linux without a compiler: expect compile fixes.
+- The harness writes Swift on Linux without a compiler: read a red `fork-pr` first, and expect compile fixes on PRs from before 2026-12-31.
 - `make test` launches an unsigned Debug app from DerivedData. Under `~/Documents`, that trips a Documents-access prompt; on a locked Mac nobody answers it, and the run dies with "test runner hung before establishing connection". `sync.sh` keeps its build checkout and DerivedData under `~/Library/Caches/supacode-fork-sync/` for this reason; do the same for manual runs.
 
 ## Branches
