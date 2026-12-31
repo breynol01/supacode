@@ -291,7 +291,8 @@ struct ClaudeChatFeature {
           // Only a picked free-text choice takes typed input; it answers the
           // prompt rather than starting a turn, so no optimistic bubble.
           guard state.freeTextChoice != nil, !text.isEmpty else { return .none }
-          activityRecorder("choice_answered", attributes: ["kind": "free_text"])
+          activityRecorder(
+            "choice_answered", attributes: ["kind": "free_text", "surface": ActivityEvent.shortID(state.surfaceID)])
           state.draft = ""
           state.freeTextChoice = nil
           state.isShowingPlan = false
@@ -419,7 +420,8 @@ struct ClaudeChatFeature {
           state.pendingToggles[number] = State.PendingToggle(isChecked: !checked)
           return .send(.keyTapped(key))
         }
-        activityRecorder("choice_answered", attributes: ["kind": "choice"])
+        activityRecorder(
+          "choice_answered", attributes: ["kind": "choice", "surface": ActivityEvent.shortID(state.surfaceID)])
         // Optimistically clear the card; the next poll shows what's really there.
         state.screen.choices = []
         state.screen.prompt = nil
@@ -428,7 +430,8 @@ struct ClaudeChatFeature {
 
       case .multiSelectSubmitTapped:
         guard state.screen.isMultiSelect, !state.isSubmittingMultiSelect else { return .none }
-        activityRecorder("choice_answered", attributes: ["kind": "multi_select"])
+        activityRecorder(
+          "choice_answered", attributes: ["kind": "multi_select", "surface": ActivityEvent.shortID(state.surfaceID)])
         // → opens Claude's "Review your answers" page, which replaces this
         // card (Submit answers / Cancel) on a later poll. Until then the card
         // stays, disabled, rather than vanishing and popping back.

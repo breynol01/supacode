@@ -693,6 +693,7 @@ struct RemoteAppFeatureTests {
   }
 
   @Test func pushForAClosedTabGivesUpAfterTwoSnapshots() async {
+    let events = LockIsolated<[ActivityEvent]>([])
     var state = RemoteAppFeature.State()
     state.snapshot = Self.snapshot()
     let store = TestStore(initialState: state) {
@@ -700,20 +701,25 @@ struct RemoteAppFeatureTests {
     } withDependencies: {
       $0.remoteClient.snapshot = { _ in Self.snapshot() }
       $0.continuousClock = TestClock()
+      $0.activityRecorder = ActivityRecorder { event in events.withValue { $0.append(event) } }
     }
     store.state.$host.withLock { $0 = Self.host }
     store.exhaustivity = .off
     let payload = RemotePushPayload(kind: .finished, worktreeID: Self.worktreeID, surfaceID: "GONE")
     await store.send(.pushTapped(payload)) {
-      $0.pendingOpen = .surface(worktreeID: Self.worktreeID, surfaceID: "GONE")
+      $0.pendingOpen = .surface(worktreeID: Self.worktreeID, surfaceID: "GONE", fromPush: true)
     }
     await store.receive(\.snapshotResponse.success) { $0.pendingOpenMisses = 1 }
+    #expect(events.value.map(\.event) == ["push_tapped"])
     await store.send(.refresh)
     await store.receive(\.snapshotResponse.success) {
       $0.pendingOpen = nil
       $0.banner = RemoteAppFeature.tabClosedMessage
     }
     #expect(store.state.pager == nil)
+    #expect(events.value.map(\.event) == ["push_tapped", "open_tab"])
+    #expect(events.value.last?.outcome == .failed)
+    #expect(events.value.last?.attributes == ["surface": "GONE"])
     #expect(store.state.selectedWorktreeID == Self.worktreeID)
   }
 

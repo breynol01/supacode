@@ -80,6 +80,12 @@ public struct ActivityEvent: Codable, Equatable, Sendable {
       timestamp: timestamp, source: source, event: logEvent, level: level, category: category, message: message)
   }
 
+  /// A surface in the 8-character form the Mac's `agent_session_started`
+  /// uses, so one tab's events line up across devices without naming it.
+  public static func shortID(_ id: String) -> String {
+    String(id.prefix(8)).uppercased()
+  }
+
   /// Builds an event from analytics-style properties: `outcome`, `duration_ms`,
   /// `level` and `message` fill their fields, the rest become attributes.
   public static func fromProperties(
