@@ -162,7 +162,7 @@ struct CLIReferenceView: View {
     .init(
       command:
         "supacode repo worktree-new [-r <id>] [--branch <name>] [--base <ref>] "
-        + "[--upstream <ref> | --no-upstream] [--fetch] [--name <folder>] [--location <dir>] [--pin]",
+        + "[--upstream <ref> | --no-upstream] [--fetch] [--name <folder>] [--location <dir>] [--pin] [--random]",
       description: "Create a worktree. Prints the new worktree ID to stdout."
     ),
   ]

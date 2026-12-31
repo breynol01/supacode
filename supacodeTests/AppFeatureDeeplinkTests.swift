@@ -2073,6 +2073,48 @@ struct AppFeatureDeeplinkTests {
     await store.receive(\.repositories.createRandomWorktreeInRepository)
   }
 
+  // Fork (quick worktree): `random` must skip the branch-name prompt even when
+  // `promptForWorktreeCreation` (default on) would show it.
+  @Test(.dependencies) func repoWorktreeNewRandomSkipsThePrompt() async {
+    let worktree = makeWorktree()
+    let store = TestStore(
+      initialState: AppFeature.State(
+        repositories: makeRepositoriesState(worktree: worktree),
+        settings: SettingsFeature.State()
+      )
+    ) {
+      AppFeature()
+    } withDependencies: {
+      $0.uuid = .incrementing
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .deeplink(
+        .repoWorktreeNew(
+          repositoryID: "/tmp/repo",
+          branch: nil,
+          baseRef: nil,
+          fetchOrigin: true,
+          worktreeName: nil,
+          worktreePath: nil,
+          random: true
+        )
+      )
+    )
+    await store.receive { action in
+      guard
+        case .repositories(
+          .createWorktreeInRepository(
+            let repositoryID, let nameSource, let baseRefSource, _, let fetchOrigin, _, _, _, _, _)) = action
+      else { return false }
+      return repositoryID == "/tmp/repo" && nameSource == .random && baseRefSource == .repositorySetting
+        && fetchOrigin
+    }
+    #expect(store.state.repositories.worktreeCreationPrompt == nil)
+    await store.finish()
+  }
+
   // MARK: - Trailing slash normalization.
 
   @Test(.dependencies) func worktreeIDWithoutTrailingSlashMatchesWorktreeWithSlash() async {

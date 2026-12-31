@@ -108,13 +108,17 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
     public var base: String?
     public var fetch: Bool
     public var pin: Bool
+    /// Fork (quick worktree): a random name the Mac picks without its
+    /// branch-name prompt (`--random`), for the one-tap "+". Ignored with a branch.
+    public var random: Bool
 
-    public init(repositoryID: String, branch: String?, base: String?, fetch: Bool, pin: Bool) {
+    public init(repositoryID: String, branch: String?, base: String?, fetch: Bool, pin: Bool, random: Bool = false) {
       self.repositoryID = repositoryID
       self.branch = branch
       self.base = base
       self.fetch = fetch
       self.pin = pin
+      self.random = random
     }
   }
 
@@ -122,7 +126,11 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
   /// its random name, matching the Mac's "New Worktree" default.
   public func newWorktree(_ request: NewWorktree) -> String {
     var args = ["repo", "worktree-new", "-r", request.repositoryID]
-    if let branch = Self.nonBlank(request.branch) { args += ["--branch", branch] }
+    if let branch = Self.nonBlank(request.branch) {
+      args += ["--branch", branch]
+    } else if request.random {
+      args.append("--random")
+    }
     if let base = Self.nonBlank(request.base) { args += ["--base", base] }
     if request.fetch { args.append("--fetch") }
     if request.pin { args.append("--pin") }
@@ -140,6 +148,12 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
 
   public func sendText(worktreeID: String, tabID: String, text: String) -> String {
     line(["tab", "send", "-w", worktreeID, "-t", tabID, "-i", text, "--background"])
+  }
+
+  /// Fork (quick worktree): types `text` into the worktree's focused tab, which
+  /// for a worktree just created is its first tab (after its setup script).
+  public func sendToFocusedTab(worktreeID: String, text: String) -> String {
+    line(["tab", "send", "-w", worktreeID, "-i", text, "--background"])
   }
 
   public func closeTab(worktreeID: String, tabID: String) -> String {
