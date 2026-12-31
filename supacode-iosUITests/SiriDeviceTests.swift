@@ -75,10 +75,12 @@
         ProcessInfo.processInfo.environment["SUPACODE_SIRI"] == "1", "run with make test-ios-siri")
       try launch(argument: "-supacode-siri-rehearsal-on")
       let start = IntentDefinitions(bundleIdentifier: bundleID).intents["StartSessionIntent"]
-      // `make test-ios-siri SIRI_ONLY=orion SIRI_REPEAT=5` repeats the matching requests.
+      // `make test-ios-siri SIRI_ONLY="orion|synth" SIRI_REPEAT=5` repeats the matching requests.
       let environment = ProcessInfo.processInfo.environment
-      let only = environment["SUPACODE_SIRI_ONLY"].flatMap { $0.isEmpty ? nil : $0.lowercased() }
-      let matching = Self.requests.filter { request in only.map { request.says.lowercased().contains($0) } ?? true }
+      let only = environment["SUPACODE_SIRI_ONLY"].flatMap { $0.isEmpty ? nil : $0.lowercased().split(separator: "|") }
+      let matching = Self.requests.filter { request in 
+        only?.contains { request.says.lowercased().contains($0) } ?? true
+      }
       let count = environment["SUPACODE_SIRI_REPEAT"].flatMap(Int.init) ?? 1
       let requests = Array(repeating: matching, count: count).flatMap(\.self)
       var report: [String] = []

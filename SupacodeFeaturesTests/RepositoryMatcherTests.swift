@@ -45,13 +45,37 @@ struct RepositoryMatcherTests {
     #expect(names(Self.matcher.match(spoken)) == ["Orion", "orion-agent"])
   }
 
-  @Test func aWholeNameKnowsItsLookalikes() throws {
-    let orion = try #require(Self.matcher.wholeName("the Orion project"))
-    #expect(orion.name == "Orion")
-    #expect(Self.matcher.lookalikes(of: orion).map(\.name) == ["orion-agent"])
-    let agent = try #require(Self.matcher.wholeName("orion agent"))
-    #expect(Self.matcher.lookalikes(of: agent).isEmpty)
+  @Test func aWholeNameIsFoundInsideAPhrase() {
+    #expect(Self.matcher.wholeName("the Orion project")?.name == "Orion")
     #expect(Self.matcher.wholeName("acme") == nil)
+  }
+
+  /// Siri's pick, the words said, and the projects to ask about.
+  @Test(arguments: [
+    ("orchard", "Orchard", []),
+    ("orchard", nil, []),
+    ("orchard", " ", []),
+    ("acme-website", "the website", []),
+    ("orion-agent", "orion agent", []),
+    // Two letters off, but Siri and the spelling point to the same one.
+    ("orchard", "orcherds", []),
+    // A guess at a vague name.
+    ("synth-mods", "synth", ["synth-mods", "synth-MCP"]),
+    ("Orion", "orion", ["Orion", "orion-agent"]),
+    ("Orion", nil, ["Orion", "orion-agent"]),
+    // Siri heard something else than what was said.
+    ("lighthouse", "orchard", ["lighthouse", "orchard"]),
+  ] as [(String, String?, [String])])
+  func checksAPickAgainstTheWordsSaid(picked: String, said: String?, asks: [String]) throws {
+    let project = try #require(Self.matcher.wholeName(picked))
+    #expect(Self.matcher.doubts(about: project, said: said).map(\.name) == asks)
+  }
+
+  @Test func wordsThatFitNothingAsk() throws {
+    let project = try #require(Self.matcher.wholeName("orchard"))
+    let asks = Self.matcher.doubts(about: project, said: "zebra crossing").map(\.name)
+    #expect(asks.first == "orchard")
+    #expect(asks.count > 1)
   }
 
   @Test(arguments: [

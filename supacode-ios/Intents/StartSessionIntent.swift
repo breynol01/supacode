@@ -26,6 +26,16 @@ struct StartSessionIntent: LongRunningIntent {
     requestValueDialog: "Which project?")
   var project: ProjectEntity
 
+  /// Siri sometimes guesses at a vague name, so `chosenProject` checks its pick
+  /// against what was said. Optional: Siri never asks for it.
+  @Parameter(
+    title: "Project as Said",
+    description: """
+      Only the words the person used for the project, exactly as they said them, even when incomplete or vague. Never \
+      replace them with a project's full name.
+      """)
+  var spokenProject: String?
+
   @Parameter(
     title: "Message",
     description: """
@@ -57,14 +67,13 @@ struct StartSessionIntent: LongRunningIntent {
     return .result(dialog: "Started in \(project.name).")
   }
 
-  /// Siri goes ahead with a project whose whole name was said, even when the
-  /// name is also part of others ("acme" and "acme-website"), so ask here.
+  /// The project to use, after asking when what was said fits several. Siri
+  /// can't be relied on to ask: it may take one of them.
   private func chosenProject() async throws -> ProjectEntity {
     let question = ProjectQuestion()
     if question.isAnswered(by: project.id) { return project }
-    let others = await ProjectQuery().lookalikes(of: project)
-    guard !others.isEmpty else { return project }
-    let choices = [project] + others
+    let choices = await ProjectQuery().doubts(about: project, said: spokenProject)
+    guard !choices.isEmpty else { return project }
     let names = choices.map(\.name).formatted(.list(type: .or))
     question.asked(choices.map(\.id))
     let chosen = try await $project.requestDisambiguation(among: choices, dialog: "Which project: \(names)?")

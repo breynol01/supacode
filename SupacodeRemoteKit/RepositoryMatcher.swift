@@ -71,11 +71,19 @@ public struct RepositoryMatcher: Sendable {
     return exact.count == 1 ? exact[0] : nil
   }
 
-  /// The other projects someone might mean by this one's name: "acme-website"
-  /// for "acme".
-  public func lookalikes(of project: RemoteProject) -> [RemoteProject] {
-    let words = Self.words(project.name)
-    return projects.filter { $0.id != project.id && Self.contains(Self.words($0.name), words) }
+  /// Checks a project someone else picked (Siri) against the words the person
+  /// used for it. Returns the projects to ask about, or none when the pick is
+  /// certain. Without the words, only the picked name itself is checked.
+  public func doubts(about picked: RemoteProject, said: String?) -> [RemoteProject] {
+    let said = said.flatMap { Self.words($0).isEmpty ? nil : $0 } ?? picked.name
+    let fitting: [RemoteProject]
+    switch match(said) {
+    case .confident(let project): fitting = [project]
+    case .ambiguous(let projects): fitting = projects
+    case .none: fitting = Array(suggestions(for: said, limit: 3))
+    }
+    let choices = [picked] + fitting.filter { $0.id != picked.id }
+    return choices.count > 1 ? choices : []
   }
 
   /// The closest projects to offer when nothing matched.

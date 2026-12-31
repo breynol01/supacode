@@ -36,11 +36,11 @@ struct ProjectQuery: EntityStringQuery, EnumerableEntityQuery {
 
   func allEntities() async throws -> [ProjectEntity] { await projects().map(ProjectEntity.init) }
 
-  /// The other projects this one's name could mean.
-  func lookalikes(of entity: ProjectEntity) async -> [ProjectEntity] {
+  /// The projects to ask about when Siri's pick isn't certain.
+  func doubts(about entity: ProjectEntity, said: String?) async -> [ProjectEntity] {
     let projects = await projects()
     guard let project = projects.first(where: { $0.id == entity.id }) else { return [] }
-    return RepositoryMatcher(projects: projects).lookalikes(of: project).map(ProjectEntity.init)
+    return RepositoryMatcher(projects: projects).doubts(about: project, said: said).map(ProjectEntity.init)
   }
 
   func suggestedEntities() async throws -> [ProjectEntity] { try await allEntities() }
