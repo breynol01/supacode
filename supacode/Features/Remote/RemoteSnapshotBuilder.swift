@@ -15,7 +15,8 @@ enum RemoteSnapshotBuilder {
     presence: AgentPresenceFeature.State,
     layout: (Worktree.ID) -> PaneLayout?,
     hostName: String,
-    now: Date
+    now: Date,
+    hideSubtitleOnMatch: Bool = true
   ) -> RemoteSnapshot {
     let focusedWorktreeID = repositories.selectedWorktreeID
     let remoteRepositories = repositories.repositories.map { repository in
@@ -41,7 +42,13 @@ enum RemoteSnapshotBuilder {
         }
       )
     }
-    return RemoteSnapshot(hostName: hostName, generatedAt: now, repositories: remoteRepositories)
+    return RemoteSnapshot(
+      hostName: hostName,
+      generatedAt: now,
+      repositories: remoteRepositories,
+      // Fork (shared sidebar): the sidebar exactly as the Mac draws it.
+      sidebar: repositories.sidebarPresentation(hideSubtitleOnMatch: hideSubtitleOnMatch)
+    )
   }
 
   static func worktreeSnapshot(
@@ -78,9 +85,7 @@ enum RemoteSnapshotBuilder {
       agents: remoteAgents(row.agents),
       isWorking: row.isWorking,
       hasError: row.hasError,
-      // The hourglass list lives on `fork/background-work`, which this branch
-      // doesn't build on; the field stays in the protocol for when it does.
-      backgroundCommands: [],
+      backgroundCommands: row.backgroundCommands,
       tabs: tabs
     )
   }
