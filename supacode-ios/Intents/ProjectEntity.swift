@@ -28,9 +28,17 @@ struct ProjectEntity: AppEntity {
 struct ProjectQuery: EntityStringQuery, EnumerableEntityQuery {
   private var session: SpokenSession { SpokenSession() }
 
-  func allEntities() async throws -> [ProjectEntity] {
-    if SiriRehearsal.isOn { return SiriRehearsal.projects.map(ProjectEntity.init) }
-    return await session.projects().map(ProjectEntity.init)
+  func projects() async -> [RemoteProject] {
+    SiriRehearsal.isOn ? SiriRehearsal.projects : await session.projects()
+  }
+
+  func allEntities() async throws -> [ProjectEntity] { await projects().map(ProjectEntity.init) }
+
+  /// The other projects this one's name could mean.
+  func lookalikes(of entity: ProjectEntity) async -> [ProjectEntity] {
+    let projects = await projects()
+    guard let project = projects.first(where: { $0.id == entity.id }) else { return [] }
+    return RepositoryMatcher(projects: projects).lookalikes(of: project).map(ProjectEntity.init)
   }
 
   func suggestedEntities() async throws -> [ProjectEntity] { try await allEntities() }
@@ -41,7 +49,9 @@ struct ProjectQuery: EntityStringQuery, EnumerableEntityQuery {
 
   func entities(matching string: String) async throws -> [ProjectEntity] {
     if SiriRehearsal.isOn {
-      switch RepositoryMatcher(projects: SiriRehearsal.projects).match(string) {
+      let matcher = RepositoryMatcher(projects: SiriRehearsal.projects)
+      if let named = matcher.wholeName(string) { return [ProjectEntity(named)] }
+      switch matcher.match(string) {
       case .confident(let project): return [ProjectEntity(project)]
       case .ambiguous(let projects): return projects.map(ProjectEntity.init)
       case .none: return []

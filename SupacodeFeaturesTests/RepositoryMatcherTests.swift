@@ -45,6 +45,15 @@ struct RepositoryMatcherTests {
     #expect(names(Self.matcher.match(spoken)) == ["Orion", "orion-agent"])
   }
 
+  @Test func aWholeNameKnowsItsLookalikes() throws {
+    let orion = try #require(Self.matcher.wholeName("the Orion project"))
+    #expect(orion.name == "Orion")
+    #expect(Self.matcher.lookalikes(of: orion).map(\.name) == ["orion-agent"])
+    let agent = try #require(Self.matcher.wholeName("orion agent"))
+    #expect(Self.matcher.lookalikes(of: agent).isEmpty)
+    #expect(Self.matcher.wholeName("acme") == nil)
+  }
+
   @Test(arguments: [
     ("the acme project", ["acme-website", "acme-ledger"]),
     ("synth", ["synth-mods", "synth-MCP"]),

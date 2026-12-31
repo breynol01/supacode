@@ -48,8 +48,11 @@ struct SpokenSession: Sendable {
 
   /// The projects a spoken name could mean, best first. Siri goes ahead with
   /// one and asks about several, so an uncertain guess never comes back alone.
+  /// A whole name does: given "acme" and "acme-website" for "acme", Siri takes
+  /// the exact one or asks, as it likes, so `StartSessionIntent` asks instead.
   func candidates(for spoken: String) async -> [RemoteProject] {
     var projects = await projects()
+    if let named = RepositoryMatcher(projects: projects).wholeName(spoken) { return [named] }
     var match = RepositoryMatcher(projects: projects).match(spoken)
     if match == .none {
       let refreshed = await refreshedProjects()

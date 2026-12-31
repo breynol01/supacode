@@ -124,6 +124,14 @@ struct SpokenSessionTests {
     #expect(try await withSession { await $0.candidates(for: "orchard") }.map(\.name) == ["orchard"])
   }
 
+  /// Siri's own choice between these varies, so the action asks (`ProjectQuery.lookalikes`).
+  @Test func aWholeNameComesBackAloneEvenInsideALongerOne() async throws {
+    cache.setValue(["orion-agent", "orion"].map(Self.project))
+    #expect(try await withSession { await $0.candidates(for: "orion") }.map(\.name) == ["orion"])
+    let orion = ProjectEntity(Self.project("orion"))
+    #expect(try await withSession { _ in await ProjectQuery().lookalikes(of: orion) }.map(\.name) == ["orion-agent"])
+  }
+
   /// Siri goes ahead with a lone result, so an unsure one brings company.
   @Test func anUnsureNameNeverComesBackAlone() async throws {
     cache.setValue(["orchard", "orion", "lighthouse"].map(Self.project))

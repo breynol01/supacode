@@ -37,6 +37,7 @@ struct StartSessionIntent: LongRunningIntent {
   }
 
   func perform() async throws -> some IntentResult & ProvidesDialog {
+    let project = try await chosenProject()
     if !SiriRehearsal.isOn {
       try await performBackgroundTask {
         progress.totalUnitCount = 1
@@ -51,6 +52,16 @@ struct StartSessionIntent: LongRunningIntent {
       }
     }
     return .result(dialog: "Started in \(project.name).")
+  }
+
+  /// Siri goes ahead with a project whose whole name was said, even when the
+  /// name is also part of others ("acme" and "acme-website"), so ask here.
+  private func chosenProject() async throws -> ProjectEntity {
+    let others = await ProjectQuery().lookalikes(of: project)
+    guard !others.isEmpty else { return project }
+    let choices = [project] + others
+    let names = choices.map(\.name).formatted(.list(type: .or))
+    return try await $project.requestDisambiguation(among: choices, dialog: "Which project: \(names)?")
   }
 }
 
