@@ -1,6 +1,7 @@
 import Foundation
 import MetricKit
 import OSLog
+import SupacodeRemoteKit
 import UIKit
 
 /// What the app keeps so a failure explains itself later: a rotated breadcrumb
@@ -45,15 +46,47 @@ nonisolated enum DiagnosticsStore {
   // MARK: Breadcrumbs.
 
   /// Appends one timestamped line. Cheap and thread-safe; never throws.
-  static func log(_ category: String, _ message: String) {
+  /// Fork (activity log): the line also goes to the activity log at `level`.
+  static func log(_ category: String, _ message: String, level: ActivityEvent.Level = .info) {
     let line = "\(Date().formatted(.iso8601)) [\(category)] \(message)\n"
     logger.info("[\(category, privacy: .public)] \(message, privacy: .public)")
     queue.async { append(line) }
+    activity.log(level, category: category, message: message)
   }
 
   /// Waits for queued lines; for tests and before reading the log.
   static func flush() {
     queue.sync {}
+    activity.flush()
+  }
+
+  // MARK: Activity log (fork).
+
+  /// Structured events, one JSON-lines file per day, shipped to the Mac with
+  /// the breadcrumbs. The Mac names the source after the device folder.
+  static let activity = ActivityLogWriter(
+    directory: directory.appending(path: "activity", directoryHint: .isDirectory), source: "ios", retentionDays: 7)
+
+  /// Records one action and how it went. Never pass prompt or file contents.
+  /// For code outside reducers; reducers use the `activityRecorder` dependency.
+  static func event(
+    _ name: String,
+    outcome: ActivityEvent.Outcome? = nil,
+    duration: Duration? = nil,
+    message: String? = nil,
+    attributes: [String: String] = [:]
+  ) {
+    ActivityRecorder.liveValue(name, outcome: outcome, duration: duration, message: message, attributes: attributes)
+  }
+
+  static func milliseconds(_ duration: Duration) -> Int {
+    let components = duration.components
+    return Int(components.seconds) * 1000 + Int(components.attoseconds / 1_000_000_000_000_000)
+  }
+
+  /// The activity files the Mac should hold: today's and yesterday's, rolling.
+  static func recentActivityFiles() -> [URL] {
+    Array(activity.files().suffix(2))
   }
 
   private static func append(_ line: String) {
@@ -124,7 +157,9 @@ nonisolated enum DiagnosticsStore {
         \(String(decoding: breadcrumbs(maxBytes: 32 * 1024), as: UTF8.self))
         """
       savePending(Data(report.utf8), name: timestampedName("unclean-exit", extension: "txt"))
+      event("unclean_exit", outcome: .failed, message: "previous session: \(previous)")
     }
+    event("app_launched", attributes: ["build": buildDescription, "os": UIDeviceInfo.systemVersion])
     log("launch", "\(buildDescription) on \(UIDeviceInfo.model) iOS \(UIDeviceInfo.systemVersion)")
     try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
     markForeground()
