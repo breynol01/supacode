@@ -72,6 +72,10 @@ public enum APNsRequestBuilder {
       "interruption-level": alert.payload.kind == .awaitingInput ? "time-sensitive" : "active",
     ]
     if let threadID = alert.threadID { aps["thread-id"] = threadID }
+    // Fork (actionable pushes): picks the companion's registered buttons.
+    if let category = alert.payload.prompt.flatMap(RemotePushCategory.identifier(for:)) {
+      aps["category"] = category
+    }
     let payloadData = try JSONEncoder().encode(alert.payload)
     guard let payloadObject = try JSONSerialization.jsonObject(with: payloadData) as? [String: Any] else {
       throw BuildError.encodingFailed
