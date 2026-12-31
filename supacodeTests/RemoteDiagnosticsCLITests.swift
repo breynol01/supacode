@@ -63,13 +63,19 @@ struct RemoteDiagnosticsCLITests {
     try Data("crash".utf8).write(
       to: try Self.makeDirectory(logs.appending(path: "iPhone-1")).appending(path: "crash-x.json"))
 
+    // The only instance around accepts no connections, so the app check must
+    // fail rather than reach the test host (or a real app) or launch one.
+    let sockets = try Self.makeDirectory(home.appending(path: "sockets"))
+    let deadApp = try Self.foreignProcess()
+    defer { deadApp.terminate() }
+    try Data().write(to: sockets.appending(path: "pid-\(deadApp.processIdentifier)"))
+
     let run = try await Self.cli(
       ["remote", "doctor", "--json"],
       [
         "HOME": home.path,
         "SUPACODE_REMOTE_LOGS_DIR": logs.path,
-        // No app listens here, so the app check must fail rather than hang.
-        "SUPACODE_SOCKET_PATH": home.appending(path: "no-socket").path,
+        "SUPACODE_SOCKET_DIR": sockets.path, "SUPACODE_SOCKET_PATH": home.appending(path: "no-socket").path,
       ])
     // JSON mode always exits 0 so the phone can read the statuses.
     #expect(run.exitCode == 0, "\(run.standardError)")
@@ -86,7 +92,7 @@ struct RemoteDiagnosticsCLITests {
       ["remote", "doctor"],
       [
         "HOME": home.path, "SUPACODE_REMOTE_LOGS_DIR": logs.path,
-        "SUPACODE_SOCKET_PATH": home.appending(path: "none").path,
+        "SUPACODE_SOCKET_DIR": sockets.path, "SUPACODE_SOCKET_PATH": home.appending(path: "none").path,
       ])
     #expect(human.exitCode == 1)
     #expect(human.standardOutput.contains("✗ ~/.ssh:"))

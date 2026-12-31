@@ -162,7 +162,7 @@ struct ActivityDigestTests {
       source: "mac")
     let capped = ActivityEvent.log(
       .warning, category: "Settings",
-      message: prefix + "/" + String(repeating: "a", count: ActivityEvent.maxMessageLength) + ", NSDebug=0xab1",
+      message: prefix + String(repeating: "a", count: ActivityEvent.maxMessageLength) + ", NSDebug=0xab1",
       source: "mac")
     #expect(capped.message?.hasSuffix("…") == true)
     #expect(ActivityDigest.signature(of: whole) == ActivityDigest.signature(of: capped))

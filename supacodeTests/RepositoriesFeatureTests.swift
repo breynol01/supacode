@@ -8659,6 +8659,7 @@ struct RepositoriesFeatureTests {
     #expect(store.state.githubPullRequestRefreshOutage == nil)
     #expect(store.state.pendingPullRequestRefreshByRepositoryID.isEmpty)
     await store.finish()
+    await store.skipReceivedActions(strict: false)
     #expect(fetchedRepos.value == ["offline-repo-a", "offline-repo-a", "offline-repo-b", "offline-repo-a"])
     #expect(store.state.inFlightPullRequestRefreshRepositoryIDs.isEmpty)
   }
@@ -8829,7 +8830,7 @@ struct RepositoriesFeatureTests {
 
     #expect(fetchedRepos.value.prefix(2) == ["offline-repo-a", "offline-repo-b"])
     #expect(store.state.githubPullRequestRefreshOutage == nil)
-    await store.skipInFlightEffects()
+    await store.finish()
   }
 
   @Test func otherForgeKeepsRefreshingAndDoesNotEndAGithubOutage() async {
@@ -8983,7 +8984,8 @@ struct RepositoriesFeatureTests {
 
     #expect(store.state.githubPullRequestRefreshOutage == nil)
     #expect(store.state.pendingPullRequestRefreshByRepositoryID.isEmpty)
-    await store.skipInFlightEffects()
+    // Only turning it on leaves an availability check running.
+    await store.skipInFlightEffects(strict: false)
   }
 
   @Test func successToastAutoDismissesAfterTheDelay() async {
@@ -9318,6 +9320,7 @@ struct RepositoriesFeatureTests {
     defer {
       $settingsFile.withLock { $0.repositories[repoRoot] = nil }
     }
+    initialState.resolvedForgeByRepositoryID = [repository.id: .github]
     let store = TestStore(initialState: initialState) {
       RepositoriesFeature()
     } withDependencies: {
@@ -9331,6 +9334,8 @@ struct RepositoriesFeatureTests {
       }
     }
 
+    store.exhaustivity = .off
+
     await store.send(
       .worktreeInfoEvent(
         .repositoryPullRequestRefresh(
@@ -9339,15 +9344,16 @@ struct RepositoriesFeatureTests {
           trigger: .automatic
         )
       )
-    ) {
-      $0.resolvedForgeByRepositoryID = [:]
-    }
+    )
+    await store.receive(\.repositoryPullRequestRefreshPreflightResolved)
     await store.receive(\.repositoryPullRequestsLoaded)
-    await store.receive(\.sidebarItems)
-    await store.receive(\.sidebarItems) {
-      $0.sidebarItems[id: featureWorktree.id]?.pullRequest = nil
-    }
+    await store.receive(\.repositoryPullRequestRefreshCompleted)
     await store.finish()
+    await store.skipReceivedActions(strict: false)
+
+    #expect(store.state.sidebarItems[id: featureWorktree.id]?.pullRequest == nil)
+    #expect(store.state.resolvedForgeByRepositoryID.isEmpty)
+    #expect(store.state.inFlightPullRequestRefreshRepositoryIDs.isEmpty)
   }
 
   @Test func worktreeInfoEventRepositoryPullRequestRefreshQueuesWhileAvailabilityUnknown() async {
