@@ -21,7 +21,8 @@ extension PromptActionClient: @retroactive DependencyKey {
       let clock = ContinuousClock()
       let started = clock.now
       defer { DiagnosticsStore.log("prompt-action", "round trip took \(started.duration(to: clock.now))") }
-      return try await remoteClient.run(command, host)
+      // The app is usually in the background here, with dials suspended (#150).
+      return try await remoteClient.runInBackground(command, host)
     },
     notify: { notice in
       let content = UNMutableNotificationContent()

@@ -9,6 +9,13 @@ struct RemoteClient: Sendable {
   /// Runs a command line and returns trimmed stdout (e.g. a created ID).
   var run: @Sendable (_ command: String, HostConfig) async throws -> String
   var disconnect: @Sendable () async -> Void
+  /// Fork (remote hardening): `true` when the app leaves the foreground, so
+  /// nothing redials the connection it is about to close; `false` on return
+  /// (#150). Synchronous: the first command after returning must find it clear.
+  var setDialsSuspended: @Sendable (Bool) -> Void = { _ in }
+  /// `run` for work iOS started the app in the background to do (a
+  /// notification button): may dial while dials are suspended.
+  var runInBackground: @Sendable (_ command: String, HostConfig) async throws -> String = { _, _ in "" }
   /// The address the live connection used, when one is up.
   var connectedHost: @Sendable () async -> String? = { nil }
   /// Runs a long-lived command and yields its stdout line by line. The default
@@ -33,6 +40,11 @@ extension RemoteClient: DependencyKey {
       return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
     },
     disconnect: { await RemoteConnection.shared.disconnect() },
+    setDialsSuspended: { RemoteConnection.shared.setDialsSuspended($0) },
+    runInBackground: { command, config in
+      let data = try await RemoteConnection.shared.run(command, config: config, dialsWhileSuspended: true)
+      return String(decoding: data, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+    },
     connectedHost: { await RemoteConnection.shared.connectedHost },
     stream: { command, config in RemoteConnection.shared.lines(command, config: config) }
   )

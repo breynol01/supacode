@@ -25,6 +25,9 @@ struct ClaudeChatFeature {
     var hasLoaded = false
     /// The `--follow` stream feeds this chat, so nothing polls.
     var isStreaming = false
+    /// The app left the foreground and closed the connection: nothing streams
+    /// or polls until `resume` (#150).
+    var isPaused = false
     var draft = ""
     /// Shown faded until the transcript echoes it.
     var pendingPrompt: String? {
@@ -138,6 +141,9 @@ struct ClaudeChatFeature {
     /// The stream stopped. `resume`: it ended cleanly after delivering (the
     /// Mac recycles followers), so start another instead of polling.
     case streamEnded(resume: Bool)
+    case pause
+    /// Back in the foreground: follows again from the current offset.
+    case resume
     case response(Result<ClaudeSessionResponse, any Error>)
     case sendTapped
     case inputFinished(prompt: String?, Result<String, any Error>)
@@ -198,9 +204,29 @@ struct ClaudeChatFeature {
         return .none
 
       case .task:
+        guard !state.isPaused else { return .none }
         return follow(&state)
 
+      case .pause:
+        guard !state.isPaused else { return .none }
+        state.isPaused = true
+        state.isStreaming = false
+        state.isSwitchingMode = false
+        return .merge(
+          .cancel(id: CancelID.polling),
+          .cancel(id: CancelID.poll),
+          .cancel(id: CancelID.mode),
+          .send(.sidePanel(.pause))
+        )
+
+      case .resume:
+        guard state.isPaused else { return .none }
+        state.isPaused = false
+        return .merge(follow(&state), .send(.sidePanel(.resume)))
+
       case .streamEnded(let resume):
+        // The disconnect ended it; falling back to polling would redial.
+        guard !state.isPaused else { return .none }
         state.isStreaming = false
         if resume { return follow(&state) }
         return .run { [clock] send in
@@ -218,7 +244,7 @@ struct ClaudeChatFeature {
       case .poll:
         // The stream already carries every change, and a poll's lines would
         // land twice.
-        guard !state.isStreaming else { return .none }
+        guard !state.isStreaming, !state.isPaused else { return .none }
         let command = state.host.commands.claudeSession(surfaceID: state.surfaceID, since: state.offset)
         let host = state.host
         return .run { send in
