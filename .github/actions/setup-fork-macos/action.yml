@@ -39,23 +39,58 @@ runs:
         set -euo pipefail
         echo "GHOSTTY_SHA=$(git -C ThirdParty/ghostty rev-parse HEAD)" >> "$GITHUB_ENV"
         echo "ZMX_SHA=$(git -C ThirdParty/zmx rev-parse HEAD)" >> "$GITHUB_ENV"
-    - name: Ghostty cache
+    # Saved right after the build, not at the end of the job, so a red test run
+    # doesn't throw the build away. Zig's own caches are left out: they are
+    # several GB, and GitHub keeps 10 GB of caches per repo.
+    - name: Restore Ghostty
       id: ghostty_cache
-      uses: actions/cache@v5
+      uses: actions/cache/restore@v5
       with:
-        path: .build/ghostty
+        path: |
+          .build/ghostty/GhosttyKit.xcframework
+          .build/ghostty/share
+          .build/ghostty/fingerprint
         key: fork-${{ runner.arch }}-${{ env.XCODE_VERSION }}-ghostty-${{ env.GHOSTTY_SHA }}-${{ hashFiles('scripts/build-ghostty.sh', 'mise.toml', '.gitmodules', 'patches/ghostty/*.patch') }}
-    - name: Build ghostty
+    - name: Build Ghostty
       if: steps.ghostty_cache.outputs.cache-hit != 'true'
       shell: bash
-      run: make build-ghostty-xcframework
-    - name: zmx cache
+      run: |
+        # Zig fetches packages from codeberg.org, which drops connections.
+        for try in 1 2 3 4 5; do
+          make build-ghostty-xcframework && break
+          [ "$try" -lt 5 ] || exit 1
+          echo "::warning::Ghostty build failed (try $try); retrying"
+          sleep 20
+        done
+        rm -rf .build/ghostty/.zig-cache .build/ghostty/.zig-global-cache
+    - name: Save Ghostty
+      if: steps.ghostty_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: |
+          .build/ghostty/GhosttyKit.xcframework
+          .build/ghostty/share
+          .build/ghostty/fingerprint
+        key: ${{ steps.ghostty_cache.outputs.cache-primary-key }}
+    - name: Restore zmx
       id: zmx_cache
-      uses: actions/cache@v5
+      uses: actions/cache/restore@v5
       with:
         path: .build/zmx
         key: fork-${{ runner.arch }}-${{ env.XCODE_VERSION }}-zmx-${{ env.ZMX_SHA }}-${{ hashFiles('scripts/build-zmx.sh', 'mise.toml', '.gitmodules', 'patches/zmx/*.patch') }}
     - name: Build zmx
       if: steps.zmx_cache.outputs.cache-hit != 'true'
       shell: bash
-      run: make build-zmx
+      run: |
+        for try in 1 2 3 4 5; do
+          make build-zmx && break
+          [ "$try" -lt 5 ] || exit 1
+          echo "::warning::zmx build failed (try $try); retrying"
+          sleep 20
+        done
+    - name: Save zmx
+      if: steps.zmx_cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v5
+      with:
+        path: .build/zmx
+        key: ${{ steps.zmx_cache.outputs.cache-primary-key }}
