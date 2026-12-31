@@ -19,7 +19,10 @@ struct StartSessionIntent: LongRunningIntent {
 
   @Parameter(
     title: "Project",
-    description: "The code project to work in, by the name the person said. Ask when more than one could be meant.",
+    description: """
+      The code project to work in, by the name the person said. If that is exactly one project's name, use that \
+      project, even when other names contain it. Otherwise ask when more than one could be meant.
+      """,
     requestValueDialog: "Which project?")
   var project: ProjectEntity
 

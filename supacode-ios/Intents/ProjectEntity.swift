@@ -25,6 +25,8 @@ struct ProjectEntity: AppEntity {
   }
 }
 
+/// Siri finds a spoken name in the full list, so this must stay enumerable:
+/// without the list it couldn't find any project (iPhone, 2026-12-31).
 struct ProjectQuery: EntityStringQuery, EnumerableEntityQuery {
   private var session: SpokenSession { SpokenSession() }
 
