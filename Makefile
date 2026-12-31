@@ -219,7 +219,7 @@ test-ios-live-voice: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Start a real Claude
 test-ios-siri: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Speak scripted requests to Siri on the iPhone and report what it did
 	@test -n "$(IOS_DEVICE_ID)" || { echo "No iPhone found; pass IOS_DEVICE_ID=<udid>"; exit 1; }
 	$(SELECT_DEVELOPER_DIR); \
-	TEST_RUNNER_SUPACODE_SIRI=1 bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "id=$(IOS_DEVICE_ID)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/SiriDeviceTests $(XCODEBUILD_FLAGS) 2>&1'
+	TEST_RUNNER_SUPACODE_SIRI=1 TEST_RUNNER_SUPACODE_SIRI_ONLY="$(SIRI_ONLY)" TEST_RUNNER_SUPACODE_SIRI_REPEAT="$(or $(SIRI_REPEAT),1)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "id=$(IOS_DEVICE_ID)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/SiriDeviceTests $(XCODEBUILD_FLAGS) 2>&1'
 
 # Notification tap routing without APNs: local pushes via simctl while the
 # fake-Mac UI test waits for the banner. Needs IOS_SIMULATOR_ID.
