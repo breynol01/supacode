@@ -225,3 +225,10 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - Lesson: `devicectl device info lockState` tells from the Mac whether the phone is locked. It showed that a session "started while locked" only started after Face ID had unlocked the phone.
 - Fixed in `sync.sh`: started from a worktree that doesn't have `personal`, it merged every fork branch into the branch checked out there and would have pushed it. It now stops with exit 1.
 - QA passed on the iPhone (https://github.com/breynol01/supacode/issues/156). Not tested: the notification after a failed Siri start on a real phone, and the iPad.
+## 2026-12-21: agent presence survives an inherited agent environment (#107)
+
+- Root cause: the app launched by `open` from inside a Claude Code session inherits `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1`, Ghostty passes it to every tab, and a `claude` that sees it skips its OSC 7501 probe. No report means no presence record, so no badge and no Claude inspector.
+- `AgentEnvironmentScrub` unsets the leaked variables first thing in `SupacodeApp.init()`. Ghostty's `env =` can override a key but can't unset one.
+- The liveness sweep seeds an idle, pid-bearing Claude record for a live `claude` (found by `SUPACODE_SURFACE_ID`) on a surface with no Claude record. A root `clear` idles a pid-bearing record instead of removing it; otherwise the sweep would seed it straight back and log a session end and start each time.
+- Agent-run relaunches use `env -i HOME="$HOME" USER="$USER" open -a supacode` (FORK.md).
+
