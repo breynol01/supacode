@@ -42,6 +42,7 @@ extension WidgetClient: DependencyKey {
       let changed = (try? store.write(host, to: .host)) ?? false
       guard changed else { return }
       store.remove(.summary)
+      store.remove(.projects)  // Fork (remote voice): they belonged to the other Mac.
       WidgetCenter.shared.reloadTimelines(ofKind: WidgetLoader.kind)
     }
   )

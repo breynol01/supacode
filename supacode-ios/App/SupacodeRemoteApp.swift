@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     MetricKitCollector.shared.start()
     // UI tests swap in fake dependencies; must run before the store reads any.
     UITestMode.prepareIfNeeded()
+    SiriRehearsal.applyLaunchArguments()  // Fork (remote voice)
     store = Store(initialState: RemoteAppFeature.State()) {
       RemoteAppFeature()
     }

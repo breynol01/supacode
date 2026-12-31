@@ -180,6 +180,7 @@ struct RemoteAppFeature {
   @Dependency(\.diagnosticsShipper) var diagnosticsShipper
   @Dependency(\.shareInboxClient) var shareInboxClient
   @Dependency(\.widgetClient) var widgetClient  // Fork (remote widget)
+  @Dependency(\.voiceSessionClient) var voiceSessionClient  // Fork (remote voice)
   @Dependency(\.continuousClock) var clock
   @Dependency(\.uuid) var uuid
   @Dependency(\.date.now) var now
@@ -293,7 +294,8 @@ struct RemoteAppFeature {
           resolved, registerPushIfNeeded(state), shipDiagnosticsIfNeeded(&state),
           .send(.promptAction(.awaitingSurfacesChanged(awaiting))),
           .run { [shareInboxClient] _ in await shareInboxClient.saveTargets(targets) },
-          .run { [widgetClient] _ in await widgetClient.save(WidgetSummary(snapshot: snapshot)) }
+          .run { [widgetClient] _ in await widgetClient.save(WidgetSummary(snapshot: snapshot)) },
+          .run { [voiceSessionClient] _ in await voiceSessionClient.saveProjects(RemoteProject.projects(in: snapshot)) }
         )
 
       case .snapshotResponse(.failure(let error)):
@@ -613,9 +615,7 @@ struct RemoteAppFeature {
   }
 
   /// A command that starts Claude Code opens as chat, not a terminal.
-  static func runsClaude(_ command: String) -> Bool {
-    command.trimmingCharacters(in: .whitespaces).hasPrefix("claude")
-  }
+  static func runsClaude(_ command: String) -> Bool { SessionLauncher.runsClaude(command) }
 
   /// Fork (quick worktree): `repo worktree-new --random` (never the Mac's
   /// branch-name prompt), then the start command typed into its first tab.
@@ -623,19 +623,11 @@ struct RemoteAppFeature {
   /// than a new tab) runs it after the setup script with no empty shell beside it.
   private func quickCreateWorktree(in repository: RemoteRepository, _ state: State) -> Effect<Action> {
     let host = state.host
-    let create = host.commands.newWorktree(
-      .init(repositoryID: repository.id, branch: nil, base: nil, fetch: true, pin: false, random: true))
-    let start = state.quickWorktreeStartCommand.trimmingCharacters(in: .whitespacesAndNewlines)
-    return .run { [remoteClient, activityRecorder] send in
+    let launcher = SessionLauncher(run: remoteClient.run)
+    let request = SessionLauncher.Request(repositoryID: repository.id, startCommand: state.quickWorktreeStartCommand)
+    return .run { [activityRecorder] send in
       let started = ContinuousClock.now
-      let result = await Result {
-        let output = try await remoteClient.run(create, host)
-        let worktreeID = NewWorktreeFeature.snapshotWorktreeID(fromOutput: output)
-        if !start.isEmpty {
-          _ = try await remoteClient.run(host.commands.sendToFocusedTab(worktreeID: worktreeID, text: start), host)
-        }
-        return worktreeID
-      }
+      let result = await Result { try await launcher.launch(request, on: host) }
       // Fork (activity log): how long "+" took, start command included.
       switch result {
       case .success:

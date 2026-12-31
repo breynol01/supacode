@@ -207,6 +207,13 @@ test-ios-live-attach: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # UI test: an attach
 	$(SELECT_DEVELOPER_DIR); \
 	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_ATTACH_TAB="$(LIVE_ATTACH_TAB)" TEST_RUNNER_SUPACODE_LIVE_INBOX="$(HOME)/.supacode/remote-inbox" TEST_RUNNER_SUPACODE_LIVE_WORKTREE="$(LIVE_WORKTREE)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests/testAttachedImageReachesTheMacAsAReadablePath $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
 
+# Fork (remote voice): scripted Siri requests on a real, unlocked iPhone (iOS
+# 27.3+). The app rehearses with made-up projects, so no session starts.
+test-ios-siri: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Speak scripted requests to Siri on the iPhone and report what it did
+	@test -n "$(IOS_DEVICE_ID)" || { echo "No iPhone found; pass IOS_DEVICE_ID=<udid>"; exit 1; }
+	$(SELECT_DEVELOPER_DIR); \
+	TEST_RUNNER_SUPACODE_SIRI=1 bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "id=$(IOS_DEVICE_ID)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/SiriDeviceTests $(XCODEBUILD_FLAGS) 2>&1'
+
 # Notification tap routing without APNs: local pushes via simctl while the
 # fake-Mac UI test waits for the banner. Needs IOS_SIMULATOR_ID.
 IOS_BUNDLE_ID ?= com.example.supacode-remote
