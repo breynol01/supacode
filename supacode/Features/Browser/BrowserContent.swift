@@ -30,10 +30,12 @@ final class BrowserContent: TabContent {
 
   var renderer: NSView? { webView }
 
+  /// The live page for `BrowserQueryHandler`; nil until the session starts.
+  var automationWebView: WKWebView? { webView }
+
   func startSession(at geometry: ContentGeometry) {
     guard webView == nil else { return }
-    let configuration = WKWebViewConfiguration()
-    configuration.websiteDataStore = .default()
+    let configuration = Self.makeConfiguration()
     let toolbar = browserToolbar
     let proxy = BrowserScriptMessageProxy { [weak toolbar] message in
       guard let toolbar, let kind = BrowserWebAuthnProbe.parse(message.body) else { return }
@@ -50,6 +52,13 @@ final class BrowserContent: TabContent {
     if let url = state.url {
       view.load(URLRequest(url: url))
     }
+  }
+
+  static func makeConfiguration() -> WKWebViewConfiguration {
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .default()
+    configuration.applicationNameForUserAgent = BrowserUserAgent.applicationName
+    return configuration
   }
 
   func hibernate() {
