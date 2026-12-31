@@ -184,6 +184,11 @@ final class FakeMacUITests: XCTestCase {
     app.staticTexts["working-y"].tap()
     let stop = app.buttons["pill-stop"]
     XCTAssertTrue(stop.waitForExistence(timeout: 10), "no Stop while busy")
+    // The long status line sits beside Stop, never under it (#95).
+    let status = app.descendants(matching: .any)["working-indicator"]
+    XCTAssertTrue(status.waitForExistence(timeout: 5), "no status line while busy")
+    XCTAssertTrue(status.label.contains("Reticulating"), "status line is \(status.label)")
+    XCTAssertFalse(status.frame.intersects(stop.frame), "status \(status.frame) overlaps Stop \(stop.frame)")
     stop.tap()
     XCTAssertTrue(waitForNonExistence(stop, timeout: 10), "Stop didn't interrupt")
 
