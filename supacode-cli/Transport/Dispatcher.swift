@@ -31,6 +31,13 @@ nonisolated enum Dispatcher {
       return existing[0]
     }
     if existing.count > 1 {
+      // Fork (remote companion): the phone's SSH shell has no
+      // `SUPACODE_SOCKET_PATH`, so with a dev build also running, answer from
+      // the app this CLI is bundled in (#84).
+      let ownBundle = SocketDiscovery.ownedByOwnBundle(existing)
+      if ownBundle.count == 1 {
+        return ownBundle[0]
+      }
       throw SocketClient.Error.responseError(
         "Multiple Supacode instances found. Run inside a Supacode terminal or specify SUPACODE_SOCKET_PATH.\n"
           + existing.joined(separator: "\n")

@@ -142,32 +142,85 @@ nonisolated enum DiagnosticsStore {
 
   // MARK: Session marker.
 
+  /// What `session-running` holds. It exists only while the app is active.
+  struct SessionMarker: Codable, Equatable {
+    var build: String
+    var started: String
+    /// Nil for a marker an older build wrote as plain text.
+    var fingerprint: String?
+
+    var summary: String { "\(build), started \(started)" }
+
+    static func decode(_ data: Data) -> SessionMarker {
+      (try? JSONDecoder().decode(SessionMarker.self, from: data))
+        ?? SessionMarker(build: String(decoding: data, as: UTF8.self), started: "?", fingerprint: nil)
+    }
+  }
+
+  enum SessionEnd: Equatable {
+    case clean
+    /// A new install replaced the running app (Xcode, `make install-ios-device`, an update).
+    case reinstall
+    case unclean
+  }
+
+  /// How the previous session ended. The marker is written when the app
+  /// becomes active and removed on background, so one left behind means the
+  /// app died while active. A plain-text marker has no fingerprint: only the
+  /// install that brought this build can find one, so it reads as a reinstall.
+  static func previousSessionEnd(previousMarker: SessionMarker?, currentFingerprint: String) -> SessionEnd {
+    guard let previousMarker else { return .clean }
+    return previousMarker.fingerprint == currentFingerprint ? .unclean : .reinstall
+  }
+
+  /// Changes with every install: the bundle path and the executable's date.
+  static var installFingerprint: String {
+    let url = Bundle.main.executableURL
+    let modified = (try? url?.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+    return "\(url?.path ?? "?")|\(modified?.timeIntervalSince1970 ?? 0)"
+  }
+
+  /// The simulator's reports carry this so the Mac's digest can leave them out.
+  static var uncleanExitReportPrefix: String {
+    #if targetEnvironment(simulator)
+      return "unclean-exit-simulator"
+    #else
+      return "unclean-exit"
+    #endif
+  }
+
   /// Call first at launch. Logs and saves a report when the previous session
-  /// ended in the foreground without reaching the background.
+  /// ended while active without reaching the background.
   static func startSession() {
-    let manager = FileManager.default
-    if let previous = try? String(contentsOf: runningMarkerURL, encoding: .utf8) {
+    let previous = (try? Data(contentsOf: runningMarkerURL)).map(SessionMarker.decode)
+    // A launch that never becomes active (prewarm, push, background refresh) must not inherit it.
+    markBackground()
+    let end = previousSessionEnd(previousMarker: previous, currentFingerprint: installFingerprint)
+    if let previous, end == .unclean {
       let report = """
         The previous session ended while the app was in the foreground, without going to the background first. \
         That is a crash, a watchdog kill or a force quit.
-        Previous session: \(previous)
+        Previous session: \(previous.summary)
         This launch: \(buildDescription), iOS \(UIDeviceInfo.systemVersion)
 
         Breadcrumbs up to the end of that session:
         \(String(decoding: breadcrumbs(maxBytes: 32 * 1024), as: UTF8.self))
         """
-      savePending(Data(report.utf8), name: timestampedName("unclean-exit", extension: "txt"))
-      event("unclean_exit", outcome: .failed, message: "previous session: \(previous)")
+      savePending(Data(report.utf8), name: timestampedName(uncleanExitReportPrefix, extension: "txt"))
+      event("unclean_exit", outcome: .failed, message: "previous session: \(previous.summary)")
     }
     event("app_launched", attributes: ["build": buildDescription, "os": UIDeviceInfo.systemVersion])
     log("launch", "\(buildDescription) on \(UIDeviceInfo.model) iOS \(UIDeviceInfo.systemVersion)")
-    try? manager.createDirectory(at: directory, withIntermediateDirectories: true)
-    markForeground()
+    if end == .reinstall { log("launch", "previous session ended by reinstall") }
   }
 
+  /// Call when the app becomes active, never at launch.
   static func markForeground() {
-    let stamp = "\(buildDescription), started \(Date().formatted(.iso8601))"
-    try? Data(stamp.utf8).write(to: runningMarkerURL, options: .atomic)
+    let marker = SessionMarker(
+      build: buildDescription, started: Date().formatted(.iso8601), fingerprint: installFingerprint)
+    guard let data = try? JSONEncoder().encode(marker) else { return }
+    try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    try? data.write(to: runningMarkerURL, options: .atomic)
   }
 
   static func markBackground() {

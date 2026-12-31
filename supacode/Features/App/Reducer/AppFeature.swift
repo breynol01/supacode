@@ -3883,9 +3883,10 @@ struct AppFeature {
     analyticsClient.capture(event.rawValue, nil)
   }
 
-  /// Captures only alerts raised by the current socket command. A pre-existing
-  /// alert is restored on success so repeated identical failures cannot be
-  /// mistaken for successful acknowledgements.
+  /// Captures only alerts raised by the current socket command, so repeated
+  /// identical failures cannot be mistaken for successful acknowledgements. The
+  /// failure goes back to the CLI caller; the pre-existing alert is always
+  /// restored so a command the user didn't issue never pops a modal.
   private func isolateSocketCommandAlert(
     responseFD: Int32?,
     state: inout State,
@@ -3896,9 +3897,7 @@ struct AppFeature {
     state.alert = nil
     let effect = operation(&state)
     let error = state.alert.map(extractAlertMessage)
-    if error == nil {
-      state.alert = previousAlert
-    }
+    state.alert = previousAlert
     return (effect, error)
   }
 

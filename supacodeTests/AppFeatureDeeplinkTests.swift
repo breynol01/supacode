@@ -2631,6 +2631,109 @@ struct AppFeatureDeeplinkTests {
     #expect(sent.value.isEmpty)
   }
 
+  @Test(.dependencies) func socketTabRenameMissingTabAnswersErrorWithoutAlert() async {
+    let worktree = makeWorktree()
+    let store = TestStore(
+      initialState: AppFeature.State(
+        repositories: makeRepositoriesState(worktree: worktree),
+        settings: SettingsFeature.State(),
+      )
+    ) {
+      AppFeature()
+    } withDependencies: {
+      $0.terminalClient.send = { _ in }
+      $0.terminalClient.tabExists = { _, _ in false }
+    }
+    store.exhaustivity = .off
+
+    let (readFD, writeFD) = makePipe()
+    defer { close(readFD) }
+    await store.send(
+      .deeplink(
+        .worktree(id: worktree.id, action: .tabRename(tabID: UUID(), title: "review")),
+        source: .socket,
+        responseFD: writeFD,
+        timeoutSeconds: 0
+      )
+    )
+    await store.finish()
+
+    let response = readPipeJSON(readFD)
+    #expect(response?["ok"] as? Bool == false)
+    #expect(response?["error"] as? String == "The tab could not be found. It may have been closed.")
+    #expect(store.state.alert == nil)
+  }
+
+  @Test(.dependencies) func socketTabRenameMissingTabKeepsExistingAlert() async {
+    let worktree = makeWorktree()
+    let store = TestStore(
+      initialState: AppFeature.State(
+        repositories: makeRepositoriesState(worktree: worktree),
+        settings: SettingsFeature.State(),
+      )
+    ) {
+      AppFeature()
+    } withDependencies: {
+      $0.terminalClient.send = { _ in }
+      $0.terminalClient.tabExists = { _, _ in false }
+    }
+    store.exhaustivity = .off
+
+    // A URL-scheme deeplink has no caller to answer, so it still alerts.
+    await store.send(.deeplink(.worktree(id: "/tmp/gone/", action: .select)))
+    await store.finish()
+    let existingAlert = store.state.alert
+    #expect(existingAlert != nil)
+
+    let (readFD, writeFD) = makePipe()
+    defer { close(readFD) }
+    await store.send(
+      .deeplink(
+        .worktree(id: worktree.id, action: .tabRename(tabID: UUID(), title: "review")),
+        source: .socket,
+        responseFD: writeFD,
+        timeoutSeconds: 0
+      )
+    )
+    await store.finish()
+
+    #expect(readPipeJSON(readFD)?["ok"] as? Bool == false)
+    #expect(store.state.alert == existingAlert)
+  }
+
+  @Test(.dependencies) func socketPaneFocusMissingPaneAnswersErrorWithoutAlert() async {
+    let worktree = makeWorktree()
+    let store = TestStore(
+      initialState: AppFeature.State(
+        repositories: makeRepositoriesState(worktree: worktree),
+        settings: SettingsFeature.State(),
+      )
+    ) {
+      AppFeature()
+    } withDependencies: {
+      $0.terminalClient.send = { _ in }
+      $0.terminalClient.paneExists = { _, _ in false }
+    }
+    store.exhaustivity = .off
+
+    let (readFD, writeFD) = makePipe()
+    defer { close(readFD) }
+    await store.send(
+      .deeplink(
+        .worktree(id: worktree.id, action: .paneFocus(token: UUID())),
+        source: .socket,
+        responseFD: writeFD,
+        timeoutSeconds: 0
+      )
+    )
+    await store.finish()
+
+    let response = readPipeJSON(readFD)
+    #expect(response?["ok"] as? Bool == false)
+    #expect(response?["error"] as? String == "The pane could not be found. It may have been closed.")
+    #expect(store.state.alert == nil)
+  }
+
   @Test(.dependencies) func tabRenameLockedTitleShowsAlertAndSendsNothing() async {
     let worktree = makeWorktree()
     let sent = LockIsolated<[TerminalClient.Command]>([])

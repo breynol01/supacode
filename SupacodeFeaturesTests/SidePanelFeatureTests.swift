@@ -157,4 +157,37 @@ struct SidePanelFeatureTests {
     #expect(SidePanel.HumanTask.isTickable("h12"))
     #expect(!SidePanel.HumanTask.isTickable("h1; rm"))
   }
+
+  // MARK: Pause and resume (#150).
+
+  @Test func aPausedPanelRunsNothingUntilItIsResumed() async {
+    let clock = TestClock()
+    let commands = LockIsolated(0)
+    let store = TestStore(initialState: SidePanelFeature.State(source: .claude(surfaceID: Self.claudeTab))) {
+      SidePanelFeature()
+    } withDependencies: {
+      $0.continuousClock = clock
+      $0.sidePanelClient.run = { _ in
+        commands.withValue { $0 += 1 }
+        return ""
+      }
+    }
+    store.exhaustivity = .off(showSkippedAssertions: false)
+
+    let polling = await store.send(.task)
+    await store.receive(\.response.success)
+    #expect(commands.value == 1)
+
+    await store.send(.pause) { $0.isPaused = true }
+    await clock.advance(by: .seconds(60))
+    await store.send(.poll)
+    await store.send(.task)
+    #expect(commands.value == 1)
+
+    await store.send(.resume) { $0.isPaused = false }
+    await clock.advance(by: SidePanelFeature.pollInterval)
+    await store.receive(\.response.success)
+    #expect(commands.value == 2)
+    await polling.cancel()
+  }
 }

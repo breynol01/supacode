@@ -17,11 +17,17 @@ nonisolated struct StallDetector: Equatable, Sendable {
     /// The outstanding ping has waited past the threshold. `capture` is
     /// whether a `sample` may be taken (rate-limited).
     case stallStarted(waited: Duration, capture: Bool)
+    /// A stall that started without a sample is still going past
+    /// `longStallThreshold`: take one now, whatever the rate limit says.
+    case longStallCapture(waited: Duration)
     case recovered(duration: Duration)
   }
 
   var threshold: Duration = .seconds(5)
   var captureInterval: Duration = .seconds(10 * 60)
+  var longStallThreshold: Duration = .seconds(10)
+  /// Whether the stall in progress already has a sample.
+  private var stallCaptured = false
   private(set) var outstandingSince: Instant?
   private(set) var stallStartedAt: Instant?
   private(set) var lastCaptureAt: Instant?
@@ -35,10 +41,16 @@ nonisolated struct StallDetector: Equatable, Sendable {
       return [.sendPing]
     }
     let waited = outstandingSince.duration(to: now)
-    guard stallStartedAt == nil, waited > threshold else { return [] }
+    guard stallStartedAt == nil else {
+      guard !stallCaptured, waited > longStallThreshold else { return [] }
+      stallCaptured = true
+      return [.longStallCapture(waited: waited)]
+    }
+    guard waited > threshold else { return [] }
     stallStartedAt = outstandingSince
     let capture = lastCaptureAt.map { $0.duration(to: now) >= captureInterval } ?? true
     if capture { lastCaptureAt = now }
+    stallCaptured = capture
     return [.stallStarted(waited: waited, capture: capture)]
   }
 
@@ -93,7 +105,8 @@ nonisolated struct BuildStamp: Equatable, Sendable {
 /// Fork (remote hardening): a background thread that pings the main queue
 /// every second. A ping unanswered for 5 s logs `main_thread_stall` and takes
 /// one `sample` of the process into `~/Library/Logs/Supacode/hangs/` (at most
-/// one per 10 min); the answer logs `main_thread_stall_recovered` (#99). Every
+/// one per 10 min, plus one for any unsampled stall that passes 10 s, logged
+/// as `main_thread_stall_sampled`, #114); the answer logs `main_thread_stall_recovered` (#99). Every
 /// 15 min it logs a `heartbeat`, and once per launch `app_build_stale` when
 /// the app on disk is newer than this process (#105).
 ///
@@ -182,6 +195,11 @@ nonisolated final class MainThreadWatchdog: Sendable {
       ]
       if let folder { properties["capture"] = folder.path(percentEncoded: false) }
       ActivityLog.capture("main_thread_stall", properties)
+    case .longStallCapture(let waited):
+      guard let folder = captureSample() else { return }
+      ActivityLog.capture(
+        "main_thread_stall_sampled",
+        ["waited_ms": Self.milliseconds(waited), "capture": folder.path(percentEncoded: false)])
     case .recovered(let duration):
       ActivityLog.capture("main_thread_stall_recovered", ["duration_ms": Self.milliseconds(duration)])
     }

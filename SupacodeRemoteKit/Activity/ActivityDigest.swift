@@ -29,6 +29,10 @@ public struct ActivityDigest: Equatable, Sendable {
       for kind in ["unclean-exit", "crash", "hang"] where name.hasPrefix(kind) { return kind }
       return "diagnostic"
     }
+
+    /// Written by a simulator install (`DiagnosticsStore.uncleanExitReportPrefix`);
+    /// Xcode kills those to relaunch, so they stay out of the digest.
+    public var isSimulator: Bool { name.contains("-simulator-") }
   }
 
   /// Warnings, errors and failed outcomes that read the same once ids, numbers
@@ -63,6 +67,8 @@ public struct ActivityDigest: Equatable, Sendable {
     public var source: String
     public var count: Int
     public var start: Date
+    /// The short surface ID the repeats share, when the event carries one.
+    public var surface: String?
   }
 
   /// Fork (remote hardening): a main-thread stall the Mac watchdog saw (#99).
@@ -120,10 +126,16 @@ public struct ActivityDigest: Equatable, Sendable {
   public static let heartbeatGap: TimeInterval = 30 * 60
   public static let heartbeatEvent = "heartbeat"
 
+  /// Set to "true" on a timed event whose duration includes time the app spent
+  /// suspended, so it stays out of the latency percentiles (#116).
+  public static let spannedBackgroundAttribute = "spanned_background"
+
   /// Events that repeat by design, so they never count as a storm.
   public static let stormExempt: Set<String> = [
     ActivityEvent.logEvent, "app_launched", "connect", heartbeatEvent, "cli_query_slow", "cli_query_abandoned",
-    "remote_snapshot_served_stale",
+    "remote_snapshot_served_stale", "cli_step_slow",
+    // A multi-question prompt records one per question, then one for Submit.
+    "choice_answered",
   ]
 
   // MARK: Building.
@@ -139,7 +151,7 @@ public struct ActivityDigest: Equatable, Sendable {
     for event in inWindow { counts[event.event, default: 0] += 1 }
     eventCounts = counts
     sources = Array(Set(inWindow.map(\.source))).sorted()
-    self.reports = reports.filter { window.contains($0.modified) }.sorted { $0.modified < $1.modified }
+    self.reports = reports.filter { window.contains($0.modified) && !$0.isSimulator }.sorted { $0.modified < $1.modified }
     problems = Self.findProblems(inWindow: inWindow, before: before)
     slow = Self.findSlow(inWindow: inWindow, before: before)
     storms = Self.findStorms(inWindow)
@@ -173,6 +185,11 @@ public struct ActivityDigest: Equatable, Sendable {
       case "main_thread_stall":
         let start = event.attributes["started_at"].flatMap { try? Date($0, strategy: .iso8601) } ?? event.timestamp
         result.append(Stall(start: start, durationMs: nil, capture: event.attributes["capture"]))
+      case "main_thread_stall_sampled":
+        // A long stall sampled late, past the rate limit (#114).
+        if let index = result.lastIndex(where: { $0.durationMs == nil }), result[index].capture == nil {
+          result[index].capture = event.attributes["capture"]
+        }
       case "main_thread_stall_recovered":
         if let index = result.lastIndex(where: { $0.durationMs == nil }) {
           result[index].durationMs = event.durationMs
@@ -211,15 +228,54 @@ public struct ActivityDigest: Equatable, Sendable {
     return detail.isEmpty ? head : "\(head) \(detail)"
   }
 
-  /// Masks UUIDs, long hex, paths, quoted text and numbers.
+  /// Masks pointers, `NSError` `UserInfo` blocks, UUIDs, long hex, paths, quoted text and numbers.
+  /// An error's `Code=` survives, so the signature keys on the error kind.
   public static func mask(_ text: String) -> String {
     var masked = text
+    masked.replace(/0x[0-9A-Fa-f]+/, with: "<ptr>")
+    masked = collapseUserInfo(masked)
     masked.replace(/[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}/, with: "<id>")
-    masked.replace(/(~|\/)[^\s'":,)]+/, with: "<path>")
+    masked = maskPaths(masked)
     masked.replace(/"[^"]*"/, with: "\"…\"")
     masked.replace(/'[^']*'/, with: "'…'")
     masked.replace(/\b[0-9a-f]{7,}\b/, with: "<hex>")
-    masked.replace(/\d+(\.\d+)?/, with: "<n>")
+    masked.replace(/(Code=-?)?\d+(\.\d+)?/) { match in match.output.1 == nil ? "<n>" : String(match.output.0) }
+    return masked
+  }
+
+  /// Replaces each `UserInfo={…}` with `<userinfo>`. Braces nest, and a block cut off by the
+  /// message cap has no closing brace, so it runs to the end.
+  private static func collapseUserInfo(_ text: String) -> String {
+    var result = ""
+    var rest = text[...]
+    while let open = rest.firstRange(of: "UserInfo={") {
+      result += rest[..<open.lowerBound]
+      result += "<userinfo>"
+      var depth = 0
+      var end = rest.endIndex
+      for index in rest[open.lowerBound...].indices {
+        if rest[index] == "{" {
+          depth += 1
+        } else if rest[index] == "}" {
+          depth -= 1
+          if depth == 0 {
+            end = rest.index(after: index)
+            break
+          }
+        }
+      }
+      rest = rest[end...]
+    }
+    result += rest
+    return result
+  }
+
+  /// Masks paths only. A folder name may hold spaces, so a path that starts a word and ends in `/:`,
+  /// or in `/.` at the end of a sentence, is taken whole (#137); a space before `/` or `~` starts the next path instead.
+  static func maskPaths(_ text: String) -> String {
+    var masked = text
+    masked.replace(/(^|\s)(?:~|\/)(?:[^\s'":,)]|[ ](?![\/~]))*\/(:|\.(?=\s|$))/) { "\($0.1)<path>\($0.2)" }
+    masked.replace(/(~|\/)[^\s'":,)]+/, with: "<path>")
     return masked
   }
 
@@ -278,7 +334,9 @@ public struct ActivityDigest: Equatable, Sendable {
     func durations(_ events: [ActivityEvent]) -> [String: [Int]] {
       var result: [String: [Int]] = [:]
       for event in events {
-        guard let duration = event.durationMs, event.outcome != .failed else { continue }
+        guard let duration = event.durationMs, event.outcome != .failed,
+          event.attributes[spannedBackgroundAttribute] != "true"
+        else { continue }
         result[event.event, default: []].append(duration)
       }
       return result.mapValues { $0.sorted() }
@@ -299,10 +357,12 @@ public struct ActivityDigest: Equatable, Sendable {
     return result.sorted { $0.p95Ms > $1.p95Ms }
   }
 
+  /// Events that name a `surface` group per surface: repeats on one tab are
+  /// friction, the same action across several tabs is normal use.
   private static func findStorms(_ events: [ActivityEvent]) -> [Storm] {
     var bySource: [String: [ActivityEvent]] = [:]
     for event in events where !stormExempt.contains(event.event) {
-      bySource["\(event.source)|\(event.event)", default: []].append(event)
+      bySource["\(event.source)|\(event.event)|\(event.attributes["surface"] ?? "")", default: []].append(event)
     }
     var result: [Storm] = []
     for group in bySource.values {
@@ -319,7 +379,10 @@ public struct ActivityDigest: Equatable, Sendable {
             end += 1
           }
           let first = group[start]
-          result.append(Storm(event: first.event, source: first.source, count: end - start + 1, start: first.timestamp))
+          result.append(
+            Storm(
+              event: first.event, source: first.source, count: end - start + 1, start: first.timestamp,
+              surface: first.attributes["surface"]))
           index = end + 1
           start = index
           continue
@@ -412,9 +475,10 @@ public struct ActivityDigest: Equatable, Sendable {
       lines.append("")
       lines.append("## Repeated quickly (friction?)")
       for storm in storms {
+        let surface = storm.surface.map { " (surface \($0))" } ?? ""
         lines.append(
           "- \(storm.event) ×\(storm.count) within \(Int(Self.stormInterval)) s on \(storm.source)"
-            + " at \(storm.start.formatted(time))")
+            + " at \(storm.start.formatted(time))\(surface)")
       }
     }
 

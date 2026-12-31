@@ -29,7 +29,7 @@ struct VoiceSessionFeatureTests {
       $0.voiceSessionClient.saveDraft = { [draft] in draft.setValue($0) }
       $0.activityRecorder = ActivityRecorder { _ in }
       $0.dismiss = DismissEffect {}
-      $0.remoteClient.run = { [commands] command, _ in
+      $0.remoteClient.runInBackground = { [commands] command, _ in
         commands.withValue { $0.append(command) }
         if failing { throw RemoteConnectionError.authenticationRejected }
         if command.contains("'upload'") { return "/inbox/prompt.txt" }

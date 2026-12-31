@@ -30,6 +30,9 @@ public struct SidePanelFeature {
     public var hasLoaded = false
     /// "Your move" items being ticked or dropped right now.
     public var updatingHumans: Set<SidePanel.HumanTask.ID> = []
+    /// The host can't reach the Mac right now (the phone left the foreground):
+    /// polls are skipped until `resume`.
+    public var isPaused = false
 
     public init(source: Source, title: String = "") {
       self.source = source
@@ -54,6 +57,9 @@ public struct SidePanelFeature {
   public enum Action {
     case task
     case poll
+    /// The host says when polling can't work; the panel never reads why.
+    case pause
+    case resume
     case response(Result<SidePanel?, any Error>)
     /// Tap or click: marks a "Your move" item done, as `/done <id>` would.
     case humanTapped(SidePanel.HumanTask.ID)
@@ -99,7 +105,17 @@ public struct SidePanelFeature {
         }
         .cancellable(id: CancelID.polling, cancelInFlight: true)
 
+      case .pause:
+        state.isPaused = true
+        // The timer stays with the view's `.task`; its ticks are skipped.
+        return .cancel(id: CancelID.poll)
+
+      case .resume:
+        state.isPaused = false
+        return .none
+
       case .poll:
+        guard !state.isPaused else { return .none }
         let commands = client.commands()
         let (command, emptyMeansNone) =
           switch state.source {

@@ -63,7 +63,10 @@ final class TerminalSession {
     task = Task.detached { [weak self] in
       var endMessage: String?
       do {
-        let client = try await RemoteConnection.shared.client(for: config)
+        // Started only by the page appearing, the scene turning active or the
+        // Reconnect button, and that scene-phase callback can run before the
+        // root's clears the suspension (#150).
+        let client = try await RemoteConnection.shared.client(for: config, dialsWhileSuspended: true)
         let request = SSHChannelRequestEvent.PseudoTerminalRequest(
           wantReply: true,
           term: "xterm-256color",

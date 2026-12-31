@@ -57,6 +57,9 @@ struct RemoteAppFeature {
     var pollTicksToSkip = 0
     /// A snapshot is out: a poll tick never stacks a second one on it.
     var snapshotInFlight = false
+    /// A snapshot the app cut off itself by leaving the foreground is not an
+    /// outage (#144).
+    var isSceneActive = true
     /// When diagnostics last went to the Mac from a failed poll (#104).
     var failureDiagnosticsShippedAt: Date?
     /// Fork (remote upload): what the Share Extension saved, until the chat
@@ -117,7 +120,9 @@ struct RemoteAppFeature {
   }
 
   enum PendingOpen: Equatable, Sendable {
-    case surface(worktreeID: String?, surfaceID: String)
+    /// `fromPush`: a notification tap asked for it, so the activity log notes
+    /// whether the tab opened.
+    case surface(worktreeID: String?, surfaceID: String, fromPush: Bool = false)
     case tab(worktreeID: String, tabID: String)
     /// Fork (quick worktree): a just-created worktree's first tab.
     case firstTab(worktreeID: String)
@@ -239,19 +244,36 @@ struct RemoteAppFeature {
       case .scenePhaseChanged(let isActive):
         guard isActive else {
           // iOS suspends sockets in the background; stop polling and drop the
-          // connection so the next foreground reconnects cleanly.
+          // connection so the next foreground reconnects cleanly. An open chat
+          // or panel stops first, and nothing may redial until the app is back:
+          // their next poll used to reopen the connection just closed (#150).
+          // A cancelled snapshot may never answer, and a poll tick waits on
+          // `snapshotInFlight` (#144).
+          state.isSceneActive = false
+          state.snapshotInFlight = false
+          remoteClient.setDialsSuspended(true)
           return .merge(
             .cancel(id: CancelID.polling),
-            .run { [remoteClient, voiceSessionClient] _ in
-              // Fork (remote voice): a session being started closes it when done.
-              guard !voiceSessionClient.isStarting() else { return }
-              await remoteClient.disconnect()
-            }
+            .cancel(id: CancelID.snapshot),
+            .concatenate(
+              sendToLivePage(state, chat: .pause, sidePanel: .pause),
+              .run { [remoteClient, voiceSessionClient] _ in
+                // Fork (remote voice): a session being started closes it when done.
+                guard !voiceSessionClient.isStarting() else { return }
+                await remoteClient.disconnect()
+              }
+            )
           )
         }
+        remoteClient.setDialsSuspended(false)
+        guard !state.isSceneActive else { return .none }
+        state.isSceneActive = true
         state.diagnosticsShipped = false
         state.pollTicksToSkip = 0
-        return state.host.isComplete ? .merge(startPolling(&state), checkSharedItems()) : .none
+        return .merge(
+          state.host.isComplete ? .merge(startPolling(&state), checkSharedItems()) : .none,
+          sendToLivePage(state, chat: .resume, sidePanel: .resume)
+        )
 
       case .refresh:
         guard state.host.isComplete else { return .none }
@@ -308,9 +330,19 @@ struct RemoteAppFeature {
 
       case .snapshotResponse(.failure(let error)):
         state.snapshotInFlight = false
+        guard state.isSceneActive else { return .none }
         let failure = RemoteFailure(error)
+        let isFirstOfLaunch = state.snapshot == nil && state.consecutiveSnapshotFailures == 0
         state.consecutiveSnapshotFailures += 1
         state.pollTicksToSkip = Self.backoffTicks(afterFailures: state.consecutiveSnapshotFailures)
+        if failure == .channelFailed, isFirstOfLaunch {
+          // The first exec on a fresh session can lose its channel (#115): ask
+          // again now, once. A second failure backs off like any other.
+          DiagnosticsStore.log(
+            "app", "first snapshot failed (\(failure.kind)), retrying now: \(String(reflecting: error))",
+            level: .warning)
+          return .send(.refresh)
+        }
         if state.lastFailure != failure {
           // `String(reflecting:)`: NIOSSH's errors are structs whose
           // `localizedDescription` is only "NIOSSHError error 1".
@@ -469,10 +501,12 @@ struct RemoteAppFeature {
         return .none
 
       case .pushTapped(let payload):
-        activityRecorder("push_tapped", attributes: ["kind": payload.surfaceID == nil ? "worktree" : "tab"])
+        var tapAttributes = ["kind": payload.surfaceID == nil ? "worktree" : "tab"]
+        if let surfaceID = payload.surfaceID { tapAttributes["surface"] = ActivityEvent.shortID(surfaceID) }
+        activityRecorder("push_tapped", attributes: tapAttributes)
         if let worktreeID = payload.worktreeID { state.selectedWorktreeID = worktreeID }
         guard let surfaceID = payload.surfaceID else { return .send(.refresh) }
-        state.pendingOpen = .surface(worktreeID: payload.worktreeID, surfaceID: surfaceID)
+        state.pendingOpen = .surface(worktreeID: payload.worktreeID, surfaceID: surfaceID, fromPush: true)
         state.pendingOpenMisses = 0
         // A tap from the lock screen arrives before the first snapshot: it
         // resolves (or expires) as fresh snapshots come in.
@@ -498,8 +532,8 @@ struct RemoteAppFeature {
         }
 
       case .pendingOpenExpired:
-        guard state.pendingOpen != nil else { return .none }
-        activityRecorder("open_tab", outcome: .failed, message: Self.tabClosedMessage)
+        guard let pending = state.pendingOpen else { return .none }
+        recordFailedOpen(pending)
         state.pendingOpen = nil
         state.pendingOpenAsChat = false
         state.banner = Self.tabClosedMessage
@@ -561,6 +595,17 @@ struct RemoteAppFeature {
       }
     }
     .cancellable(id: CancelID.polling, cancelInFlight: true)
+  }
+
+  /// The pager's live page: the only chat or panel talking to the Mac.
+  private func sendToLivePage(
+    _ state: State, chat: ClaudeChatFeature.Action, sidePanel: SidePanelFeature.Action
+  ) -> Effect<Action> {
+    switch state.pager?.live {
+    case .chat?: .send(.pager(.presented(.live(.presented(.chat(chat))))))
+    case .sidePanel?: .send(.pager(.presented(.live(.presented(.sidePanel(sidePanel))))))
+    case nil: .none
+    }
   }
 
   private func checkSharedItems() -> Effect<Action> {
@@ -683,9 +728,17 @@ struct RemoteAppFeature {
     guard case .surface = pending else { return .none }
     state.pendingOpenMisses += 1
     guard state.pendingOpenMisses >= 2 else { return .none }
+    recordFailedOpen(pending)
     state.pendingOpen = nil
     state.banner = Self.tabClosedMessage
     return .cancel(id: CancelID.pendingOpen)
+  }
+
+  /// Fork (activity log): a pending open that never found its tab.
+  private func recordFailedOpen(_ pending: PendingOpen) {
+    var attributes: [String: String] = [:]
+    if case .surface(_, let surfaceID, _) = pending { attributes["surface"] = ActivityEvent.shortID(surfaceID) }
+    activityRecorder("open_tab", outcome: .failed, message: Self.tabClosedMessage, attributes: attributes)
   }
 
   /// Opens the pending tab if the current snapshot has it.
@@ -695,7 +748,7 @@ struct RemoteAppFeature {
     let worktrees = snapshot.repositories.flatMap(\.worktrees)
     let match: (RemoteWorktree, RemoteTab)? =
       switch pending {
-      case .surface(_, let surfaceID):
+      case .surface(_, let surfaceID, _):
         worktrees.lazy.compactMap { worktree in
           worktree.tabs.first { $0.surfaceID.caseInsensitiveCompare(surfaceID) == .orderedSame }
             .map { (worktree, $0) }
@@ -710,6 +763,10 @@ struct RemoteAppFeature {
         }
       }
     guard let (worktree, tab) = match else { return false }
+    // Fork (activity log): the tap's tab opened; a tap without this led nowhere.
+    if case .surface(_, let surfaceID, true) = pending {
+      activityRecorder("open_tab", outcome: .ok, attributes: ["surface": ActivityEvent.shortID(surfaceID)])
+    }
     state.pendingOpen = nil
     state.pendingOpenMisses = 0
     state.selectedWorktreeID = worktree.id

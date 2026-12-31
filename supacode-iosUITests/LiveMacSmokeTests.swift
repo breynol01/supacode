@@ -39,7 +39,12 @@ final class LiveMacSmokeTests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'new-worktree-'")).firstMatch
       }
     XCTAssertTrue(newWorktree.waitForExistence(timeout: 30), "never connected to the Mac")
-    newWorktree.tap()
+    // A tap on "+" quick-creates a randomly named worktree; press and hold
+    // offers the sheet that takes a branch name.
+    newWorktree.press(forDuration: 1.0)
+    let options = app.buttons["new-worktree-options"]
+    XCTAssertTrue(options.waitForExistence(timeout: 5), "press and hold never offered the sheet")
+    options.tap()
     let branchField = app.textFields["Branch name (blank for a random name)"]
     XCTAssertTrue(branchField.waitForExistence(timeout: 5))
     branchField.tap()

@@ -1,4 +1,5 @@
 import Foundation
+import SupacodeSettingsShared
 import Testing
 
 @testable import supacode
@@ -18,6 +19,31 @@ struct GitClientSupacodeLockTests {
     let metadata = GitClient.parseSupacodeLockMetadata(from: reason)
     #expect(metadata?.owner == GitClient.supacodeLockOwner)
     #expect(metadata?.createdAt != nil)
+  }
+
+  @Test func reconcileStopsQuietlyWhenCancelled() async throws {
+    let fixture = try await GitWorktreeFixture()
+    defer { fixture.cleanup() }
+    try await fixture.addLinkedWorktree(named: "feature-cancelled")
+    let lockFile = fixture.adminDirectory(for: "feature-cancelled").appending(path: "locked")
+    let store = ShellCallStore()
+    let cancelledShell = ShellClient(
+      run: { _, arguments, _ in
+        await store.record(arguments)
+        throw CancellationError()
+      },
+      runLoginImpl: { _, arguments, _, _ in
+        await store.record(arguments)
+        throw CancellationError()
+      }
+    )
+
+    await GitClient(shell: cancelledShell).reconcileSupacodeLocks(for: fixture.workURL)
+
+    // Cancelled while enumerating: no backfill and no follow-up prune.
+    #expect(!FileManager.default.fileExists(atPath: lockFile.path(percentEncoded: false)))
+    let calls = await store.calls
+    #expect(calls.count == 1)
   }
 
   @Test func reconcilePreservesSupacodeLockWhenWorktreeMissing() async throws {

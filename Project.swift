@@ -575,6 +575,7 @@ let project = Project(
         "supacode-ios/Connection/HostKeyStore.swift",
         "supacode-ios/Connection/PushEnvironment.swift",
         "supacode-ios/Connection/RemoteConnection.swift",
+        "supacode-ios/Connection/RemoteFailure.swift",
         "supacode-ios/Connection/SSHIdentity.swift",
         "supacode-ios/Connection/SingleFlight.swift",
       ],
