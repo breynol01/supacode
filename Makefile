@@ -47,7 +47,7 @@ TEST_RESULT_BUNDLE := build/supacode-tests.xcresult
 SELECT_DEVELOPER_DIR = DEVELOPER_DIR="$$(./scripts/select-developer-dir.sh)"; export DEVELOPER_DIR
 
 .DEFAULT_GOAL := help
-.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream testflight install-ios-device test-ios-live-human test-ios-live-review test-ios-live-attach test-ios-widget
+.PHONY: doctor preflight build-ghostty-xcframework build-zmx generate-project generate-project-sources inspect-dependencies warm-cache build-app run-app install-dev-build archive export-archive format lint check test bump-version bump-and-release log-stream testflight install-ios-device test-ios-live-human test-ios-live-review test-ios-live-attach test-ios-widget test-ios-siri test-ios-live-voice
 
 ifdef CI
 TUIST_INSTALL_FLAGS := --force-resolved-versions
@@ -157,7 +157,7 @@ testflight: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Check and upload Supacode Re
 
 test-ios-ui: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Run Supacode Remote's UI tests against a fake Mac
 	$(SELECT_DEVELOPER_DIR); \
-	bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/FakeMacUITests -only-testing:supacodeIOSUITests/FakeMacLegacyUITests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+	bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/FakeMacUITests -only-testing:supacodeIOSUITests/FakeMacLegacyUITests -only-testing:supacodeIOSUITests/VoiceSessionUITests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
 
 test-ios-live: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # End-to-end UI smoke test against this Mac over SSH (creates/archives a worktree)
 	$(SELECT_DEVELOPER_DIR); \
@@ -206,6 +206,20 @@ test-ios-live-attach: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # UI test: an attach
 	@test -n "$(LIVE_ATTACH_TAB)" -a -n "$(LIVE_WORKTREE)" || { echo "set LIVE_ATTACH_TAB=<title> LIVE_WORKTREE=<name>"; exit 1; }
 	$(SELECT_DEVELOPER_DIR); \
 	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_ATTACH_TAB="$(LIVE_ATTACH_TAB)" TEST_RUNNER_SUPACODE_LIVE_INBOX="$(HOME)/.supacode/remote-inbox" TEST_RUNNER_SUPACODE_LIVE_WORKTREE="$(LIVE_WORKTREE)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveMacSmokeTests/testAttachedImageReachesTheMacAsAReadablePath $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+
+# Fork (remote voice): LIVE_SPEECH must name a project. Leaves the worktree it makes.
+test-ios-live-voice: export LIVE_SPEECH := $(LIVE_SPEECH)
+test-ios-live-voice: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Start a real Claude session on this Mac from scripted words
+	@test -n "$(LIVE_SPEECH)" || { echo "Pass LIVE_SPEECH='In the <project> project, …'"; exit 1; }
+	$(SELECT_DEVELOPER_DIR); \
+	TEST_RUNNER_SUPACODE_LIVE=1 TEST_RUNNER_SUPACODE_LIVE_SPEECH64="$$(printf %s "$$LIVE_SPEECH" | base64)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "$(IOS_UI_DESTINATION)" -derivedDataPath "$(DERIVED_DATA_PATH)" -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/LiveVoiceSessionTests $(XCODEBUILD_FLAGS) 2>&1 | { mise exec -- xcbeautify --disable-logging || cat; }'
+
+# Fork (remote voice): scripted Siri requests on a real, unlocked iPhone (iOS
+# 27.3+). The app rehearses with made-up projects, so no session starts.
+test-ios-siri: $(TUIST_DEVELOPMENT_GENERATION_STAMP) # Speak scripted requests to Siri on the iPhone and report what it did
+	@test -n "$(IOS_DEVICE_ID)" || { echo "No iPhone found; pass IOS_DEVICE_ID=<udid>"; exit 1; }
+	$(SELECT_DEVELOPER_DIR); \
+	TEST_RUNNER_SUPACODE_SIRI=1 TEST_RUNNER_SUPACODE_SIRI_ONLY="$(SIRI_ONLY)" TEST_RUNNER_SUPACODE_SIRI_REPEAT="$(or $(SIRI_REPEAT),1)" bash -o pipefail -c 'xcodebuild test -workspace "$(PROJECT_WORKSPACE)" -scheme supacode-ios-ui -destination "id=$(IOS_DEVICE_ID)" -derivedDataPath "$(DERIVED_DATA_PATH)" -allowProvisioningUpdates -skipMacroValidation -skipPackagePluginValidation -parallel-testing-enabled NO -only-testing:supacodeIOSUITests/SiriDeviceTests $(XCODEBUILD_FLAGS) 2>&1'
 
 # Notification tap routing without APNs: local pushes via simctl while the
 # fake-Mac UI test waits for the banner. Needs IOS_SIMULATOR_ID.

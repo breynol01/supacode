@@ -69,7 +69,8 @@ extension AttachmentClient {
     if let suggestedName, !suggestedName.isEmpty {
       // A drop's suggested name often lacks the extension its temporary file has.
       let ext = url.pathExtension
-      name = (suggestedName as NSString).pathExtension.isEmpty && !ext.isEmpty ? "\(suggestedName).\(ext)" : suggestedName
+      name =
+        (suggestedName as NSString).pathExtension.isEmpty && !ext.isEmpty ? "\(suggestedName).\(ext)" : suggestedName
     }
     let size = (try? manager.attributesOfItem(atPath: url.path(percentEncoded: false))[.size] as? Int) ?? 0
     guard size <= RemoteUpload.maxBytes else { throw tooLarge(name, bytes: size) }
@@ -159,9 +160,19 @@ extension AttachmentClient {
     progress: @Sendable (Double) async -> Void,
     sendChunk: (_ offset: Int, _ total: Int, _ base64: String) async throws -> String
   ) async throws -> String {
-    let data = try Data(contentsOf: attachment.url, options: .mappedIfSafe)
+    try await uploadChunks(
+      Data(contentsOf: attachment.url, options: .mappedIfSafe), name: attachment.name, progress: progress,
+      sendChunk: sendChunk)
+  }
+
+  static func uploadChunks(
+    _ data: Data,
+    name: String,
+    progress: @Sendable (Double) async -> Void = { _ in },
+    sendChunk: (_ offset: Int, _ total: Int, _ base64: String) async throws -> String
+  ) async throws -> String {
     let total = data.count
-    guard total <= RemoteUpload.maxBytes else { throw tooLarge(attachment.name, bytes: total) }
+    guard total <= RemoteUpload.maxBytes else { throw tooLarge(name, bytes: total) }
     var offset = 0
     var output = ""
     repeat {
@@ -174,7 +185,7 @@ extension AttachmentClient {
     } while offset < total
     let path = output.trimmingCharacters(in: .whitespacesAndNewlines)
     guard path.hasPrefix("/") else {
-      throw AttachmentError.message("The Mac didn't confirm \(attachment.name). Update Supacode on the Mac.")
+      throw AttachmentError.message("The Mac didn't confirm \(name). Update Supacode on the Mac.")
     }
     return path
   }
