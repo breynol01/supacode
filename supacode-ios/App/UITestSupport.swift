@@ -265,7 +265,9 @@ enum UITestMode {
         // Echo what was sent into the tab title so the UI test can see it.
         let text = value("-i") ?? ""
         mutateWorktree(value("-w")) { worktree in
-          guard let index = worktree.tabs.firstIndex(where: { $0.id == value("-t") }) else { return }
+          // No `-t` means the focused tab, as the CLI resolves it: the first here.
+          let index = value("-t").map { tabID in worktree.tabs.firstIndex { $0.id == tabID } } ?? worktree.tabs.indices.first
+          guard let index else { return }
           worktree.tabs[index].title = "sent: \(text)"
         }
         return ""
