@@ -64,6 +64,20 @@ public struct RepositoryMatcher: Sendable {
     return closeSpelling(compact) ?? sharedWord(words)
   }
 
+  /// The one project with exactly this name.
+  public func wholeName(_ spoken: String) -> RemoteProject? {
+    let compact = Self.nameWords(spoken).joined()
+    let exact = projects.filter { Self.compact($0.name) == compact }
+    return exact.count == 1 ? exact[0] : nil
+  }
+
+  /// The other projects someone might mean by this one's name: "acme-website"
+  /// for "acme".
+  public func lookalikes(of project: RemoteProject) -> [RemoteProject] {
+    let words = Self.words(project.name)
+    return projects.filter { $0.id != project.id && Self.contains(Self.words($0.name), words) }
+  }
+
   /// The closest projects to offer when nothing matched.
   public func suggestions(for spoken: String, limit: Int = 5) -> [RemoteProject] {
     let compact = Self.nameWords(spoken).joined()
