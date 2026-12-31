@@ -5391,7 +5391,7 @@ struct RepositoriesFeature {
     return false
   }
 
-  private func refreshRepositoryPullRequests(
+  private func refreshRepositoryPullRequests(  // swiftlint:disable:this function_parameter_count
     repositoryID: Repository.ID,
     repositoryRootURL: URL,
     repositoryHost: RemoteHost?,

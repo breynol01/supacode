@@ -176,7 +176,8 @@ struct ActivityDigestTests {
   private static func refreshFailure(
     repositoryID: String, stderr: String, loginShell: String = posixLoginShell
   ) -> ActivityEvent {
-    let query = "query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { "
+    let query =
+      "query($owner: String!, $repo: String!) { repository(owner: $owner, name: $repo) { "
       + String(repeating: "pullRequests(first: 5) { nodes { number title } } ", count: 20) + "} }"
     let command =
       "\(loginShell) -- /opt/homebrew/bin/gh api graphql --hostname github.com "
@@ -226,9 +227,8 @@ struct ActivityDigestTests {
       event.message
         == "Pull request refresh failed for /Users/me/app/: commandFailed: Command failed: gh api graphql; stderr: "
         + String(repeating: "e", count: 200))
-    #expect(
-      ActivityDigest.signature(of: event)
-        == ActivityDigest.signature(of: Self.refreshFailure(repositoryID: "/Users/me/app/", stderr: String(repeating: "e", count: 300))))
+    let direct = Self.refreshFailure(repositoryID: "/Users/me/app/", stderr: String(repeating: "e", count: 300))
+    #expect(ActivityDigest.signature(of: event) == ActivityDigest.signature(of: direct))
   }
 
   @Test func spacedPathMaskStartsAtAWordAndStopsAtTheNextPath() {

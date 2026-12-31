@@ -1201,9 +1201,10 @@ struct GitClient {
           arguments: ["-C", path, "--no-optional-locks", "diff", "HEAD", "--shortstat"],
           isExpectedFailure: { GitFailureCause(output: $0.stderr) == .unbornHead }
         )
-      } catch GitClientError.commandFailed(_, let message)
-        where GitFailureCause(output: message) == .unbornHead
-      {
+      } catch let error as GitClientError {
+        guard case .commandFailed(_, let message) = error, GitFailureCause(output: message) == .unbornHead else {
+          throw error
+        }
         // No commit yet: everything staged is an addition against the empty tree.
         diff = try await runGit(
           operation: .lineChanges,

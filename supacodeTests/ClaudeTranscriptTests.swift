@@ -210,13 +210,13 @@ struct ClaudeTranscriptTests {
   }
 
   @Test func highlightsEachLanguageFamilysOwnKeywords() {
-    for (code, language, keywords) in [
-      ("object A { fun f() { val x = y } }", "kotlin", ["object", "fun", "val"]),
-      ("use std::io;\nmod a;\nloop {}", "rust", ["use", "mod", "loop"]),
-      ("type T int\nfor i := range xs { go f(i) }", "go", ["type", "for", "range", "go"]),
-      ("FROM node AS build\nRUN npm run build\nCOPY . /app", "dockerfile", ["FROM", "AS", "RUN", "COPY"]),
-      ("let type = range", "swift", ["let"]),
-    ] as [(String, String, [String])] {
+    for (language, (code, keywords)) in [
+      "kotlin": ("object A { fun f() { val x = y } }", ["object", "fun", "val"]),
+      "rust": ("use std::io;\nmod a;\nloop {}", ["use", "mod", "loop"]),
+      "go": ("type T int\nfor i := range xs { go f(i) }", ["type", "for", "range", "go"]),
+      "dockerfile": ("FROM node AS build\nRUN npm run build\nCOPY . /app", ["FROM", "AS", "RUN", "COPY"]),
+      "swift": ("let type = range", ["let"]),
+    ] as [String: (String, [String])] {
       let found = ChatCodeHighlighter.tokens(code, language: language).filter { $0.kind == .keyword }.map(\.text)
       #expect(found == keywords)
     }
