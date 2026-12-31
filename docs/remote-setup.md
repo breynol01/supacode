@@ -104,7 +104,7 @@ Hold an empty spot on the Home Screen → Edit → Add Widget → Supacode Remot
 ### Start a session by voice
 Say what to work on, and it becomes the first message of a new Claude Code session: a new worktree in the project you name, in plan mode.
 
-- **Siri (iOS 27.3 and later, a preview of Siri AI):** "In Supacode, start a session in Billing. Let's fix the retry…" Siri answers "Started in billing-api" without opening the app. It asks which project when several fit. The phone must be unlocked, and the request must name the app unless the app is already open.
+- **Siri (iOS 27.3 and later, a preview of Siri AI):** "In Supacode, start a session in Billing. Let's fix the retry…" Siri answers "Started in billing-api" without opening the app. It asks which project when several fit. The phone must be unlocked, and the request must name the app unless the app is already open. Siri AI must be on (**Settings → Siri → Upgrade to Siri AI (Beta)**).
 - **Voice screen, for long messages:** tap the microphone in the list, say "Talk to Supacode" to Siri, or put the **Talk to Claude** shortcut on the Action button. It opens listening and keeps going through pauses until you tap Stop or Send. Speech is transcribed on the device.
 - **Which project:** it comes from your words. Send stays off until one is clear; tap a suggestion or **Start in** to choose.
 - **If it doesn't start:** your words stay on the phone. After Siri, a notification opens the voice screen with them.
