@@ -84,6 +84,17 @@ public enum APNsRequestBuilder {
     return try JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
   }
 
+  /// Fork (remote widget): tells WidgetKit to reload the widget. It carries no
+  /// data; the widget fetches its own.
+  public static func widgetHeaders(credentials: Credentials, jwt: String) -> [String: String] {
+    headers(credentials: credentials, jwt: jwt).merging([
+      "apns-topic": "\(credentials.topic).push-type.widgets",
+      "apns-push-type": "widgets",
+    ]) { $1 }
+  }
+
+  public static let widgetBody = Data(#"{"aps":{"content-changed":true}}"#.utf8)
+
   static func base64URL(_ data: Data) -> String {
     data.base64EncodedString()
       .replacingOccurrences(of: "+", with: "-")

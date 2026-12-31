@@ -191,13 +191,19 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
     line(["worktree", "focus", "-w", worktreeID])
   }
 
-  public func registerDevice(token: String, environment: RemotePushEnvironment, name: String) -> String {
-    line([
-      "remote", "register-device",
-      "--token", token,
-      "--environment", environment.rawValue,
-      "--name", name,
-    ] + Self.bounded)
+  public func registerDevice(
+    token: String, environment: RemotePushEnvironment, name: String, target: RemotePushTarget = .alert
+  ) -> String {
+    line(
+      [
+        "remote", "register-device",
+        "--token", token,
+        "--environment", environment.rawValue,
+        "--name", name,
+      ]
+        // Only when needed: a Mac before revision 5 doesn't know the option.
+        + (target == .alert ? [] : ["--kind", target.rawValue])
+        + Self.bounded)
   }
 
   public func pushTest() -> String {
