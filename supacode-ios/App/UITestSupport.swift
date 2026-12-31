@@ -608,7 +608,9 @@ enum UITestMode {
       RemoteClient(
         snapshot: { _ in await mac.snapshot() },
         run: { command, _ in try await mac.run(command) },
-        disconnect: {}
+        disconnect: {},
+        runInBackground: { command, _ in try await mac.run(command) },
+        snapshotInBackground: { _ in await mac.snapshot() }
       )
     }
   }

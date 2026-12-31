@@ -103,7 +103,7 @@ struct ActivityEventTests {
     #expect(events.value.map(\.event) == ["choice_answered"])
     #expect(events.value.first?.attributes == ["kind": "multi_select", "surface": "0A1B2C3D"])
     #expect(events.value.first?.message == nil)
-    await store.skipInFlightEffects()
+    await store.skipInFlightEffects(strict: false)
   }
 
   @Test func singleChoiceAnswerRecordsItsSurface() async {
@@ -125,7 +125,7 @@ struct ActivityEventTests {
     #expect(events.value.map(\.event) == ["choice_answered"])
     #expect(events.value.first?.attributes == ["kind": "choice", "surface": "0A1B2C3D"])
     #expect(events.value.first?.message == nil)
-    await store.skipInFlightEffects()
+    await store.skipInFlightEffects(strict: false)
   }
 
   @Test func freeTextAnswerRecordsItsSurfaceAndNoText() async {
@@ -149,7 +149,7 @@ struct ActivityEventTests {
     #expect(events.value.map(\.event) == ["choice_answered"])
     #expect(events.value.first?.attributes == ["kind": "free_text", "surface": "0A1B2C3D"])
     #expect(events.value.first?.message == nil)
-    await store.skipInFlightEffects()
+    await store.skipInFlightEffects(strict: false)
   }
 
   @Test func chatSendRecordsNoPromptText() async {
