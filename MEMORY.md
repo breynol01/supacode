@@ -209,3 +209,9 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - Lesson: a widget UI test run doesn't update a widget that is already installed. Run `xcrun simctl install` first, or the test exercises the old build.
 - Lesson: an iOS-only change can land with `sync.sh --no-install`, so the Mac app needs no relaunch.
 - QA passed on the iPhone for tap-through, ↻, "Your turn" and the large size (https://github.com/breynol01/supacode/issues/56). Not tested: extra-large on a device, the tinted style with real sessions, iPad, and the exact delay from a Mac change to the widget.
+
+## 2026-12-30: a reader's tour of the fork
+- `TOUR.md` (on `fork/tooling`) introduces the fork to someone who has never seen it: what's different, how the branches fit together, and what it takes to run. `FORK.md` stays the maintenance runbook. Update the tour when a headline feature lands or goes away.
+- Links in the tour point at `fork/*` branches, so renaming or dropping a branch breaks them.
+- Lesson: the `pre-push` hook checks commits only. Issue, PR and comment text is just as public and nothing scans it; a repro link in an issue carried a private name. Use a generic URL (`https://<site>.example/...`) in repro steps.
+- Lesson: editing an issue leaves the old text in its public edit history. Refile a clean copy, repoint any PR that closes the old one, then delete the old issue.
