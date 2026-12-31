@@ -208,7 +208,10 @@ if [ -n "$previous_base" ]; then
 fi
 
 log "regenerating personal"
-git checkout -q -B personal "$target"
+# git refuses while another worktree holds personal (a sync started from a
+# feature worktree). Going on would merge every branch into whatever is checked
+# out here, and the push below would force it to origin (2026-12-30).
+git checkout -q -B personal "$target" || { log "can't switch to personal; run the sync from the checkout that has it (FORK_REPO=<path>)"; exit 1; }
 # A merge that fails without starting (no MERGE_HEAD, nothing unmerged) is a
 # transient git error, such as "fatal: stash failed" or a lock held by the
 # running app, not an overlap. Say what git said and retry it once (#94).

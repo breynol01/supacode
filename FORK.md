@@ -143,7 +143,7 @@ Since 2026-12-05 these branches form one chain, each containing the one before i
 
 ## Syncing to a new upstream release
 - Automatic: a launchd agent (`com.breynol01.supacode-fork-check`, Mondays 09:00) runs `.fork/check.sh`. When a new `v*` tag exists, it starts headless Claude with the `supacode-fork-sync` skill and posts a macOS notification with the result. The log is at `~/Library/Logs/supacode-fork-sync.log`.
-- Manual: `bash .fork/sync.sh` (`--target <ref>`, `--rebuild`, `--no-install`, `--no-push`). From a branch without `.fork/`: `git show fork/tooling:.fork/sync.sh > /tmp/fork-sync.sh && FORK_REPO=$PWD bash /tmp/fork-sync.sh`.
+- Manual: `bash .fork/sync.sh` (`--target <ref>`, `--rebuild`, `--no-install`, `--no-push`). From a branch without `.fork/`: `git show fork/tooling:.fork/sync.sh > /tmp/fork-sync.sh && FORK_REPO=$PWD bash /tmp/fork-sync.sh`. Run it from the checkout that has `personal`; from any other worktree it stops with exit 1.
 - Exit codes:
   - 0: synced and installed, or already up to date.
   - 2: rebase conflict (the rebase is left paused), or a `fork/*` merge into `personal` with unresolved conflicts (the files are listed and the merge is aborted). A conflict that rerere resolves completely is committed and the sync continues, in both the rebase and the `personal` merge.
