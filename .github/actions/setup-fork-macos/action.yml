@@ -55,7 +55,7 @@ runs:
       if: steps.ghostty_cache.outputs.cache-hit != 'true'
       shell: bash
       run: |
-        # Zig fetches packages from codeberg.org, which drops connections.
+        "$GITHUB_ACTION_PATH/seed-arocc.sh" || echo "::warning::could not seed arocc from GitHub; using codeberg.org"
         for try in 1 2 3 4 5; do
           make build-ghostty-xcframework && break
           [ "$try" -lt 5 ] || exit 1
