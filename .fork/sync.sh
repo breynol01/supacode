@@ -27,7 +27,7 @@ while [ $# -gt 0 ]; do
 done
 
 log() { echo "[fork-sync] $*"; }
-logfile() { echo "/tmp/fork-sync-$(basename "$FORK_REPO")-$1.log"; }
+logfile() { echo "${FORK_SYNC_LOG_DIR:-/tmp}/fork-sync-$(basename "$FORK_REPO")-$1.log"; }
 
 # Sign with the local Apple Development identity when present. An ad-hoc
 # signature changes on every rebuild, so macOS forgets privacy grants (the
@@ -292,12 +292,16 @@ prepare_build_checkout > "$(logfile checkout)" 2>&1 || { log "build checkout fai
 # a test host launched from under it hangs on the Documents prompt ("test
 # runner hung before establishing connection").
 derived_data="${FORK_SYNC_DERIVED_DATA:-$HOME/Library/Caches/supacode-fork-sync/DerivedData}"
-for step in build-app lint test; do
+# land.sh adds the iOS steps here when a landing touches Supacode Remote.
+# shellcheck disable=SC2086  # a list by design
+for step in build-app lint test ${FORK_SYNC_EXTRA_STEPS:-}; do
   # A project generated for one step leaves `make test` hanging ("test runner
   # hung before establishing connection"); regenerate before each step.
   rm -f "$build_dir/.build/.tuist-generated-stamps/development"
   log "make $step"
-  (cd "$build_dir" && make "$step" DERIVED_DATA_PATH="$derived_data") > "$(logfile "$step")" 2>&1 \
+  # Simulator builds sign themselves; the Mac app's manual signing breaks them.
+  flags="${XCODEBUILD_FLAGS:-}"; case "$step" in *-ios*) flags="" ;; esac
+  (cd "$build_dir" && XCODEBUILD_FLAGS="$flags" make "$step" DERIVED_DATA_PATH="$derived_data") > "$(logfile "$step")" 2>&1 \
     || { log "make $step failed; see $(logfile "$step")"; exit 3; }
 done
 

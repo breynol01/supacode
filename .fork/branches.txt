@@ -26,3 +26,5 @@ fork/remote-prompt-actions
 fork/remote-hardening
 fork/remote-widget
 fork/remote-voice
+# Harness fixes land here (land.sh); keep it last, so nothing below is restacked.
+fork/harness-fixes
