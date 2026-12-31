@@ -38,8 +38,11 @@ enum UITestMode {
     isUITest && !ProcessInfo.processInfo.arguments.contains(pushArgument)
   }
 
-  /// Fork (remote voice): what the fake microphone hears.
-  static let speechKey = "supacode-uitest-speech"
+  /// Fork (remote voice): what the fake microphone hears, base64-encoded.
+  static var speech: String? {
+    UserDefaults.standard.string(forKey: "supacode-uitest-speech64")
+      .flatMap { Data(base64Encoded: $0) }.map { String(decoding: $0, as: UTF8.self) }
+  }
   /// Fork (remote voice): the fake Mac refuses the prompt's upload.
   static let uploadFailsArgument = "-supacode-uitest-upload-fails"
 
@@ -57,6 +60,10 @@ enum UITestMode {
   /// Installs fake dependencies before anything reads them.
   static func prepareIfNeeded() {
     #if DEBUG
+      if isUITest, !isFake, speech != nil {
+        // The live voice test: a scripted microphone, the real Mac.
+        prepareDependencies { $0.speechClient = .fake }
+      }
       guard isFake else { return }
       let mac = FakeMac(sendsSidebar: !ProcessInfo.processInfo.arguments.contains(fakeLegacyArgument))
       prepareDependencies {
@@ -76,11 +83,11 @@ enum UITestMode {
 }
 
 #if DEBUG
-  /// Fork (remote voice): hears `UITestMode.speechKey`, then waits for Stop.
+  /// Fork (remote voice): hears `UITestMode.speech`, then waits for Stop.
   extension SpeechClient {
     static var fake: SpeechClient {
       let events = LockIsolated<AsyncThrowingStream<Event, any Error>.Continuation?>(nil)
-      let words = UserDefaults.standard.string(forKey: UITestMode.speechKey) ?? ""
+      let words = UITestMode.speech ?? ""
       return SpeechClient(
         listen: { _ in
           AsyncThrowingStream { continuation in

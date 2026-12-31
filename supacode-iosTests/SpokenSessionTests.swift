@@ -131,7 +131,10 @@ struct SpokenSessionTests {
 
   @Test func anUnknownNameAsksTheMacAgain() async throws {
     cache.setValue([Self.project("orchard")])
-    #expect(try await withSession(mac: ["orchard", "lighthouse"]) { await $0.candidates(for: "lighthouse") }.map(\.name) == ["lighthouse"])
+    #expect(
+      try await withSession(mac: ["orchard", "lighthouse"]) { await $0.candidates(for: "lighthouse") }.map(\.name) == [
+        "lighthouse"
+      ])
     #expect(cache.value.count == 2)
   }
 }

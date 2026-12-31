@@ -1,7 +1,7 @@
 import XCTest
 
 /// Fork (remote voice): the voice screen against the in-memory `FakeMac`, with
-/// a fake microphone that hears `-supacode-uitest-speech`.
+/// a fake microphone that hears `-supacode-uitest-speech64`.
 @MainActor
 final class VoiceSessionUITests: XCTestCase {
   private var app: XCUIApplication!
@@ -9,7 +9,8 @@ final class VoiceSessionUITests: XCTestCase {
   private func launch(hearing words: String, _ extra: [String] = []) {
     continueAfterFailure = false
     app = XCUIApplication()
-    app.launchArguments = ["-supacode-uitest-fake", "-supacode-uitest-speech", words] + extra
+    app.launchArguments =
+      ["-supacode-uitest-fake", "-supacode-uitest-speech64", Data(words.utf8).base64EncodedString()] + extra
     app.launch()
     XCTAssertTrue(app.staticTexts["main"].waitForExistence(timeout: 10), "snapshot never loaded")
     app.buttons["voice-session"].tap()
@@ -27,7 +28,7 @@ final class VoiceSessionUITests: XCTestCase {
     let send = app.buttons["voice-send"]
     XCTAssertTrue(send.isEnabled, "a named project should be enough to send")
     send.tap()
-    XCTAssertTrue(send.waitForNonExistence(timeout: 10), "the voice screen stayed open")
+    XCTAssertTrue(app.buttons["voice-microphone"].waitForNonExistence(timeout: 10), "the voice screen stayed open")
     // Only the prompt's path is typed.
     XCTAssertTrue(
       label(containing: "sent: claude --permission-mode plan -- \"$(cat '/fake/inbox/prompt.txt')\"")

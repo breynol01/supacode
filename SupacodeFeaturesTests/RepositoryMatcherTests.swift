@@ -94,7 +94,8 @@ struct RepositoryMatcherTests {
   }
 
   @Test func twoNamesInPassingAsk() {
-    #expect(names(Self.matcher.match(inTranscript: "copy the theme from orchard to lighthouse")) == [
+    #expect(
+      names(Self.matcher.match(inTranscript: "copy the theme from orchard to lighthouse")) == [
         "orchard", "lighthouse",
       ])
   }

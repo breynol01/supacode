@@ -69,7 +69,8 @@ extension AttachmentClient {
     if let suggestedName, !suggestedName.isEmpty {
       // A drop's suggested name often lacks the extension its temporary file has.
       let ext = url.pathExtension
-      name = (suggestedName as NSString).pathExtension.isEmpty && !ext.isEmpty ? "\(suggestedName).\(ext)" : suggestedName
+      name =
+        (suggestedName as NSString).pathExtension.isEmpty && !ext.isEmpty ? "\(suggestedName).\(ext)" : suggestedName
     }
     let size = (try? manager.attributesOfItem(atPath: url.path(percentEncoded: false))[.size] as? Int) ?? 0
     guard size <= RemoteUpload.maxBytes else { throw tooLarge(name, bytes: size) }
