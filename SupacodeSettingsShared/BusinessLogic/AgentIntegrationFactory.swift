@@ -76,8 +76,19 @@ nonisolated enum AgentIntegrationFactory {
   {
     let installer = ClaudeSettingsInstaller(
       configDirectoryURL: configDirectoryURL, fileManager: fileManager)
+    // The status line carries context window usage for the sidebar dial; presence
+    // itself arrives over OSC 7501, so the old hooks stay retired.
+    let statusLine = ClaudeStatusLineInstaller(configDirectoryURL: configDirectoryURL, fileManager: fileManager)
     return Parts(
-      components: [skillsComponent(agent: .claude, configDirectoryURL: configDirectoryURL)],
+      components: [
+        AgentIntegration.Component(
+          kind: .hooks,
+          state: { try statusLine.installState() },
+          install: { try statusLine.install() },
+          uninstall: { try statusLine.uninstall() }
+        ),
+        skillsComponent(agent: .claude, configDirectoryURL: configDirectoryURL),
+      ],
       retired: [retiredHooks(state: { try installer.installState() }, remove: { try installer.uninstallAllHooks() })]
     )
   }
