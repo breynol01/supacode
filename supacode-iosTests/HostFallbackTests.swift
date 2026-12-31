@@ -95,7 +95,7 @@ struct StaggeredDialTests {
     let host: String
   }
 
-  static let hosts = ["mac.example.ts.net", "mac.local"]
+  nonisolated static let hosts = ["mac.example.ts.net", "mac.local"]
 
   /// Runs the race with a scripted dialer and records what it dialed and closed.
   final class Harness: Sendable {

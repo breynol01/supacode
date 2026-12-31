@@ -128,7 +128,7 @@ struct GitEnvironmentProbeTests {
     #expect(result == .developerToolsUnavailable)
   }
 
-  private static let cancelledShell = ShellClient(
+  nonisolated private static let cancelledShell = ShellClient(
     run: { _, _, _ in throw CancellationError() },
     runLoginImpl: { _, _, _, _ in throw CancellationError() }
   )

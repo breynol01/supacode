@@ -23,6 +23,22 @@ enum DiagnosticsStore {
   }
 }
 
+/// Stands in for the app's `ActivityRecorder`, which `RemoteConnection` reports
+/// its dials through: here an event goes to the system log like the rest.
+nonisolated struct ActivityRecorder: Sendable {
+  static let liveValue = ActivityRecorder()
+
+  func callAsFunction(
+    _ name: String,
+    outcome: ActivityEvent.Outcome? = nil,
+    duration: Duration? = nil,
+    message: String? = nil,
+    attributes: [String: String] = [:]
+  ) {
+    DiagnosticsStore.event(name, outcome: outcome, duration: duration, message: message, attributes: attributes)
+  }
+}
+
 extension WidgetFetchRecord {
   /// What this process uses now, as the system's limit counts it, and its most.
   static func megabytes() -> (now: Double, peak: Double) {

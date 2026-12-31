@@ -108,7 +108,7 @@ struct GitClientLineChangesTests {
     #expect(calls.isEmpty)
   }
 
-  private static let unbornHeadStderr =
+  nonisolated private static let unbornHeadStderr =
     "fatal: ambiguous argument 'HEAD': unknown revision or path not in the working tree."
 
   @Test func lineChangesDiffsAgainstEmptyTreeOnUnbornHead() async {

@@ -189,7 +189,7 @@ struct SocketReplyRegistryTests {
     _ = SocketReplyRegistry.finishReports(clientFD: 962, abandoned: false, now: start)
   }
 
-  private static let staleReport = SocketReplyRegistry.Report(
+  nonisolated private static let staleReport = SocketReplyRegistry.Report(
     event: "remote_snapshot_served_stale", properties: ["age_ms": "1200"])
 
   nonisolated private static let busyReport = SocketReplyRegistry.Report(

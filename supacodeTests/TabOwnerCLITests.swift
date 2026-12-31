@@ -15,11 +15,11 @@ struct TabOwnerCLITests {
     let exitCode: Int32
   }
 
-  private static let focusedWorktree = "%2Ftmp%2Frepo%2Ffocused"
-  private static let owningWorktree = "%2Ftmp%2Frepo%2Fowner"
-  private static let tabID = "11111111-1111-1111-1111-111111111111"
-  private static let paneID = "22222222-2222-2222-2222-222222222222"
-  private static let focusedTabID = "33333333-3333-3333-3333-333333333333"
+  nonisolated private static let focusedWorktree = "%2Ftmp%2Frepo%2Ffocused"
+  nonisolated private static let owningWorktree = "%2Ftmp%2Frepo%2Fowner"
+  nonisolated private static let tabID = "11111111-1111-1111-1111-111111111111"
+  nonisolated private static let paneID = "22222222-2222-2222-2222-222222222222"
+  nonisolated private static let focusedTabID = "33333333-3333-3333-3333-333333333333"
 
   @Test(.timeLimit(.minutes(3)))
   func tabWithoutWorktreeTargetsOwningWorktree() async throws {

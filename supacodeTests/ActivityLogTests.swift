@@ -169,7 +169,7 @@ struct ActivityDigestTests {
     #expect(ActivityDigest.signature(of: whole).hasSuffix("Code=260 \"…\" <userinfo>"))
   }
 
-  private static let posixLoginShell =
+  nonisolated private static let posixLoginShell =
     "/bin/zsh -l -c __supacode_login_argv=(\"$@\"); set --; [ -f ~/.zshrc ] && . ~/.zshrc >/dev/null 2>&1; "
     + "exec \"${__supacode_login_argv[@]}\""
 
