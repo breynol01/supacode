@@ -63,7 +63,7 @@ jobs:
   mac:
     needs: changes
     if: needs.changes.outputs.mac == 'true'
-    runs-on: xcode-27
+    runs-on: macos-26
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@v6
@@ -71,6 +71,8 @@ jobs:
           submodules: recursive
           persist-credentials: false
       - uses: ./.github/actions/setup-fork-macos
+        with:
+          xcode: "26.6"
       - run: make lint
       - run: make build-app
       - run: make test
