@@ -19,7 +19,8 @@ if [ -n "$held" ]; then
   notify "$count fix(es) held" "Ask Claude to look at the held supacode harness PRs. Reasons: ~/Library/Logs/supacode-fork-sync.log"
 fi
 
-git fetch -q upstream --tags || { log "fetch failed"; exit 1; }
+# --force: upstream moves its `tip` tag, and a plain fetch then fails.
+git fetch -q --force upstream --tags || { log "fetch failed"; exit 1; }
 latest="$(git tag -l 'v*' --sort=-v:refname | head -1)"
 if git merge-base --is-ancestor "$latest" personal; then
   log "up to date ($latest)"; exit 0
