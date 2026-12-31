@@ -141,6 +141,23 @@ backup="backup/personal-$(date +%Y%m%d)"
 git rev-parse -q --verify "refs/tags/$backup" >/dev/null || git tag "$backup" personal
 log "backup tag: $backup"
 
+# fork/harness-fixes sits on whichever branch is listed before it, and other
+# sessions push that branch without touching this one. Merge it forward, or the
+# next rebase would replay the whole stack instead of the fixes alone.
+below=""
+for b in "${branches[@]}"; do
+  if [ "$b" = fork/harness-fixes ] && git rev-parse -q --verify "refs/remotes/origin/$below" >/dev/null \
+    && ! git merge-base --is-ancestor "refs/remotes/origin/$below" "$b" && ! git merge-base --is-ancestor "$below" "$b"; then
+    if ! tree="$(git merge-tree --write-tree "$b" "refs/remotes/origin/$below" 2>/dev/null)"; then
+      log "CONFLICT merging $below into $b. Merge it by hand, then re-run this script."; exit 2
+    fi
+    merged="$(git commit-tree "$tree" -p "$b" -p "refs/remotes/origin/$below" -m "Merge $below into $b")" \
+      && git update-ref "refs/heads/$b" "$merged" || exit 1
+    log "merged $below forward into $b"
+  fi
+  below="$b"
+done
+
 prev=""
 for b in "${branches[@]}"; do
   # A stacked branch (its parent in the list was an ancestor before this sync)
@@ -152,7 +169,8 @@ for b in "${branches[@]}"; do
   # also works on a re-run after a conflict.
   base="$target"; old_parent=""
   if [ -n "$prev" ] && old_parent="$(git rev-parse -q --verify "refs/remotes/origin/$prev")" \
-    && git merge-base --is-ancestor "$old_parent" "refs/remotes/origin/$b" 2>/dev/null; then
+    && { git merge-base --is-ancestor "$old_parent" "refs/remotes/origin/$b" 2>/dev/null \
+      || { [ "$b" = fork/harness-fixes ] && git merge-base --is-ancestor "$old_parent" "$b"; }; }; then
     base="$prev"
   else
     old_parent=""

@@ -241,5 +241,6 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - 29 harness PRs had parked since 2026-12-17 because landing needed an agent session started by hand. The fixes now live on `fork/harness-fixes`, on top of the stack, and `.fork/land.sh` lands new ones daily (FORK.md, Overnight harness work). This replaces the 2026-12-10 rule that an agent session lands them.
 - None of it had been compiled. Several fixes were written against the same code without knowing of each other; the SSH connection (#115, #116, #141, #150) had to be merged by hand.
 - Two problems only showed up when the fixes met: blocking background dials (#150) would have stopped "start a session with Siri", which runs in the background, and a remembered address (#141) would have kept being dialed after it stopped working.
+- When another session moves the branch below `fork/harness-fixes`, `sync.sh` merges it forward first, so the next upstream sync replays the fixes only (test-sync.sh case 12).
 - Lesson: the harness records its verdict as a comment ("## Code Review: APPROVED"), not as a GitHub review. `reviewDecision` is always empty.
 - Lesson: a worktree create still wastes one reload when it lands during the 30 s background refresh. The replacement is also a full load, so nothing is lost.

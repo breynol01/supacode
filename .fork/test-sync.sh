@@ -180,6 +180,23 @@ check "personal includes fork/b and fork/c" sh -c "git -C '$root/a' merge-base -
 check "recorded resolution applied, no conflict markers" sh -c "[ \"\$(git -C '$root/a' show personal:shared.txt)\" = \"\$(printf 'from b\nfrom c')\" ]"
 check "origin personal matches local personal" sh -c "[ \"\$(git -C '$root/origin.git' rev-parse personal)\" = \"\$(git -C '$root/a' rev-parse personal)\" ]"
 
+echo "12. fork/harness-fixes follows the branch below it, and an upstream sync replays only its own fixes"
+setup
+git -C "$root/a" checkout -q -b fork/harness-fixes fork/a && commit "$root/a" fix.txt fix1
+git -C "$root/a" checkout -q fork/tooling && echo fork/harness-fixes >>"$root/a/.fork/branches.txt" && git -C "$root/a" commit -qam "list fixes"
+git -C "$root/a" push -q origin fork/tooling fork/harness-fixes 2>/dev/null
+git -C "$root/a" checkout -q personal
+pushed="$(b_push fork/a a.txt a2)"
+run_sync --rebuild; code=$?
+check "exit 0" [ "$code" -eq 0 ]
+check "origin fork/harness-fixes contains the new parent commit" origin_has "$pushed" fork/harness-fixes
+pushed="$(b_push fork/a a.txt a3)"
+commit "$root/upstream" up.txt "upstream change" && git -C "$root/upstream" tag v1.1.0
+run_sync; code=$?
+check "upstream sync: exit 0" [ "$code" -eq 0 ]
+check "still stacked" origin_has fork/a fork/harness-fixes
+check "only its own fix sits above fork/a" sh -c "[ \"\$(git -C '$root/origin.git' log --format=%s fork/a..fork/harness-fixes)\" = fix1 ]"
+
 echo
 [ $failures -eq 0 ] && echo "all passed" || echo "$failures failed"
 exit $((failures > 0))
