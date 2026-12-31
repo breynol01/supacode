@@ -1492,4 +1492,65 @@ struct RemoteAppFeatureTests {
     await store.finish()
     #expect(checks.value == 1)
   }
+
+  // MARK: Leaving the foreground (#150).
+
+  @Test func leavingTheForegroundPausesTheLiveChatBeforeDisconnectingAndReturningResumesIt() async {
+    let events = LockIsolated<[String]>([])
+    var state = RemoteAppFeature.State()
+    state.pager = WorktreePagerFeature.State(
+      worktreeID: "%2Frepo%2Ffeature", worktreeName: "feature", pages: [Self.tab], selection: Self.tab.surfaceID,
+      forceChat: true)
+    let store = TestStore(initialState: state) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.continuousClock = TestClock()
+      $0.remoteClient.setDialsSuspended = { suspended in
+        events.withValue { $0.append("suspended \(suspended)") }
+      }
+      $0.remoteClient.disconnect = { events.withValue { $0.append("disconnect") } }
+      $0.remoteClient.stream = { _, _ in
+        events.withValue { $0.append("stream") }
+        return AsyncThrowingStream { _ in }
+      }
+    }
+    store.exhaustivity = .off(showSkippedAssertions: false)
+
+    await store.send(.scenePhaseChanged(isActive: false))
+    await store.receive(\.pager.presented.live.presented.chat.pause)
+    #expect(store.state.pager?.live?.chat?.isPaused == true)
+    await store.receive(\.pager.presented.live.presented.chat.sidePanel.pause)
+    #expect(store.state.pager?.live?.chat?.sidePanel.isPaused == true)
+    await store.finish()
+    #expect(events.value == ["suspended true", "disconnect"])
+
+    await store.send(.scenePhaseChanged(isActive: true))
+    await store.receive(\.pager.presented.live.presented.chat.resume)
+    #expect(store.state.pager?.live?.chat?.isPaused == false)
+    #expect(store.state.pager?.live?.chat?.isStreaming == true)
+    await store.receive(\.pager.presented.live.presented.chat.sidePanel.resume)
+    #expect(Array(events.value.prefix(3)) == ["suspended true", "disconnect", "suspended false"])
+    await store.send(.pager(.dismiss))
+  }
+
+  @Test func leavingTheForegroundPausesTheLivePanelPage() async {
+    var view = Self.tab
+    view.view = .claudeSidebar
+    var state = RemoteAppFeature.State()
+    state.pager = WorktreePagerFeature.State(
+      worktreeID: "%2Frepo%2Ffeature", worktreeName: "feature", pages: [view], selection: view.surfaceID)
+    let store = TestStore(initialState: state) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.continuousClock = TestClock()
+    }
+    store.exhaustivity = .off(showSkippedAssertions: false)
+
+    await store.send(.scenePhaseChanged(isActive: false))
+    await store.receive(\.pager.presented.live.presented.sidePanel.pause)
+    #expect(store.state.pager?.live?.sidePanel?.isPaused == true)
+    await store.send(.scenePhaseChanged(isActive: true))
+    await store.receive(\.pager.presented.live.presented.sidePanel.resume)
+    #expect(store.state.pager?.live?.sidePanel?.isPaused == false)
+  }
 }

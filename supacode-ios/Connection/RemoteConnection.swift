@@ -3,6 +3,7 @@ import Foundation
 @preconcurrency import NIOCore
 @preconcurrency import NIOSSH
 import SupacodeRemoteKit
+import os
 
 enum RemoteConnectionError: LocalizedError, Equatable {
   case notConfigured
@@ -12,6 +13,9 @@ enum RemoteConnectionError: LocalizedError, Equatable {
   /// Fork (remote hardening): the command outlived `RemoteConnection.commandDeadline`;
   /// its channel was closed so sshd hung up the CLI (#102).
   case timedOut(seconds: Int)
+  /// Fork (remote hardening): the app is out of the foreground and closed the
+  /// connection itself; nothing redials until it is back (#150).
+  case dialsSuspended
 
   var errorDescription: String? {
     switch self {
@@ -26,6 +30,8 @@ enum RemoteConnectionError: LocalizedError, Equatable {
       "The Mac runs a newer Supacode (remote protocol \(version)). Update Supacode Remote."
     case .timedOut(let seconds):
       "The Mac didn't finish the command within \(seconds) s."
+    case .dialsSuspended:
+      "Supacode Remote is in the background. It reconnects when you come back."
     }
   }
 }
@@ -42,7 +48,7 @@ actor RemoteConnection {
   /// caller arriving just then reuses it instead of dialing again (#115).
   private let connection = SharedConnection<HostConfig, Connected>()
 
-  private struct Connected: Sendable {
+  struct Connected: Sendable {
     let client: SSHClient
     let host: String
   }
@@ -52,13 +58,41 @@ actor RemoteConnection {
     get async { await connection.current?.host }
   }
 
+  /// Opens the connection; tests replace it to see whether a call got past the dial gate.
+  private let dialer: @Sendable (HostConfig) async throws -> Connected
+
+  init(
+    dialer: @escaping @Sendable (HostConfig) async throws -> Connected = { try await RemoteConnection.connect($0) }
+  ) {
+    self.dialer = dialer
+  }
+
+  /// Fork (remote hardening): set while the app is out of the foreground. A
+  /// poll that outlived the disconnect used to dial again, and iOS suspended
+  /// the app mid-dial or mid-command (#150). A lock, not actor state, so the
+  /// reducer flips it before any effect of the same scene-phase change runs.
+  private let dialsSuspended = OSAllocatedUnfairLock(initialState: false)
+
+  nonisolated func setDialsSuspended(_ suspended: Bool) {
+    dialsSuspended.withLock { $0 = suspended }
+  }
+
   /// Returns a live client for `config`, dialing if needed.
-  func client(for config: HostConfig) async throws -> SSHClient {
+  /// `dialsWhileSuspended`: for callers that can't be a leftover poll.
+  func client(for config: HostConfig, dialsWhileSuspended: Bool = false) async throws -> SSHClient {
     guard config.isComplete else { throw RemoteConnectionError.notConfigured }
+    // A live connection is always fine to use; only a new dial is gated.
+    if let connected = await connection.liveValue(for: config, isLive: { $0.client.isConnected }) {
+      return connected.client
+    }
+    guard dialsWhileSuspended || !dialsSuspended.withLock({ $0 }) else {
+      throw RemoteConnectionError.dialsSuspended
+    }
+    let dialer = dialer
     return try await connection.value(
       for: config, staleAfter: Self.dialStaleAfter(config), isLive: { $0.client.isConnected },
       close: { try? await $0.client.close() },
-      dial: { try await Self.connect(config) }
+      dial: { try await dialer(config) }
     ).client
   }
 
@@ -103,7 +137,7 @@ actor RemoteConnection {
     var record: ActivityRecorder = .liveValue
   }
 
-  private static func connect(_ config: HostConfig) async throws -> Connected {
+  static func connect(_ config: HostConfig) async throws -> Connected {
     let identity = try SSHIdentity.loadOrCreate()
     let dialer = Dialer<SSHClient>(
       dial: { host in
@@ -199,8 +233,10 @@ actor RemoteConnection {
   /// throws with the command's stderr, which carries the CLI's error message.
   /// Fork (remote hardening): past `deadline` the exec channel is closed, so
   /// sshd hangs up the CLI instead of leaving it waiting on the Mac (#102).
-  func run(_ command: String, config: HostConfig, deadline: Duration = commandDeadline) async throws -> Data {
-    let client = try await client(for: config)
+  func run(
+    _ command: String, config: HostConfig, deadline: Duration = commandDeadline, dialsWhileSuspended: Bool = false
+  ) async throws -> Data {
+    let client = try await client(for: config, dialsWhileSuspended: dialsWhileSuspended)
     let work = Task { try await Self.exec(command, on: client) }
     let timer = Task {
       try await Task.sleep(for: deadline)

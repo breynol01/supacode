@@ -40,7 +40,7 @@ struct SpokenSession: Sendable {
   /// Empty when the Mac can't be reached.
   func refreshedProjects() async -> [RemoteProject] {
     @Shared(.hostConfig) var host
-    guard host.isComplete, let snapshot = try? await remoteClient.snapshot(host) else { return [] }
+    guard host.isComplete, let snapshot = try? await remoteClient.snapshotInBackground(host) else { return [] }
     let projects = RemoteProject.projects(in: snapshot)
     await voiceSessionClient.saveProjects(projects)
     return projects
@@ -88,7 +88,8 @@ struct SpokenSession: Sendable {
       @Shared(.hostConfig) var host
       @Shared(.quickWorktreeStartCommand) var startCommand
       guard host.isComplete else { throw Problem.notSetUp }
-      worktreeID = try await SessionLauncher(run: remoteClient.run).launch(
+      // Siri runs this with the app in the background, where dials are suspended (#150).
+      worktreeID = try await SessionLauncher(run: remoteClient.runInBackground).launch(
         .init(repositoryID: projectID, startCommand: startCommand, prompt: prompt), on: host)
     } catch {
       let problem = Self.problem(error, projectName: projectName)

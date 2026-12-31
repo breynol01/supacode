@@ -242,25 +242,36 @@ struct RemoteAppFeature {
       case .scenePhaseChanged(let isActive):
         guard isActive else {
           // iOS suspends sockets in the background; stop polling and drop the
-          // connection so the next foreground reconnects cleanly. A cancelled
-          // snapshot may never answer, and a poll tick waits on this flag.
+          // connection so the next foreground reconnects cleanly. An open chat
+          // or panel stops first, and nothing may redial until the app is back:
+          // their next poll used to reopen the connection just closed (#150).
+          // A cancelled snapshot may never answer, and a poll tick waits on
+          // `snapshotInFlight` (#144).
           state.isSceneActive = false
           state.snapshotInFlight = false
+          remoteClient.setDialsSuspended(true)
           return .merge(
             .cancel(id: CancelID.polling),
             .cancel(id: CancelID.snapshot),
-            .run { [remoteClient, voiceSessionClient] _ in
-              // Fork (remote voice): a session being started closes it when done.
-              guard !voiceSessionClient.isStarting() else { return }
-              await remoteClient.disconnect()
-            }
+            .concatenate(
+              sendToLivePage(state, chat: .pause, sidePanel: .pause),
+              .run { [remoteClient, voiceSessionClient] _ in
+                // Fork (remote voice): a session being started closes it when done.
+                guard !voiceSessionClient.isStarting() else { return }
+                await remoteClient.disconnect()
+              }
+            )
           )
         }
+        remoteClient.setDialsSuspended(false)
         guard !state.isSceneActive else { return .none }
         state.isSceneActive = true
         state.diagnosticsShipped = false
         state.pollTicksToSkip = 0
-        return state.host.isComplete ? .merge(startPolling(&state), checkSharedItems()) : .none
+        return .merge(
+          state.host.isComplete ? .merge(startPolling(&state), checkSharedItems()) : .none,
+          sendToLivePage(state, chat: .resume, sidePanel: .resume)
+        )
 
       case .refresh:
         guard state.host.isComplete else { return .none }
@@ -580,6 +591,17 @@ struct RemoteAppFeature {
       }
     }
     .cancellable(id: CancelID.polling, cancelInFlight: true)
+  }
+
+  /// The pager's live page: the only chat or panel talking to the Mac.
+  private func sendToLivePage(
+    _ state: State, chat: ClaudeChatFeature.Action, sidePanel: SidePanelFeature.Action
+  ) -> Effect<Action> {
+    switch state.pager?.live {
+    case .chat?: .send(.pager(.presented(.live(.presented(.chat(chat))))))
+    case .sidePanel?: .send(.pager(.presented(.live(.presented(.sidePanel(sidePanel))))))
+    case nil: .none
+    }
   }
 
   private func checkSharedItems() -> Effect<Action> {
