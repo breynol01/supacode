@@ -25,3 +25,4 @@ fork/activity-log
 fork/remote-prompt-actions
 fork/remote-hardening
 fork/remote-widget
+fork/remote-voice
