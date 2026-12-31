@@ -43,7 +43,13 @@ if [ -e "$OFF" ]; then log "off: $OFF exists"; exit 0; fi
 if [ $dry -eq 0 ]; then
   lock="$(cd "$REPO" && cd "$(git rev-parse --git-common-dir)" && pwd)/fork-sync.lock" || exit 1
   if ! mkdir "$lock" 2>/dev/null; then
-    holder="$(cat "$lock/pid" 2>/dev/null)"
+    # Under launchd macOS lets git read ~/Documents but not cat, so a live lock
+    # can look empty. Only a lock that names a dead process is stale.
+    if ! holder="$(cat "$lock/pid" 2>/dev/null)" && [ -e "$lock/pid" ]; then
+      log "can't read who holds $lock; skipping this run"
+      notify "Landing skipped" "Another sync holds the lock, or a crashed one left it behind."
+      exit 1
+    fi
     if [ -n "$holder" ] && kill -0 "$holder" 2>/dev/null; then log "a sync is running (pid $holder); skipping this run"; exit 1; fi
     log "taking over a stale sync lock (pid ${holder:-unknown})"
     rm -rf "$lock" && mkdir "$lock" || { log "could not take the sync lock"; exit 1; }
@@ -76,7 +82,14 @@ prepare_clone() {
   echo 'MEMORY.md merge=union' >"$CLONE/.git/info/attributes"
   # Known personal-merge resolutions, the public-repo push check, device signing.
   if [ -d "$common/rr-cache" ]; then mkdir -p "$CLONE/.git/rr-cache" && cp -Rn "$common/rr-cache/." "$CLONE/.git/rr-cache/" 2>/dev/null; fi
-  if [ -f "$common/hooks/pre-push" ]; then cp "$common/hooks/pre-push" "$CLONE/.git/hooks/pre-push" || return 1; fi
+  # A launchd job can't copy these out of ~/Documents; the clone's copies then
+  # stay in use. Without the check at all, nothing may be pushed.
+  if [ -f "$common/hooks/pre-push" ]; then
+    cp "$common/hooks/pre-push" "$CLONE/.git/hooks/pre-push" 2>/dev/null
+    if [ ! -s "$CLONE/.git/hooks/pre-push" ] || [ ! -x "$CLONE/.git/hooks/pre-push" ]; then
+      echo "no push check in the clone; run land.sh --dry-run once from a terminal"; return 1
+    fi
+  fi
   git -C "$CLONE" fetch -q --prune origin && git -C "$CLONE" fetch -q --force upstream --tags || return 1
   reset_clone
 }
@@ -91,7 +104,7 @@ reset_clone() {
     < <(git -C "$CLONE" for-each-ref --format='%(refname:lstrip=3)' refs/remotes/origin/fork/ refs/remotes/origin/personal)
   git -C "$CLONE" checkout -q personal || return 1
   if [ -f "$REPO/Configurations/RemoteLocal.xcconfig" ]; then
-    mkdir -p "$CLONE/Configurations" && cp "$REPO/Configurations/RemoteLocal.xcconfig" "$CLONE/Configurations/"
+    mkdir -p "$CLONE/Configurations" && cp "$REPO/Configurations/RemoteLocal.xcconfig" "$CLONE/Configurations/" 2>/dev/null
   fi
   return 0
 }

@@ -218,5 +218,23 @@ check "locked: nothing landed" not in_origin personal good.swift fine
 check "locked: the holder's lock stays" [ -d "$root/a/.git/fork-sync.lock" ]
 }
 
+case_11() {
+echo "11. files a launchd job may not read: the clone's copies serve, a live lock stays"
+setup; pr 1 good.swift fine
+mkdir -p "$root/a/.git/hooks"; printf '#!/bin/sh\nexit 0\n' >"$root/a/.git/hooks/pre-push"; chmod 755 "$root/a/.git/hooks/pre-push"
+land --dry-run
+chmod 000 "$root/a/.git/hooks/pre-push"
+land --no-install; code=$?
+check "unreadable push check: exit 0" [ $code -eq 0 ]
+check "unreadable push check: landed" in_origin personal good.swift fine
+rm -rf "$LAND_DIR"; land --no-install; code=$?
+check "no push check in the clone either: exit 1" [ $code -eq 1 ]
+chmod 755 "$root/a/.git/hooks/pre-push"
+mkdir "$root/a/.git/fork-sync.lock"; echo $$ >"$root/a/.git/fork-sync.lock/pid"; chmod 000 "$root/a/.git/fork-sync.lock/pid"
+land --no-install; code=$?
+check "unreadable lock: exit 1" [ $code -eq 1 ]
+check "unreadable lock: it stays" [ -e "$root/a/.git/fork-sync.lock/pid" ]
+}
+
 "case_$1"
 exit $((failures > 0))
