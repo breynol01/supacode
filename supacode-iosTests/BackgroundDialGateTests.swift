@@ -36,10 +36,8 @@ struct BackgroundDialGateTests {
     await #expect(throws: DialReached.self) {
       _ = try await connection.run("true", config: RemoteAppFeatureTests.host, dialsWhileSuspended: true)
     }
-    await #expect(throws: DialReached.self) {
-      _ = try await connection.client(for: RemoteAppFeatureTests.host, dialsWhileSuspended: true)
-    }
-    #expect(dials.value == 2)
+    // `run` goes through `client(for:)`, whose `SSHClient` a test can't receive (not Sendable).
+    #expect(dials.value == 1)
   }
 
   @Test func aResumedConnectionDialsAgain() async {
