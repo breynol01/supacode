@@ -17,6 +17,10 @@ public struct RemoteWidgetStore: Sendable {
     case taps = "taps.json"
     /// How the widget's last fetches went (time, memory), for diagnostics.
     case fetchLog = "fetch-log.json"
+    /// Fork (remote voice): the projects Siri can name (`[RemoteProject]`).
+    case projects = "projects.json"
+    /// Fork (remote voice): a spoken prompt that hasn't reached the Mac (`VoiceDraft`).
+    case voiceDraft = "voice-draft.json"
   }
 
   public var root: URL

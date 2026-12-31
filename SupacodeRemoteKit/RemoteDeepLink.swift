@@ -8,6 +8,8 @@ public enum RemoteDeepLink: Equatable, Sendable {
   case list
   /// The share extension left something to pick up.
   case share
+  /// Fork (remote voice): the voice screen.
+  case voice
 
   public static let scheme = "supacode-remote"
 
@@ -16,6 +18,7 @@ public enum RemoteDeepLink: Equatable, Sendable {
     switch url.host()?.lowercased() {
     case "share": self = .share
     case "list": self = .list
+    case "voice": self = .voice
     case "open":
       let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
       func value(_ name: String) -> String? {
@@ -33,6 +36,7 @@ public enum RemoteDeepLink: Equatable, Sendable {
     switch self {
     case .share: components.host = "share"
     case .list: components.host = "list"
+    case .voice: components.host = "voice"
     case .open(let worktreeID, let surfaceID):
       components.host = "open"
       // Worktree IDs are already percent-encoded; this encodes their `%` too.

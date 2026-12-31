@@ -146,6 +146,8 @@ struct RemoteAppFeature {
     case settingsTapped
     /// Fork (LangGraph runs).
     case runsTapped
+    /// Fork (remote voice): the microphone button, or anything that opens the voice screen.
+    case voiceTapped
     case commandFinished(Result<String, any Error>)
     case pushTokenReceived(token: String, deviceName: String)
     case pushRegistered(String)
@@ -171,6 +173,8 @@ struct RemoteAppFeature {
   enum Destination {
     case settings(RemoteSettingsFeature)
     case newWorktree(NewWorktreeFeature)
+    /// Fork (remote voice).
+    case voice(VoiceSessionFeature)
     /// Fork (LangGraph runs): reads LangSmith directly, so it works while the Mac sleeps.
     case langGraphRuns(LangGraphRunsFeature)
     case alert(AlertState<RemoteAppFeature.Action.Alert>)
@@ -180,6 +184,7 @@ struct RemoteAppFeature {
   @Dependency(\.diagnosticsShipper) var diagnosticsShipper
   @Dependency(\.shareInboxClient) var shareInboxClient
   @Dependency(\.widgetClient) var widgetClient  // Fork (remote widget)
+  @Dependency(\.voiceSessionClient) var voiceSessionClient  // Fork (remote voice)
   @Dependency(\.continuousClock) var clock
   @Dependency(\.uuid) var uuid
   @Dependency(\.date.now) var now
@@ -237,7 +242,11 @@ struct RemoteAppFeature {
           // connection so the next foreground reconnects cleanly.
           return .merge(
             .cancel(id: CancelID.polling),
-            .run { _ in await remoteClient.disconnect() }
+            .run { [remoteClient, voiceSessionClient] _ in
+              // Fork (remote voice): a session being started closes it when done.
+              guard !voiceSessionClient.isStarting() else { return }
+              await remoteClient.disconnect()
+            }
           )
         }
         state.diagnosticsShipped = false
@@ -293,7 +302,8 @@ struct RemoteAppFeature {
           resolved, registerPushIfNeeded(state), shipDiagnosticsIfNeeded(&state),
           .send(.promptAction(.awaitingSurfacesChanged(awaiting))),
           .run { [shareInboxClient] _ in await shareInboxClient.saveTargets(targets) },
-          .run { [widgetClient] _ in await widgetClient.save(WidgetSummary(snapshot: snapshot)) }
+          .run { [widgetClient] _ in await widgetClient.save(WidgetSummary(snapshot: snapshot)) },
+          .run { [voiceSessionClient] _ in await voiceSessionClient.saveProjects(RemoteProject.projects(in: snapshot)) }
         )
 
       case .snapshotResponse(.failure(let error)):
@@ -411,11 +421,7 @@ struct RemoteAppFeature {
 
       case .quickWorktreeCreated(.success(let worktreeID)):
         state.quickCreatingRepositoryID = nil
-        state.selectedWorktreeID = worktreeID
-        state.pendingOpen = .firstTab(worktreeID: worktreeID)
-        state.pendingOpenAsChat = Self.runsClaude(state.quickWorktreeStartCommand)
-        state.pendingOpenMisses = 0
-        return .merge(.send(.refresh), expirePendingOpen())
+        return open(newWorktree: worktreeID, asChat: Self.runsClaude(state.quickWorktreeStartCommand), &state)
 
       case .quickWorktreeCreated(.failure(let error)):
         state.quickCreatingRepositoryID = nil
@@ -429,6 +435,18 @@ struct RemoteAppFeature {
       case .runsTapped:
         state.destination = .langGraphRuns(LangGraphRunsFeature.State())
         return .none
+
+      case .voiceTapped:
+        guard state.host.isComplete else { return .none }  // Settings is already asking for it.
+        if case .voice = state.destination { return .none }  // Don't throw away what was said.
+        state.pager = nil
+        state.destination = .voice(
+          VoiceSessionFeature.State(projects: state.snapshot.map(RemoteProject.projects(in:)) ?? []))
+        return .none
+
+      case .destination(.presented(.voice(.delegate(.started(let worktreeID))))):
+        state.destination = nil
+        return open(newWorktree: worktreeID, asChat: true, &state)
 
       case .commandFinished(.success):
         state.actionInFlight = false
@@ -473,6 +491,8 @@ struct RemoteAppFeature {
           state.pager = nil
           state.selectedWorktreeID = nil
           return .none
+        case .voice:
+          return .send(.voiceTapped)
         case .share, nil:
           return checkSharedItems()
         }
@@ -613,9 +633,7 @@ struct RemoteAppFeature {
   }
 
   /// A command that starts Claude Code opens as chat, not a terminal.
-  static func runsClaude(_ command: String) -> Bool {
-    command.trimmingCharacters(in: .whitespaces).hasPrefix("claude")
-  }
+  static func runsClaude(_ command: String) -> Bool { SessionLauncher.runsClaude(command) }
 
   /// Fork (quick worktree): `repo worktree-new --random` (never the Mac's
   /// branch-name prompt), then the start command typed into its first tab.
@@ -623,19 +641,11 @@ struct RemoteAppFeature {
   /// than a new tab) runs it after the setup script with no empty shell beside it.
   private func quickCreateWorktree(in repository: RemoteRepository, _ state: State) -> Effect<Action> {
     let host = state.host
-    let create = host.commands.newWorktree(
-      .init(repositoryID: repository.id, branch: nil, base: nil, fetch: true, pin: false, random: true))
-    let start = state.quickWorktreeStartCommand.trimmingCharacters(in: .whitespacesAndNewlines)
-    return .run { [remoteClient, activityRecorder] send in
+    let launcher = SessionLauncher(run: remoteClient.run)
+    let request = SessionLauncher.Request(repositoryID: repository.id, startCommand: state.quickWorktreeStartCommand)
+    return .run { [activityRecorder] send in
       let started = ContinuousClock.now
-      let result = await Result {
-        let output = try await remoteClient.run(create, host)
-        let worktreeID = NewWorktreeFeature.snapshotWorktreeID(fromOutput: output)
-        if !start.isEmpty {
-          _ = try await remoteClient.run(host.commands.sendToFocusedTab(worktreeID: worktreeID, text: start), host)
-        }
-        return worktreeID
-      }
+      let result = await Result { try await launcher.launch(request, on: host) }
       // Fork (activity log): how long "+" took, start command included.
       switch result {
       case .success:
@@ -646,6 +656,15 @@ struct RemoteAppFeature {
       }
       await send(.quickWorktreeCreated(result))
     }
+  }
+
+  /// Opens a worktree just made on the Mac at its first tab, once a snapshot has it.
+  private func open(newWorktree worktreeID: String, asChat: Bool, _ state: inout State) -> Effect<Action> {
+    state.selectedWorktreeID = worktreeID
+    state.pendingOpen = .firstTab(worktreeID: worktreeID)
+    state.pendingOpenAsChat = asChat
+    state.pendingOpenMisses = 0
+    return .merge(.send(.refresh), expirePendingOpen())
   }
 
   private func expirePendingOpen() -> Effect<Action> {

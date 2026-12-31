@@ -101,6 +101,15 @@ Hold an empty spot on the Home Screen → Edit → Add Widget → Supacode Remot
 - **Setup:** none beyond the app. Open the app once after installing, so the widget gets its key and your Mac's pinned host key. The widget never trusts a new Mac by itself.
 - **Pushes:** needs steps 1 to 4 above. **Only when I'm away** and the per-event switches don't apply to it, since it makes no sound.
 
+### Start a session by voice
+Say what to work on, and it becomes the first message of a new Claude Code session: a new worktree in the project you name, in plan mode.
+
+- **Siri (iOS 27.3 and later, a preview of Siri AI):** "In Supacode, start a session in Billing. Let's fix the retry…" Siri answers "Started in billing-api" without opening the app. It asks which project when several fit. The phone must be unlocked, and the request must name the app unless the app is already open.
+- **Voice screen, for long messages:** tap the microphone in the list, say "Talk to Supacode" to Siri, or put the **Talk to Claude** shortcut on the Action button. It opens listening and keeps going through pauses until you tap Stop or Send. Speech is transcribed on the device.
+- **Which project:** it comes from your words. Send stays off until one is clear; tap a suggestion or **Start in** to choose.
+- **If it doesn't start:** your words stay on the phone. After Siri, a notification opens the voice screen with them.
+- **Start command:** uses **Settings → New Worktree** when it starts `claude`, otherwise `claude --permission-mode plan`.
+
 ## 7. Let remote commands through
 Remote tab commands (`tab new` with input, `tab send`) arrive as CLI commands. If **Developer → Allow dangerous actions** doesn't cover the CLI, Supacode shows a confirmation dialog on the Mac and the remote command waits until it times out. Choose an option that includes the CLI.
 
@@ -119,7 +128,9 @@ Remote tab commands (`tab new` with input, `tab send`) arrive as CLI commands. I
   - The archived `uitest-*` worktrees stay in the repository's archive.
 - `make test-ios-push IOS_SIMULATOR_ID=<udid>`: notification tap routing without APNs. It sends local pushes with `xcrun simctl push` (`supacode-iosUITests/Fixtures/awaiting-input.apns`) while a fake-Mac UI test taps the banner and expects the tab's terminal to open. Real delivery through Apple needs the `.p8` key setup in step 6.
 - `make test-ios-widget IOS_SIMULATOR_ID=<udid>`: adds the widget to the simulator's Home Screen and taps a row, against the fake Mac. `WIDGET_SHOTS=<folder>` saves a picture of each size.
-- All four UI suites run headless: they never use the Mac's mouse or keyboard.
+- `make test-ios-live-voice IOS_SIMULATOR_ID=<udid> LIVE_SPEECH="In the <project> project, …"`: starts a real Claude session on this Mac from scripted words. It leaves the worktree, so delete it afterwards.
+- `make test-ios-siri IOS_DEVICE_ID=<udid>`: speaks scripted requests to Siri on an unlocked iPhone and reports what Siri passed to the app. The app rehearses with made-up projects, so no session starts.
+- The Simulator suites run headless: they never use the Mac's mouse or keyboard.
 
 ## Troubleshooting
 | Symptom | Check |

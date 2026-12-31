@@ -425,6 +425,12 @@ let project = Project(
         "NSLocalNetworkUsageDescription": "Supacode Remote connects to your Mac over SSH on your local network.",
         // Fork (remote upload): the composer's Camera option.
         "NSCameraUsageDescription": "Take a photo to attach to a message for Claude Code on your Mac.",
+        // Fork (remote voice): the voice screen.
+        "NSMicrophoneUsageDescription": "Say what Claude Code should work on. Your voice stays on this device.",
+        // Fork (remote voice): what people call the app when they talk to Siri.
+        "INAlternativeAppNames": [
+          ["INAlternativeAppName": "Supacode", "INAlternativeAppNamePronunciationHint": "super code"]
+        ],
         // Fork (remote upload): the Share Extension leaves files in this App
         // Group and opens the app through this scheme.
         "SupacodeRemoteAppGroup": "$(SUPACODE_REMOTE_APP_GROUP)",
@@ -459,6 +465,7 @@ let project = Project(
         "supacode-ios/Connection",
         "supacode-ios/Diagnostics",
         "supacode-ios/Features",
+        "supacode-ios/Intents",  // Fork (remote voice)
         "supacode-ios/Terminal",
         "supacode-ios/Views",
       ],

@@ -1,3 +1,4 @@
+import ConcurrencyExtras
 import Dependencies
 import Foundation
 import Sharing
@@ -37,6 +38,14 @@ enum UITestMode {
     isUITest && !ProcessInfo.processInfo.arguments.contains(pushArgument)
   }
 
+  /// Fork (remote voice): what the fake microphone hears, base64-encoded.
+  static var speech: String? {
+    UserDefaults.standard.string(forKey: "supacode-uitest-speech64")
+      .flatMap { Data(base64Encoded: $0) }.map { String(decoding: $0, as: UTF8.self) }
+  }
+  /// Fork (remote voice): the fake Mac refuses the prompt's upload.
+  static let uploadFailsArgument = "-supacode-uitest-upload-fails"
+
   /// Debug only: `-supacode-open-surface <surfaceID>` opens that tab's terminal
   /// at launch, as a push tap would. Lets a simulator run reach a live terminal
   /// without tapping: `xcrun simctl launch booted <bundle-id> -supacode-open-surface <id>`.
@@ -51,12 +60,18 @@ enum UITestMode {
   /// Installs fake dependencies before anything reads them.
   static func prepareIfNeeded() {
     #if DEBUG
+      if isUITest, !isFake, speech != nil {
+        // The live voice test: a scripted microphone, the real Mac.
+        prepareDependencies { $0.speechClient = .fake }
+      }
       guard isFake else { return }
       let mac = FakeMac(sendsSidebar: !ProcessInfo.processInfo.arguments.contains(fakeLegacyArgument))
       prepareDependencies {
         $0.defaultFileStorage = .inMemory
         $0.remoteClient = .fake(mac)
         $0.langSmithClient = .fake
+        $0.speechClient = .fake  // Fork (remote voice)
+        $0.voiceSessionClient = .fake
       }
       @Shared(.hostConfig) var host
       $host.withLock {
@@ -68,6 +83,37 @@ enum UITestMode {
 }
 
 #if DEBUG
+  /// Fork (remote voice): hears `UITestMode.speech`, then waits for Stop.
+  extension SpeechClient {
+    static var fake: SpeechClient {
+      let events = LockIsolated<AsyncThrowingStream<Event, any Error>.Continuation?>(nil)
+      let words = UITestMode.speech ?? ""
+      return SpeechClient(
+        listen: { _ in
+          AsyncThrowingStream { continuation in
+            events.setValue(continuation)
+            continuation.yield(.listening)
+            if !words.isEmpty { continuation.yield(.partial(words)) }
+          }
+        },
+        stop: {
+          if !words.isEmpty { events.value?.yield(.final(words)) }
+          events.value?.finish()
+        })
+    }
+  }
+
+  extension VoiceSessionClient {
+    /// Keeps the draft in memory.
+    static var fake: VoiceSessionClient {
+      let draft = LockIsolated<VoiceDraft?>(nil)
+      var client = testValue
+      client.draft = { draft.value }
+      client.saveDraft = { draft.setValue($0) }
+      return client
+    }
+  }
+
   /// An in-memory Mac for UI tests: a snapshot plus just enough of the CLI's
   /// command surface (`RemoteCommandBuilder`) to mutate it.
   actor FakeMac {
@@ -272,6 +318,12 @@ enum UITestMode {
           worktree.tabs[index].title = "sent: \(text)"
         }
         return ""
+      // Fork (remote voice): the prompt; only its path is typed.
+      case ["remote", "upload"]:
+        guard !ProcessInfo.processInfo.arguments.contains(UITestMode.uploadFailsArgument) else {
+          throw FakeMacError.noUpload
+        }
+        return "/fake/inbox/\(value("--name") ?? "")"
       case ["remote", "claude"]:
         guard let surface = value("--surface"), let chat = chats[surface] else { return "{}" }
         let since = value("--since").flatMap(Int.init) ?? 0
@@ -373,7 +425,13 @@ enum UITestMode {
 
     enum FakeMacError: LocalizedError {
       case noView
-      var errorDescription: String? { "That tab doesn't publish a view." }
+      case noUpload
+      var errorDescription: String? {
+        switch self {
+        case .noView: "That tab doesn't publish a view."
+        case .noUpload: "The fake Mac refused the upload."
+        }
+      }
     }
 
     /// What the /side panel of feature-x publishes.
