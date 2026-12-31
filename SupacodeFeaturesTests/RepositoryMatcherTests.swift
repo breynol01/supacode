@@ -39,9 +39,10 @@ struct RepositoryMatcherTests {
     #expect(names(Self.matcher.match(spoken)) == ["=\(expected)"])
   }
 
-  /// The whole name beats a longer name that starts with it.
-  @Test func anExactNameWinsOverALongerOne() {
-    #expect(names(Self.matcher.match("orion")) == ["=Orion"])
+  /// "orion" could mean "Orion" or "orion-agent", even though one is the whole name.
+  @Test(arguments: ["orion", "the Orion project"])
+  func aNameInsideALongerNameAsks(spoken: String) {
+    #expect(names(Self.matcher.match(spoken)) == ["Orion", "orion-agent"])
   }
 
   @Test(arguments: [
@@ -91,6 +92,11 @@ struct RepositoryMatcherTests {
     #expect(
       names(Self.matcher.match(inTranscript: "start something in the acme project please"))
         == ["acme-website", "acme-ledger"])
+  }
+
+  @Test(arguments: ["in orion, let's tidy the logs", "start a session in the orion project, let's tidy the logs"])
+  func aNameInsideALongerNameAsksInARequest(transcript: String) {
+    #expect(names(Self.matcher.match(inTranscript: transcript)) == ["Orion", "orion-agent"])
   }
 
   @Test func twoNamesInPassingAsk() {

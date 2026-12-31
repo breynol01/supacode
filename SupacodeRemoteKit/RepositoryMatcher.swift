@@ -49,12 +49,11 @@ public struct RepositoryMatcher: Sendable {
     guard !words.isEmpty else { return .none }
     let compact = words.joined()
 
-    let exact = projects.filter { Self.compact($0.name) == compact }
-    if !exact.isEmpty { return Self.decide(exact) }
-
     // "website" for "acme-website", "acme" for "acme-website" and "acme-ledger".
-    let containing = projects.filter { Self.contains(Self.words($0.name), words) }
-    if !containing.isEmpty { return Self.decide(containing) }
+    // A whole name is no exception: "acme" may still mean "acme-website".
+    let exact = projects.filter { Self.compact($0.name) == compact }
+    let containing = projects.filter { Self.contains(Self.words($0.name), words) && !exact.contains($0) }
+    if !exact.isEmpty || !containing.isEmpty { return Self.decide(exact + containing) }
 
     // Extra words around a whole name; the longest name said wins.
     let said = projects.filter { Self.contains(words, Self.words($0.name)) }
@@ -94,7 +93,9 @@ public struct RepositoryMatcher: Sendable {
       }
     }
     if fallback != .none { return fallback }
-    return Self.decide(mentions(in: words))
+    let mentioned = mentions(in: words)
+    if mentioned.count == 1 { return match(mentioned[0].name) }
+    return Self.decide(mentioned)
   }
 
   /// Projects whose whole name is said, dropping a name that is only part of a

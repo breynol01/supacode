@@ -15,6 +15,8 @@
       var message: String?
       /// Nil when Siri should ask which project.
       var project: String?
+      /// What the person answers when Siri asks which project.
+      var answer: String?
     }
 
     private static let requests: [Request] = [
@@ -55,6 +57,13 @@
       Request(
         says: "In Supacode, start a session in synth, let's bump the version", message: nil,
         project: nil),
+      // "orion" is a whole name and part of "orion-agent": Siri asks, and the answer picks.
+      Request(
+        says: "In Supacode, start a session in Orion, let's tidy up the logs",
+        message: "tidy up the logs", project: "\"orion\"", answer: "Orion"),
+      Request(
+        says: "In Supacode, start a session in Orion, let's tidy up the logs",
+        message: "tidy up the logs", project: "orion-agent", answer: "Orion agent"),
     ]
 
     private var bundleID: String {
@@ -70,17 +79,28 @@
       var passed = 0
       for request in Self.requests {
         let turn = UserTurn(request.says) { Calls { start } }
-        let scenario = SiriScenario { turn }
+        let answer = request.answer.map { UserTurn($0) { Calls { start } } }
+        let scenario = SiriScenario {
+          turn
+          if let answer { answer }
+        }
         var ok = false
         report.append("SAID     \(request.says)")
         do {
           let transcript = try await SiriService.run(scenario: scenario).siriTranscript
-          let result = transcript.turn(for: turn.id)
-          let calls = result?.intentInvocations.map(\.value) ?? []
+          var asked = true
+          var calls = transcript.turn(for: turn.id)?.intentInvocations.map(\.value) ?? []
+          report.append("REPLY    \(transcript.turn(for: turn.id)?.response.value ?? "-")")
+          if let answer {
+            asked = !calls.contains(where: \.outcome.ran)
+            let result = transcript.turn(for: answer.id)
+            calls += result?.intentInvocations.map(\.value) ?? []
+            report.append("ANSWER   \(request.answer ?? "")")
+            report.append("REPLY    \(result?.response.value ?? "-")")
+          }
           for call in calls { report.append("CALL     \(call.outcome) \(call.arguments)") }
-          report.append("REPLY    \(result?.response.value ?? "-")")
           if let project = request.project, let message = request.message {
-            ok = calls.contains { call in
+            ok = asked && calls.contains { call in
               let values = call.arguments.values.map { $0.lowercased() }
               return call.outcome.ran && values.contains { $0.contains(message.lowercased()) }
                 && values.contains { $0.contains(project.lowercased()) }
@@ -100,7 +120,7 @@
       let attachment = XCTAttachment(string: text)
       attachment.lifetime = .keepAlways
       add(attachment)
-      XCTAssertGreaterThanOrEqual(passed, 8, text)
+      XCTAssertGreaterThanOrEqual(passed, 10, text)
     }
 
     @MainActor private func launch(argument: String) throws {
