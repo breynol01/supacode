@@ -193,3 +193,4 @@ public enum ChatMarkdown {
     }
   }
 }
+let ciTrialDeliberateError: Int = "not an int"
