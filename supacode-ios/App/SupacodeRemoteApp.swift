@@ -17,23 +17,6 @@ struct SupacodeRemoteApp: App {
   }
 }
 
-/// Which APNs gateway the Mac must use for this build's device token.
-enum PushEnvironment {
-  static var current: RemotePushEnvironment {
-    #if DEBUG
-      .sandbox
-    #else
-      // TestFlight and App Store builds are signed for production APNs.
-      .production
-    #endif
-  }
-
-  /// `UIDevice.name` is generic without a special entitlement, so use the model.
-  @MainActor static var deviceName: String {
-    "\(UIDevice.current.model) · Supacode Remote"
-  }
-}
-
 @MainActor
 final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate {
   let store: StoreOf<RemoteAppFeature>
@@ -62,6 +45,12 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
   ) -> Bool {
     Self.exportPublicKey()
+    // Fork (remote widget): the widget connects with the app's key and pins.
+    SSHIdentity.shareWithWidget()
+    HostKeyStore.shareWithWidget()
+    WidgetClient.logFetches()
+    let host = store.withState(\.hostConfig)
+    Task { await WidgetClient.liveValue.hostChanged(host) }
     if let surfaceID = UITestMode.openSurfaceID {
       store.send(.pushTapped(RemotePushPayload(kind: .notification, worktreeID: nil, surfaceID: surfaceID)))
     }
@@ -72,7 +61,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     ) { _ in DiagnosticsStore.markBackground() }
     NotificationCenter.default.addObserver(
       forName: UIApplication.willEnterForegroundNotification, object: nil, queue: nil
-    ) { _ in DiagnosticsStore.markForeground() }
+    ) { _ in
+      DiagnosticsStore.markForeground()
+      WidgetClient.logFetches()
+    }
     let center = UNUserNotificationCenter.current()
     center.delegate = self
     // Fork (actionable pushes): the buttons a prompt's push can ask for.

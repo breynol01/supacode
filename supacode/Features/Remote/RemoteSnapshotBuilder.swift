@@ -17,7 +17,8 @@ enum RemoteSnapshotBuilder {
     hostName: String,
     now: Date,
     hideSubtitleOnMatch: Bool = true,
-    views: [UUID: RemoteTabView] = [:]
+    views: [UUID: RemoteTabView] = [:],
+    since: [UUID: Date] = [:]
   ) -> RemoteSnapshot {
     let focusedWorktreeID = repositories.selectedWorktreeID
     let remoteRepositories = repositories.repositories.map { repository in
@@ -39,7 +40,8 @@ enum RemoteSnapshotBuilder {
             isFocused: worktree.id == focusedWorktreeID,
             layout: layout(worktree.id),
             presence: presence,
-            views: views
+            views: views,
+            since: since
           )
         }
       )
@@ -59,7 +61,8 @@ enum RemoteSnapshotBuilder {
     isFocused: Bool,
     layout: PaneLayout?,
     presence: AgentPresenceFeature.State,
-    views: [UUID: RemoteTabView] = [:]
+    views: [UUID: RemoteTabView] = [:],
+    since: [UUID: Date] = [:]
   ) -> RemoteWorktree {
     let focusedTabID = layout?.focusedPaneID.flatMap { layout?.panes[id: $0]?.selectedTabID }
     let tabs: [RemoteTab] =
@@ -74,7 +77,8 @@ enum RemoteSnapshotBuilder {
             surfaceID: surfaceID.uuidString,
             agents: remoteAgents(presence.agents(across: [surfaceID], badgesEnabled: true)),
             // Fork (remote pager): a view the tab's process publishes.
-            view: views[surfaceID]
+            view: views[surfaceID],
+            since: since[surfaceID]
           )
         }
       } ?? []

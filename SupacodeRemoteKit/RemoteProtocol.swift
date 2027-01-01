@@ -13,10 +13,13 @@ public enum RemoteProtocol {
 
   /// Additive revisions within `version`, which older companions ignore (they
   /// skip unknown keys). Revision 2 adds `RemoteSnapshot.sidebar`; revision 3
-  /// adds `RemoteTab.view`; revision 4 adds `RemoteSnapshot.staleSince`.
+  /// adds `RemoteTab.view`; revision 4 adds `RemoteSnapshot.staleSince`;
+  /// revision 5 adds `RemoteTab.since` and widget push registration.
   /// Bumping `version` instead would make every installed companion refuse
   /// the Mac.
-  public static let revision = 4
+  public static let revision = 5
+  /// The first revision whose Mac tells widget tokens from alert tokens.
+  public static let widgetPushRevision = 5
 
   /// Socket query resource names (`{"query": "<name>"}`).
   public enum Query {
@@ -34,6 +37,8 @@ public enum RemoteProtocol {
     public static let token = "token"
     public static let environment = "environment"
     public static let deviceName = "deviceName"
+    /// Fork (remote widget): `RemotePushTarget`; missing means an alert token.
+    public static let kind = "kind"
     public static let attachmentName = "attachmentName"
     public static let attachmentMime = "attachmentMime"
     public static let caption = "caption"
@@ -209,6 +214,9 @@ public struct RemoteTab: Codable, Equatable, Identifiable, Sendable {
   /// Fork (remote pager): a structured view the tab's process publishes
   /// (revision 3+), drawn natively instead of the terminal. Nil otherwise.
   public var view: RemoteTabView?
+  /// Fork (remote widget): when the tab's agent entered its current state
+  /// (revision 5+). Nil when the Mac app hasn't seen it change since launch.
+  public var since: Date?
 
   public init(
     id: String,
@@ -217,7 +225,8 @@ public struct RemoteTab: Codable, Equatable, Identifiable, Sendable {
     isFocused: Bool,
     surfaceID: String,
     agents: [RemoteAgent],
-    view: RemoteTabView? = nil
+    view: RemoteTabView? = nil,
+    since: Date? = nil
   ) {
     self.id = id
     self.title = title
@@ -226,6 +235,7 @@ public struct RemoteTab: Codable, Equatable, Identifiable, Sendable {
     self.surfaceID = surfaceID
     self.agents = agents
     self.view = view
+    self.since = since
   }
 
   /// Runs Claude Code: the companion opens it as chat.
@@ -309,6 +319,13 @@ public enum RemotePushEnvironment: String, Codable, Sendable, CaseIterable {
     case .production: "api.push.apple.com"
     }
   }
+}
+
+/// Fork (remote widget): what a push token is for. The two never mix: APNs
+/// rejects an alert sent to a widget's token and the reverse.
+public enum RemotePushTarget: String, Codable, Sendable, CaseIterable {
+  case alert
+  case widget
 }
 
 public struct RemoteDevice: Codable, Equatable, Identifiable, Sendable {
