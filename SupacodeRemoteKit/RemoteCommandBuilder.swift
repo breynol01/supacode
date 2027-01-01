@@ -81,6 +81,8 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
     case enter
     /// → : moves a multi-select question on to Submit.
     case right
+    /// ↑ : leaves a question's "Type something" field, where digits are typed as text.
+    case up
     case one = "1"
     case two = "2"
     case three = "3"
@@ -106,6 +108,11 @@ public struct RemoteCommandBuilder: Equatable, Sendable {
 
   public func claudeKey(surfaceID: String, key: Key) -> String {
     line(["remote", "input", "--surface", surfaceID, "--key", key.rawValue])
+  }
+
+  /// Several keys in order, a beat apart so the TUI handles each on its own.
+  public func claudeKeys(surfaceID: String, keys: [Key]) -> String {
+    keys.map { claudeKey(surfaceID: surfaceID, key: $0) }.joined(separator: " && sleep 0.2 && ")
   }
 
   public struct NewWorktree: Equatable, Sendable {

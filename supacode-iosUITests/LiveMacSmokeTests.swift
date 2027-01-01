@@ -153,6 +153,88 @@ final class LiveMacSmokeTests: XCTestCase {
     XCTAssertTrue(submit.waitForNonExistence(timeout: 20), "the review card stayed after Submit")
   }
 
+  /// A choice tapped after "Type something else" answers the question instead
+  /// of being typed into the free-text field as a digit. Runs only with
+  /// SUPACODE_LIVE_QUESTION_TAB, the title of a scratch tab whose Claude session
+  /// sits on a two-question prompt (Color: Red/Green/Blue, then Size:
+  /// Small/Large) (`make test-ios-live-question`).
+  func testAChoiceAfterTypeSomethingElseAnswersTheQuestion() throws {
+    let environment = ProcessInfo.processInfo.environment
+    let tabTitle = environment["SUPACODE_LIVE_QUESTION_TAB"] ?? ""
+    try XCTSkipIf(tabTitle.isEmpty, "Needs a scratch tab on a question: run `make test-ios-live-question`")
+    let worktree = try XCTUnwrap(environment["SUPACODE_LIVE_WORKTREE"], "no worktree")
+    let worktreeRow = app.staticTexts[worktree]
+    XCTAssertTrue(worktreeRow.waitForExistence(timeout: 30), "never connected, or no worktree \(worktree)")
+    worktreeRow.tap()
+    let page = app.buttons["pager-page-\(tabTitle)"]
+    let listRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", tabTitle)).firstMatch
+    let either = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in page.exists || listRow.exists }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [either], timeout: 15), .completed, "no page or row for \(tabTitle)")
+    if page.exists { page.tap() } else { listRow.tap() }
+
+    let typeSomething = app.buttons["choice-4"]
+    XCTAssertTrue(typeSomething.waitForExistence(timeout: 20), "no Color question card")
+    XCTAssertTrue(typeSomething.label.lowercased().contains("type something"), "choice 4 is \(typeSomething.label)")
+    typeSomething.tap()
+    // Let the Mac put the row into text entry ("enter to submit") and the phone see it.
+    sleep(4)
+    let green = app.buttons["choice-2"]
+    XCTAssertTrue(green.waitForExistence(timeout: 10), "Green is gone after Type something else")
+    green.tap()
+
+    let small = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'choice-' AND label CONTAINS 'Small'"))
+      .firstMatch
+    XCTAssertTrue(small.waitForExistence(timeout: 20), "Size question never came up: the tap didn't answer Color")
+  }
+
+  /// A tall plan scrolls to its last line with the Respond bar on screen the
+  /// whole way, and a choice from it answers the Mac. Runs only with
+  /// SUPACODE_LIVE_PLAN_TAB, the title of a scratch tab whose Claude session sits
+  /// on a plan approval for a plan ending "Fixture step 60" (`make test-ios-live-plan`).
+  func testATallPlanKeepsRespondOnScreenAndAnswers() throws {
+    let environment = ProcessInfo.processInfo.environment
+    let tabTitle = environment["SUPACODE_LIVE_PLAN_TAB"] ?? ""
+    try XCTSkipIf(tabTitle.isEmpty, "Needs a scratch tab on a plan: run `make test-ios-live-plan`")
+    let worktree = try XCTUnwrap(environment["SUPACODE_LIVE_WORKTREE"], "no worktree")
+    let worktreeRow = app.staticTexts[worktree]
+    XCTAssertTrue(worktreeRow.waitForExistence(timeout: 30), "never connected, or no worktree \(worktree)")
+    worktreeRow.tap()
+    let page = app.buttons["pager-page-\(tabTitle)"]
+    let listRow = app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@", tabTitle)).firstMatch
+    let either = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in page.exists || listRow.exists }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [either], timeout: 15), .completed, "no page or row for \(tabTitle)")
+    if page.exists { page.tap() } else { listRow.tap() }
+
+    let review = app.buttons["choice-review-plan"]
+    XCTAssertTrue(review.waitForExistence(timeout: 20), "no Review plan button")
+    review.tap()
+    // The sheet's own identifier overrides the button's, so match its label.
+    let respond = app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Respond'")).firstMatch
+    XCTAssertTrue(respond.waitForExistence(timeout: 10), "the plan sheet has no Respond bar")
+    let last = app.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Fixture step 60'")).firstMatch
+    var swipes = 0
+    while !(last.exists && last.isHittable) && swipes < 25 {
+      XCTAssertTrue(respond.isHittable, "Respond scrolled off screen after \(swipes) swipes")
+      app.swipeUp()
+      swipes += 1
+    }
+    XCTAssertTrue(last.isHittable, "never reached the plan's last line")
+    XCTAssertGreaterThan(swipes, 0, "the plan fit on one screen, so this proves nothing")
+    XCTAssertTrue(respond.isHittable, "Respond is off screen at the end of the plan")
+    let shot = XCTAttachment(screenshot: app.screenshot())
+    shot.name = "plan-end"
+    shot.lifetime = .keepAlways
+    add(shot)
+
+    respond.tap()
+    let approve = app.buttons.matching(NSPredicate(format: "label CONTAINS 'manually'")).firstMatch
+    XCTAssertTrue(approve.waitForExistence(timeout: 10), "no 'manually approve' option")
+    approve.tap()
+    XCTAssertTrue(review.waitForNonExistence(timeout: 20), "the plan prompt stayed after answering")
+  }
+
   /// Fork (remote upload): an image pasted into a scratch Claude tab's composer
   /// uploads to the tab's inbox on the Mac and goes out as a path under the
   /// prompt. Runs only with SUPACODE_LIVE_ATTACH_TAB, the title of a scratch tab
@@ -202,8 +284,15 @@ final class LiveMacSmokeTests: XCTestCase {
 
     // The chip leaves only once the upload finished and the prompt was typed.
     XCTAssertTrue(chip.waitForNonExistence(timeout: 60), "the upload never finished")
-    XCTAssertTrue(
-      app.buttons["sent-attachment-card"].waitForExistence(timeout: 30), "the prompt carries no inbox path")
+    // Claude Code either keeps the inbox path (a sent-attachment card) or turns
+    // the image into "[Image #N]", which the chat shows as a photo note (#93).
+    let card = app.buttons["sent-attachment-card"]
+    let photoNote = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '1 photo'")).firstMatch
+    let echoed = XCTNSPredicateExpectation(
+      predicate: NSPredicate { _, _ in card.exists || photoNote.exists }, object: nil)
+    XCTAssertEqual(XCTWaiter.wait(for: [echoed], timeout: 30), .completed, "the sent photo never showed in the chat")
+    let tag = app.staticTexts.matching(NSPredicate(format: "label CONTAINS '[Image #'")).firstMatch
+    XCTAssertFalse(tag.exists, "the chat shows Claude Code's image tag: \(tag.label)")
     XCTAssertFalse(app.descendants(matching: .any)["attachment-error"].exists, "the upload failed")
     #if targetEnvironment(simulator)
       // Simulator processes share the Mac's filesystem: the file is in the inbox, whole.

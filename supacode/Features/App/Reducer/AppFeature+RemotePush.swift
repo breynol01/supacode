@@ -56,6 +56,7 @@ extension AppFeature {
         surfaceID: surfaceID,
         activity: headline,
         agentName: headlineAgent?.displayName,
+        runsClaude: headlineAgent == .claude,
         worktreeID: worktreeID.map { WorktreeStatusQueryResponse.encoded(id: $0.rawValue) },
         worktreeName: worktree?.name,
         repositoryName: repositoryName
