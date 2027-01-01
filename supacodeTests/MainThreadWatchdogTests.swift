@@ -1,5 +1,6 @@
 import Foundation
 import SupacodeRemoteKit
+import Synchronization
 import Testing
 
 @testable import supacode
@@ -143,5 +144,172 @@ struct MainThreadWatchdogTests {
     #expect(markdown.contains("155 s; sample in hangs/one"))
     #expect(markdown.contains("(1020 min)"))
     #expect(markdown.contains("running 0.11.7 (1), installed 0.11.7 (2)"))
+  }
+
+  /// #171: the recovery was logged 100 ms before its stall.
+  @Test func digestJoinsARecoveryLoggedJustBeforeItsStall() throws {
+    let second = try Date("2026-12-31T04:47:29Z", strategy: .iso8601)
+    let recovered = second.addingTimeInterval(0.160)
+    let stalled = second.addingTimeInterval(0.262)
+    let events = [
+      ActivityEvent.fromProperties(
+        "main_thread_stall_recovered", properties: ["duration_ms": 9_981], source: "mac", timestamp: recovered),
+      ActivityEvent.fromProperties(
+        "main_thread_stall",
+        properties: [
+          "waited_ms": 8_374, "capture": "hangs/late",
+          "started_at": stalled.addingTimeInterval(-8.374).ISO8601Format(),
+        ],
+        source: "mac", timestamp: stalled),
+    ]
+    let window = DateInterval(start: recovered.addingTimeInterval(-3600), duration: 2 * 3600)
+    let digest = ActivityDigest(events: events, reports: [], window: window)
+    #expect(
+      digest.stalls == [.init(start: recovered.addingTimeInterval(-9.981), durationMs: 9_981, capture: "hangs/late")])
+    let markdown = digest.markdown(timeZone: .gmt)
+    #expect(markdown.contains("9 s; sample in hangs/late"))
+    #expect(!markdown.contains("no recovery logged"))
+  }
+
+  @Test func digestKeepsALaterStallApartFromAnEarlierRecovery() {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    func event(_ name: String, at offset: TimeInterval, _ properties: [String: Any]) -> ActivityEvent {
+      ActivityEvent.fromProperties(name, properties: properties, source: "mac", timestamp: start + offset)
+    }
+    let events = [
+      event("main_thread_stall_recovered", at: 100, ["duration_ms": 9_000]),
+      event("main_thread_stall", at: 108, ["started_at": (start + 102).ISO8601Format()]),
+    ]
+    let digest = ActivityDigest(events: events, reports: [], window: DateInterval(start: start, duration: 3600))
+    #expect(
+      digest.stalls == [
+        .init(start: start + 91, durationMs: 9_000, capture: nil),
+        .init(start: start + 102, durationMs: nil, capture: nil),
+      ])
+  }
+
+  @Test func digestGivesOneEntryToARecoveryWhoseStallBeganBeforeTheWindow() {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let events = [
+      ActivityEvent.fromProperties(
+        "main_thread_stall", properties: ["started_at": (start - 20).ISO8601Format()], source: "mac",
+        timestamp: start - 14),
+      ActivityEvent.fromProperties(
+        "main_thread_stall_recovered", properties: ["duration_ms": 30_000], source: "mac", timestamp: start + 10),
+    ]
+    let digest = ActivityDigest(events: events, reports: [], window: DateInterval(start: start, duration: 3600))
+    #expect(digest.stalls == [.init(start: start - 20, durationMs: 30_000, capture: nil)])
+  }
+
+  /// #171: the sample is reported after the stall, and may land after a quick recovery.
+  @Test func digestAttachesASampleLoggedAfterTheRecovery() {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    func event(_ name: String, at offset: TimeInterval, _ properties: [String: Any]) -> ActivityEvent {
+      ActivityEvent.fromProperties(name, properties: properties, source: "mac", timestamp: start + offset)
+    }
+    let events = [
+      event("main_thread_stall", at: 100, ["started_at": (start + 92).ISO8601Format()]),
+      event("main_thread_stall_recovered", at: 100.5, ["duration_ms": 8_500]),
+      event("main_thread_stall_sampled", at: 102, ["capture": "hangs/after"]),
+      // A sample long after a recovery is not that stall's.
+      event("main_thread_stall", at: 200, ["started_at": (start + 194).ISO8601Format()]),
+      event("main_thread_stall_recovered", at: 201, ["duration_ms": 7_000]),
+      event("main_thread_stall_sampled", at: 900, ["capture": "hangs/stray"]),
+    ]
+    let digest = ActivityDigest(events: events, reports: [], window: DateInterval(start: start, duration: 3600))
+    #expect(
+      digest.stalls == [
+        .init(start: start + 92, durationMs: 8_500, capture: "hangs/after"),
+        .init(start: start + 194, durationMs: 7_000, capture: nil),
+      ])
+  }
+
+  @Test func digestSaysWhenAStaleBuildHasTheSameVersion() {
+    let start = Date(timeIntervalSince1970: 1_800_000_000)
+    let stale = ActivityEvent.fromProperties(
+      "app_build_stale",
+      properties: [
+        "running_build": "0.11.11 (160)", "installed_build": "0.11.11 (160)", "level": "warning", "message": "x",
+        "installed_at": "2027-01-15T10:30:00Z",
+      ],
+      source: "mac", timestamp: start + 60)
+    let digest = ActivityDigest(events: [stale], reports: [], window: DateInterval(start: start, duration: 3600))
+    let markdown = digest.markdown(timeZone: .gmt)
+    #expect(markdown.contains("same version, rebuilt at"))
+    #expect(markdown.contains("10:30"))
+    #expect(markdown.contains("0.11.11 (160)"))
+    #expect(!markdown.contains("running 0.11.11 (160), installed 0.11.11 (160)"))
+  }
+
+  /// #171: the stall is written before `sample` launches, and a recovery
+  /// detected while the launch is slow still lands after it.
+  @Test func stallIsLoggedBeforeASlowSampleAndTheRecoveryAfterIt() {
+    struct Entry: Equatable, Sendable {
+      var event: String
+      var timestamp: Date?
+      var startedAt: String?
+      var capture: String?
+    }
+    let entries = Recorded<Entry>()
+    let sampleStarted = DispatchSemaphore(value: 0)
+    let letSampleReturn = DispatchSemaphore(value: 0)
+    let log = StallEventLog(
+      record: { event, properties, timestamp in
+        entries.append(
+          Entry(
+            event: event,
+            timestamp: event == "main_thread_stall_sampled" ? nil : timestamp,
+            startedAt: properties["started_at"] as? String,
+            capture: properties["capture"] as? String))
+      },
+      sample: {
+        entries.append(Entry(event: "sample"))
+        sampleStarted.signal()
+        letSampleReturn.wait()
+        return URL(filePath: "/tmp/hangs/one")
+      })
+    let stalledAt = Date(timeIntervalSince1970: 1_800_000_000)
+    let recoveredAt = stalledAt + 1.5
+
+    log.enqueue([.stallStarted(waited: .seconds(8), capture: true)], detectedAt: stalledAt)
+    log.enqueue([.sendPing, .recovered(duration: .seconds(10))], detectedAt: recoveredAt)
+    sampleStarted.wait()
+    let stall = Entry(
+      event: "main_thread_stall", timestamp: stalledAt, startedAt: (stalledAt - 8).ISO8601Format())
+    #expect(entries.all == [stall, Entry(event: "sample")])
+
+    letSampleReturn.signal()
+    log.flush()
+    #expect(
+      entries.all == [
+        stall,
+        Entry(event: "sample"),
+        Entry(event: "main_thread_stall_sampled", capture: "/tmp/hangs/one"),
+        Entry(event: "main_thread_stall_recovered", timestamp: recoveredAt),
+      ])
+  }
+
+  @Test func anUnsampledStallLogsNoSampleUntilItRunsLong() {
+    let events = Recorded<String>()
+    let log = StallEventLog(
+      record: { event, _, _ in events.append(event) },
+      sample: { URL(filePath: "/tmp/hangs/two") })
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    log.enqueue([.stallStarted(waited: .seconds(6), capture: false)], detectedAt: now)
+    log.flush()
+    #expect(events.all == ["main_thread_stall"])
+    log.enqueue([.longStallCapture(waited: .seconds(11))], detectedAt: now + 5)
+    log.flush()
+    #expect(events.all == ["main_thread_stall", "main_thread_stall_sampled"])
+  }
+}
+
+private final class Recorded<Element: Sendable>: Sendable {
+  private let elements = Mutex<[Element]>([])
+
+  var all: [Element] { elements.withLock { $0 } }
+
+  func append(_ element: Element) {
+    elements.withLock { $0.append(element) }
   }
 }
