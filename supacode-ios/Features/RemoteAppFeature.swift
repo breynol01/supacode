@@ -153,6 +153,7 @@ struct RemoteAppFeature {
   @Dependency(\.shareInboxClient) var shareInboxClient
   @Dependency(\.continuousClock) var clock
   @Dependency(\.uuid) var uuid
+  @Dependency(\.activityRecorder) var activityRecorder  // Fork (activity log)
 
   static let pollInterval: Duration = .seconds(3)
   /// How long a push tap waits for its tab before saying it's gone.
@@ -235,7 +236,7 @@ struct RemoteAppFeature {
       case .snapshotResponse(.failure(let error)):
         let message = error.localizedDescription
         if state.connection != .failed(message) {
-          DiagnosticsStore.log("app", "snapshot failed: \(message)")
+          DiagnosticsStore.log("app", "snapshot failed: \(message)", level: .warning)
         }
         state.connection = .failed(message)
         return .none
@@ -300,6 +301,7 @@ struct RemoteAppFeature {
 
       case .sendText(let worktreeID, let tabID, let text):
         guard !text.isEmpty else { return .none }
+        activityRecorder("terminal_send")
         return runCommand(&state, state.host.commands.sendText(worktreeID: worktreeID, tabID: tabID, text: text))
 
       case .archiveTapped(let worktree):
@@ -318,6 +320,7 @@ struct RemoteAppFeature {
         return .none
 
       case .destination(.presented(.alert(.confirmArchive(let worktreeID)))):
+        activityRecorder("worktree_archive")
         if state.selectedWorktreeID == worktreeID { state.selectedWorktreeID = nil }
         return runCommand(&state, state.host.commands.archiveWorktree(worktreeID: worktreeID))
 
@@ -362,6 +365,7 @@ struct RemoteAppFeature {
         return .send(.refresh)
 
       case .commandFinished(.failure(let error)):
+        activityRecorder("command", outcome: .failed, message: error.localizedDescription)
         state.actionInFlight = false
         state.pendingOpen = nil
         state.banner = error.localizedDescription
@@ -377,6 +381,7 @@ struct RemoteAppFeature {
         return .none
 
       case .pushTapped(let payload):
+        activityRecorder("push_tapped", attributes: ["kind": payload.surfaceID == nil ? "worktree" : "tab"])
         if let worktreeID = payload.worktreeID { state.selectedWorktreeID = worktreeID }
         guard let surfaceID = payload.surfaceID else { return .send(.refresh) }
         state.pendingOpen = .surface(worktreeID: payload.worktreeID, surfaceID: surfaceID)
@@ -388,6 +393,7 @@ struct RemoteAppFeature {
 
       case .pendingOpenExpired:
         guard state.pendingOpen != nil else { return .none }
+        activityRecorder("open_tab", outcome: .failed, message: Self.tabClosedMessage)
         state.pendingOpen = nil
         state.pendingOpenAsChat = false
         state.banner = Self.tabClosedMessage
@@ -510,20 +516,25 @@ struct RemoteAppFeature {
     let create = host.commands.newWorktree(
       .init(repositoryID: repository.id, branch: nil, base: nil, fetch: true, pin: false, random: true))
     let start = state.quickWorktreeStartCommand.trimmingCharacters(in: .whitespacesAndNewlines)
-    return .run { [remoteClient] send in
-      await send(
-        .quickWorktreeCreated(
-          Result {
-            let output = try await remoteClient.run(create, host)
-            let worktreeID = NewWorktreeFeature.snapshotWorktreeID(fromOutput: output)
-            if !start.isEmpty {
-              _ = try await remoteClient.run(
-                host.commands.sendToFocusedTab(worktreeID: worktreeID, text: start), host)
-            }
-            return worktreeID
-          }
-        )
-      )
+    return .run { [remoteClient, activityRecorder] send in
+      let started = ContinuousClock.now
+      let result = await Result {
+        let output = try await remoteClient.run(create, host)
+        let worktreeID = NewWorktreeFeature.snapshotWorktreeID(fromOutput: output)
+        if !start.isEmpty {
+          _ = try await remoteClient.run(host.commands.sendToFocusedTab(worktreeID: worktreeID, text: start), host)
+        }
+        return worktreeID
+      }
+      // Fork (activity log): how long "+" took, start command included.
+      switch result {
+      case .success:
+        activityRecorder("quick_worktree", outcome: .ok, duration: started.duration(to: .now))
+      case .failure(let error):
+        activityRecorder(
+          "quick_worktree", outcome: .failed, duration: started.duration(to: .now), message: error.localizedDescription)
+      }
+      await send(.quickWorktreeCreated(result))
     }
   }
 
