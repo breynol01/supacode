@@ -3,6 +3,7 @@ import CustomDump
 import Foundation
 import Sentry
 import SupacodeSettingsShared
+import Synchronization
 
 extension Reducer where State: Equatable {
   @ReducerBuilder<State, Action>
@@ -47,13 +48,30 @@ struct LogActionsReducer<Base: Reducer>: Reducer where Base.State: Equatable {
       }
       return effects
     #else
-      let actionLabel = debugCaseOutput(action)
+      // Read per action: Sentry starts after launch settings load, and never
+      // starts in builds without a DSN, where the label would be discarded.
+      guard let actionLabel = ActionReporting.label(for: action, isReporting: SentrySDK.isEnabled) else {
+        return base.reduce(into: &state, action: action)
+      }
       SentrySDK.logger.info("Action: \(actionLabel)")
       let breadcrumb = Breadcrumb(level: .debug, category: "action")
       breadcrumb.message = actionLabel
       SentrySDK.addBreadcrumb(breadcrumb)
       return base.reduce(into: &state, action: action)
     #endif
+  }
+}
+
+enum ActionReporting {
+  /// The label for `action`, or `nil` without formatting anything while
+  /// reporting is off.
+  static func label(
+    for action: Any,
+    isReporting: @autoclosure () -> Bool,
+    makeLabel: (Any) -> String = { debugCaseOutput($0) }
+  ) -> String? {
+    guard isReporting() else { return nil }
+    return makeLabel(action)
   }
 }
 
@@ -67,7 +85,7 @@ func debugCaseOutput(
     case .enum:
       guard let child = mirror.children.first else {
         let childOutput = "\(value)"
-        return childOutput == "\(typeName(type(of: value)))" ? "" : ".\(childOutput)"
+        return childOutput == "\(TypeNameCache.name(type(of: value)))" ? "" : ".\(childOutput)"
       }
       let childOutput = debugCaseOutputHelp(child.value)
       return ".\(child.label ?? "")\(childOutput.isEmpty ? "" : "(\(childOutput))")"
@@ -85,40 +103,64 @@ func debugCaseOutput(
   }
 
   return (value as? any CustomDebugStringConvertible)?.debugDescription
-    ?? "\(abbreviated ? "" : typeName(type(of: value)))\(debugCaseOutputHelp(value))"
+    ?? "\(abbreviated ? "" : TypeNameCache.name(type(of: value)))\(debugCaseOutputHelp(value))"
 }
 
 private func isUnlabeledArgument(_ label: String) -> Bool {
   label.firstIndex(where: { $0 != "." && !$0.isNumber }) == nil
 }
 
-private func typeName(
-  _ type: Any.Type,
-  qualified: Bool = true,
-  genericsAbbreviated: Bool = true
-) -> String {
-  var name = _typeName(type, qualified: qualified)
-    .replacing(#/\(unknown context at \$[0-9A-Fa-f]+\)\./#, with: "")
-  for _ in 1...10 {
-    let abbreviated =
-      name
-      .replacing(#/\bSwift\.Optional<([^><]+)>/#) { match in
-        "\(match.1)?"
-      }
-      .replacing(#/\bSwift\.Array<([^><]+)>/#) { match in
-        "[\(match.1)]"
-      }
-      .replacing(#/\bSwift\.Dictionary<([^,<]+), ([^><]+)>/#) { match in
-        "[\(match.1): \(match.2)]"
-      }
-    if abbreviated == name { break }
-    name = abbreviated
+enum TypeNameCache {
+  private struct Key: Hashable {
+    let type: ObjectIdentifier
+    let qualified: Bool
+    let genericsAbbreviated: Bool
   }
-  name = name.replacing(#/\w+\.([\w.]+)/#) { match in
-    "\(match.1)"
+
+  private static let names = Mutex<[Key: String]>([:])
+
+  static func name(
+    _ type: Any.Type,
+    qualified: Bool = true,
+    genericsAbbreviated: Bool = true
+  ) -> String {
+    let key = Key(type: ObjectIdentifier(type), qualified: qualified, genericsAbbreviated: genericsAbbreviated)
+    if let cached = names.withLock({ $0[key] }) {
+      return cached
+    }
+    let name = uncachedName(type, qualified: qualified, genericsAbbreviated: genericsAbbreviated)
+    names.withLock { $0[key] = name }
+    return name
   }
-  if genericsAbbreviated {
-    name = name.replacing(#/<.+>/#, with: "")
+
+  static func uncachedName(
+    _ type: Any.Type,
+    qualified: Bool = true,
+    genericsAbbreviated: Bool = true
+  ) -> String {
+    var name = _typeName(type, qualified: qualified)
+      .replacing(#/\(unknown context at \$[0-9A-Fa-f]+\)\./#, with: "")
+    for _ in 1...10 {
+      let abbreviated =
+        name
+        .replacing(#/\bSwift\.Optional<([^><]+)>/#) { match in
+          "\(match.1)?"
+        }
+        .replacing(#/\bSwift\.Array<([^><]+)>/#) { match in
+          "[\(match.1)]"
+        }
+        .replacing(#/\bSwift\.Dictionary<([^,<]+), ([^><]+)>/#) { match in
+          "[\(match.1): \(match.2)]"
+        }
+      if abbreviated == name { break }
+      name = abbreviated
+    }
+    name = name.replacing(#/\w+\.([\w.]+)/#) { match in
+      "\(match.1)"
+    }
+    if genericsAbbreviated {
+      name = name.replacing(#/<.+>/#, with: "")
+    }
+    return name
   }
-  return name
 }
