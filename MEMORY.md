@@ -244,3 +244,10 @@ Durable facts and records of completed work. Historical; for current policy, `AG
 - When another session moves the branch below `fork/harness-fixes`, `sync.sh` merges it forward first, so the next upstream sync replays the fixes only (test-sync.sh case 12).
 - Lesson: the harness records its verdict as a comment ("## Code Review: APPROVED"), not as a GitHub review. `reviewDecision` is always empty.
 - Lesson: a worktree create still wastes one reload when it lands during the 30 s background refresh. The replacement is also a full load, so nothing is lost.
+
+## 2027-01-01: one stall is one digest line, logged in order, issue #171
+
+- The Dec 30 digest listed one 9 s stall twice, the second as "no recovery logged": the watchdog launched `sample` before logging `main_thread_stall`, so the recovery, logged from another queue, got in first. Stall events now carry the time they were detected and go through one serial queue, enqueued under the detector's lock; the stall is logged before `sample` launches, and the capture folder always arrives in `main_thread_stall_sampled` (no `capture` on `main_thread_stall` any more). The queue lives in `StallEventLog`, which takes its log sink and sampler as closures so `MainThreadWatchdogTests` can hold the sampler open and check the order.
+- `findStalls` also joins a recovery logged up to 10 s before a stall whose `started_at` falls inside the recovery's span, which repairs logs already written, and attaches a sample logged up to 10 s after a recovery.
+- The watchdog thread runs at `.userInitiated`: that stall was noticed at 8.4 s, not 5 s.
+- A stale build with equal version strings reads "same version, rebuilt at <installed_at>"; fork rebuilds keep upstream's version.

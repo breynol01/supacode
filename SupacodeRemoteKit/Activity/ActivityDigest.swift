@@ -177,26 +177,49 @@ public struct ActivityDigest: Equatable, Sendable {
       && heartbeatGaps.isEmpty && staleBuilds.isEmpty
   }
 
-  /// Pairs each `main_thread_stall` with the next recovery.
+  /// How far out of order a stall's events may be logged and still be joined:
+  /// builds before #171 launched `sample` ahead of the stall's log line, so the
+  /// recovery could get in first and the sample could start after it.
+  static let stallEventSlack: TimeInterval = 10
+
+  /// Pairs each `main_thread_stall` with its recovery: the next one, or one
+  /// logged just before it that covers the same span (#171).
   private static func findStalls(_ events: [ActivityEvent]) -> [Stall] {
     var result: [Stall] = []
+    /// When the last entry came from a recovery with no open stall: its time.
+    var unmatchedRecoveryAt: Date?
     for event in events where event.source == "mac" {
       switch event.event {
       case "main_thread_stall":
         let start = event.attributes["started_at"].flatMap { try? Date($0, strategy: .iso8601) } ?? event.timestamp
-        result.append(Stall(start: start, durationMs: nil, capture: event.attributes["capture"]))
+        if let recoveredAt = unmatchedRecoveryAt, let last = result.indices.last,
+          event.timestamp.timeIntervalSince(recoveredAt) <= stallEventSlack,
+          // `started_at` has whole seconds, and ran late by the sample launch.
+          start >= result[last].start.addingTimeInterval(-1), start <= recoveredAt
+        {
+          result[last].capture = event.attributes["capture"]
+        } else {
+          result.append(Stall(start: start, durationMs: nil, capture: event.attributes["capture"]))
+        }
+        unmatchedRecoveryAt = nil
       case "main_thread_stall_sampled":
-        // A long stall sampled late, past the rate limit (#114).
-        if let index = result.lastIndex(where: { $0.durationMs == nil }), result[index].capture == nil {
-          result[index].capture = event.attributes["capture"]
+        // Sampled after the stall was logged: at its start (#171), or late,
+        // past the rate limit (#114). A short stall may have recovered already.
+        guard let last = result.indices.last, result[last].capture == nil else { continue }
+        let stall = result[last]
+        let recoveredAt = stall.durationMs.map { stall.start.addingTimeInterval(Double($0) / 1000) }
+        if recoveredAt.map({ event.timestamp.timeIntervalSince($0) <= stallEventSlack }) ?? true {
+          result[last].capture = event.attributes["capture"]
         }
       case "main_thread_stall_recovered":
         if let index = result.lastIndex(where: { $0.durationMs == nil }) {
           result[index].durationMs = event.durationMs
+          unmatchedRecoveryAt = nil
         } else {
-          // Its stall began before the window.
+          // Its stall began before the window, or is logged next (#171).
           let start = event.timestamp.addingTimeInterval(-Double(event.durationMs ?? 0) / 1000)
           result.append(Stall(start: start, durationMs: event.durationMs, capture: nil))
+          unmatchedRecoveryAt = event.timestamp
         }
       default:
         continue
@@ -466,8 +489,16 @@ public struct ActivityDigest: Equatable, Sendable {
       for stale in staleBuilds {
         let running = stale.attributes["running_build"] ?? "?"
         let installed = stale.attributes["installed_build"] ?? "?"
-        lines.append(
-          "- Stale build at \(stale.timestamp.formatted(time)): running \(running), installed \(installed)")
+        // Fork rebuilds keep upstream's version, so equal strings are not a false alarm (#171).
+        let rebuiltAt = stale.attributes["installed_at"].flatMap { try? Date($0, strategy: .iso8601) }
+        if running == installed, let rebuiltAt {
+          lines.append(
+            "- Stale build at \(stale.timestamp.formatted(time)): same version, rebuilt at"
+              + " \(rebuiltAt.formatted(time)) (\(running))")
+        } else {
+          lines.append(
+            "- Stale build at \(stale.timestamp.formatted(time)): running \(running), installed \(installed)")
+        }
       }
     }
 

@@ -102,11 +102,82 @@ nonisolated struct BuildStamp: Equatable, Sendable {
   }
 }
 
+/// Fork (remote hardening): writes the watchdog's stall events from one
+/// serial queue, each stamped with the time it was detected, so a recovery
+/// can never be logged ahead of its stall and a slow `sample` launch cannot
+/// delay the stall's own line (#171). `enqueue` only queues: neither the log
+/// write nor the launch may add to a stall.
+nonisolated final class StallEventLog: Sendable {
+  typealias Record = @Sendable (_ event: String, _ properties: [String: Any], _ timestamp: Date) -> Void
+
+  private let queue = DispatchQueue(
+    label: "app.supabit.supacode.main-thread-watchdog.events", qos: .userInitiated)
+  private let record: Record
+  /// Starts a `sample` and returns its folder, or nil when it could not.
+  private let sample: @Sendable () -> URL?
+
+  init(record: @escaping Record, sample: @escaping @Sendable () -> URL?) {
+    self.record = record
+    self.sample = sample
+  }
+
+  func enqueue(_ actions: [StallDetector.Action], detectedAt: Date) {
+    for action in actions where action != .sendPing {
+      queue.async { [self] in log(action, detectedAt: detectedAt) }
+    }
+  }
+
+  /// Returns once everything queued so far is written.
+  func flush() {
+    queue.sync {}
+  }
+
+  private func log(_ action: StallDetector.Action, detectedAt: Date) {
+    switch action {
+    case .sendPing:
+      break
+    case .stallStarted(let waited, let capture):
+      record(
+        "main_thread_stall",
+        [
+          "waited_ms": Self.milliseconds(waited),
+          "started_at": detectedAt.addingTimeInterval(-Self.seconds(waited)).ISO8601Format(),
+        ],
+        detectedAt)
+      if capture { logSample(waited: waited) }
+    case .longStallCapture(let waited):
+      logSample(waited: waited)
+    case .recovered(let duration):
+      record("main_thread_stall_recovered", ["duration_ms": Self.milliseconds(duration)], detectedAt)
+    }
+  }
+
+  private func logSample(waited: Duration) {
+    guard let folder = sample() else { return }
+    record(
+      "main_thread_stall_sampled",
+      ["waited_ms": Self.milliseconds(waited), "capture": folder.path(percentEncoded: false)],
+      Date())
+  }
+
+  static func milliseconds(_ duration: Duration) -> Int {
+    Int(seconds(duration) * 1000)
+  }
+
+  private static func seconds(_ duration: Duration) -> TimeInterval {
+    let parts = duration.components
+    return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
+  }
+}
+
 /// Fork (remote hardening): a background thread that pings the main queue
-/// every second. A ping unanswered for 5 s logs `main_thread_stall` and takes
-/// one `sample` of the process into `~/Library/Logs/Supacode/hangs/` (at most
-/// one per 10 min, plus one for any unsampled stall that passes 10 s, logged
-/// as `main_thread_stall_sampled`, #114); the answer logs `main_thread_stall_recovered` (#99). Every
+/// every second. A ping unanswered for 5 s logs `main_thread_stall`, then
+/// takes one `sample` of the process into `~/Library/Logs/Supacode/hangs/` (at
+/// most one per 10 min, plus one for any unsampled stall that passes 10 s,
+/// #114) and logs its folder as `main_thread_stall_sampled`; the answer logs
+/// `main_thread_stall_recovered` (#99). Those events carry the time they were
+/// detected and are written from one serial queue, so a recovery can never
+/// be logged ahead of its stall (#171). Every
 /// 15 min it logs a `heartbeat`, and once per launch `app_build_stale` when
 /// the app on disk is newer than this process (#105).
 ///
@@ -127,6 +198,9 @@ nonisolated final class MainThreadWatchdog: Sendable {
   }
 
   private let state = Mutex(State())
+  private let events = StallEventLog(
+    record: { ActivityLog.capture($0, $1, at: $2) },
+    sample: { MainThreadWatchdog.captureSample() })
   private let clock = SuspendingClock()
   private let processStarted = Date()
   private let runningBuild: BuildStamp
@@ -153,60 +227,45 @@ nonisolated final class MainThreadWatchdog: Sendable {
       }
     }
     thread.name = "supacode.main-thread-watchdog"
-    thread.qualityOfService = .utility
+    // It does almost nothing per tick, and is needed most when the Mac is busy (#171).
+    thread.qualityOfService = .userInitiated
     thread.start()
   }
 
   private func tick() {
     let now = clock.now
-    let (actions, heartbeatDue) = state.withLock { state in
+    let (sendPing, heartbeatDue) = state.withLock { state in
       let actions = state.detector.tick(now: now)
+      enqueue(actions)
       let due = state.lastHeartbeat.map { $0.duration(to: now) >= Self.heartbeatInterval } ?? true
       if due { state.lastHeartbeat = now }
-      return (actions, due)
+      return (actions.contains(.sendPing), due)
     }
-    for action in actions { perform(action) }
+    if sendPing { ping(sentAt: now) }
     if heartbeatDue { writeHeartbeat() }
   }
 
-  private func perform(_ action: StallDetector.Action) {
-    switch action {
-    case .sendPing:
-      let sentAt = state.withLock { $0.detector.outstandingSince } ?? clock.now
-      DispatchQueue.main.async { [self] in
-        let visible = MainActor.assumeIsolated {
-          NSApp?.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
-        }
-        let now = clock.now
-        let actions = state.withLock { state in
-          state.windowVisible = visible
-          return state.detector.pong(sentAt: sentAt, now: now)
-        }
-        // Off the main thread: the log write must never add to a stall.
-        DispatchQueue.global(qos: .utility).async { [self] in
-          for action in actions { perform(action) }
-        }
+  private func ping(sentAt: SuspendingClock.Instant) {
+    DispatchQueue.main.async { [self] in
+      let visible = MainActor.assumeIsolated {
+        NSApp?.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
       }
-    case .stallStarted(let waited, let capture):
-      let folder = capture ? captureSample() : nil
-      var properties: [String: Any] = [
-        "waited_ms": Self.milliseconds(waited),
-        "started_at": Date().addingTimeInterval(-Self.seconds(waited)).ISO8601Format(),
-      ]
-      if let folder { properties["capture"] = folder.path(percentEncoded: false) }
-      ActivityLog.capture("main_thread_stall", properties)
-    case .longStallCapture(let waited):
-      guard let folder = captureSample() else { return }
-      ActivityLog.capture(
-        "main_thread_stall_sampled",
-        ["waited_ms": Self.milliseconds(waited), "capture": folder.path(percentEncoded: false)])
-    case .recovered(let duration):
-      ActivityLog.capture("main_thread_stall_recovered", ["duration_ms": Self.milliseconds(duration)])
+      let now = clock.now
+      state.withLock { state in
+        state.windowVisible = visible
+        enqueue(state.detector.pong(sentAt: sentAt, now: now))
+      }
     }
   }
 
+  /// Call with `state` locked, so events queue in the order the detector
+  /// produced them.
+  private func enqueue(_ actions: [StallDetector.Action]) {
+    events.enqueue(actions, detectedAt: Date())
+  }
+
   /// `sample <pid> 5` into a new `hangs/<timestamp>/` folder, asynchronously.
-  private func captureSample() -> URL? {
+  private static func captureSample() -> URL? {
     guard let logs = ActivityLog.shared?.directory else { return nil }
     let stamp = Date().ISO8601Format(.iso8601.year().month().day().time(includingFractionalSeconds: false))
       .replacing(":", with: "")
@@ -238,7 +297,7 @@ nonisolated final class MainThreadWatchdog: Sendable {
       "screen_locked": Self.screenLocked(),
       "running_build": "\(runningBuild.version) (\(runningBuild.build))",
     ]
-    if let latency { properties["ping_ms"] = Self.milliseconds(latency) }
+    if let latency { properties["ping_ms"] = StallEventLog.milliseconds(latency) }
     if let visible { properties["window_visible"] = visible }
     let installed = BuildStamp.onDisk(bundleURL: Bundle.main.bundleURL)
     if let installed {
@@ -263,14 +322,5 @@ nonisolated final class MainThreadWatchdog: Sendable {
   private static func screenLocked() -> Bool {
     guard let session = CGSessionCopyCurrentDictionary() as? [String: Any] else { return false }
     return (session["CGSSessionScreenIsLocked"] as? Bool) ?? false
-  }
-
-  private static func milliseconds(_ duration: Duration) -> Int {
-    Int(seconds(duration) * 1000)
-  }
-
-  private static func seconds(_ duration: Duration) -> TimeInterval {
-    let parts = duration.components
-    return TimeInterval(parts.seconds) + TimeInterval(parts.attoseconds) / 1e18
   }
 }

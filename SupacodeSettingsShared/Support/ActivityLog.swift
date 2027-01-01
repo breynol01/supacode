@@ -33,9 +33,9 @@ public nonisolated enum ActivityLog {
   }
 
   /// Records an analytics-style event; see `ActivityEvent.fromProperties`.
-  public static func capture(_ event: String, _ properties: [String: Any]? = nil) {
+  public static func capture(_ event: String, _ properties: [String: Any]? = nil, at timestamp: Date = Date()) {
     guard let shared else { return }
-    shared.record(.fromProperties(event, properties: properties, source: source))
+    shared.record(.fromProperties(event, properties: properties, source: source, timestamp: timestamp))
   }
 
   public static func log(_ level: ActivityEvent.Level, category: String, message: String) {
