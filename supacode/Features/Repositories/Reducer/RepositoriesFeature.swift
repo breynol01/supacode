@@ -540,7 +540,8 @@ struct RepositoriesFeature {
       Worktree,
       repositoryID: Repository.ID,
       pendingID: Worktree.ID,
-      ownership: WorktreeCreationOwnership
+      ownership: WorktreeCreationOwnership,
+      timing: WorktreeCreationTiming = WorktreeCreationTiming()
     )
     /// `cleanupTarget` is set only once the pre-flight cleared the target; it is reaped only if git registered it.
     case createRandomWorktreeFailed(
@@ -2173,7 +2174,11 @@ struct RepositoriesFeature {
         let listWorktrees = gitClient.registeredWorktrees
         let createWorktreeStream = gitClient.createWorktreeStream
         let isValidBranchName = gitClient.isValidBranchName
+        let clock = clock
         return .run { send in
+          // Fork (activity log): where a creation's time goes (#172).
+          let stopwatch = WorktreeCreationStopwatch(clock)
+          var timing = WorktreeCreationTiming()
           var cleanupTarget: WorktreeCreationCleanupTarget?
           var progress = WorktreeCreationProgress(
             stage: .loadingLocalBranches,
@@ -2403,6 +2408,8 @@ struct RepositoriesFeature {
                     progress: progress
                   )
                 )
+                let fetchStart = stopwatch.elapsed()
+                defer { timing.fetchMs = WorktreeCreationTiming.milliseconds(stopwatch.elapsed() - fetchStart) }
                 do {
                   try await gitClient.fetchRemote(matchedRemote, repository.rootURL)
                 } catch {
@@ -2550,6 +2557,7 @@ struct RepositoriesFeature {
               target.baseCommit = await gitClient.resolveCommit(baseRevision, repository.rootURL)
               cleanupTarget = target
             }
+            var wtCopyStart: Duration?
             let stream = createWorktreeStream(
               name,
               repository.rootURL,
@@ -2564,6 +2572,9 @@ struct RepositoriesFeature {
               case .outputLine(let outputLine):
                 if outputLine.source == .stderr, cleanupTarget?.isWorktreeAddAnnouncement(outputLine.text) == true {
                   cleanupTarget?.startedWorktreeAdd = true
+                }
+                if wtCopyStart == nil, WorktreeCreationTiming.isWtCopyAnnouncement(outputLine) {
+                  wtCopyStart = stopwatch.elapsed()
                 }
                 let line = outputLine.text.trimmingCharacters(in: .whitespacesAndNewlines)
                 guard !line.isEmpty else {
@@ -2584,14 +2595,21 @@ struct RepositoriesFeature {
                 // worktree exists), so it surfaces as an alert, never a failed
                 // creation.
                 var copyFailureMessage: String? = supaignorePlanFailure
+                if let wtCopyStart {
+                  timing.copyMs = WorktreeCreationTiming.milliseconds(stopwatch.elapsed() - wtCopyStart)
+                  timing.filesCopied = progress.ignoredFilesToCopyCount + progress.untrackedFilesToCopyCount
+                }
                 if supaignoreActive, let plan = supaignoreCopyPlan, !plan.isEmpty {
                   progress.appendOutputLine(
                     "Copying \(plan.ignored.count + plan.untracked.count) filtered files",
                     maxLines: worktreeCreationProgressLineLimit
                   )
                   await send(.pendingWorktreeProgressUpdated(id: pendingID, progress: progress))
+                  let copyStart = stopwatch.elapsed()
                   let outcome = await gitClient.copyWorktreeArtifacts(
                     plan, repository.rootURL, newWorktree.workingDirectory)
+                  timing.copyMs = WorktreeCreationTiming.milliseconds(stopwatch.elapsed() - copyStart)
+                  timing.filesCopied = outcome.copied
                   if outcome.failed > 0 {
                     copyFailureMessage =
                       "\(outcome.failed) file(s) could not be copied. \(outcome.firstErrorDescription ?? "")"
@@ -2630,12 +2648,14 @@ struct RepositoriesFeature {
                   } else {
                     .adopted
                   }
+                timing.durationMs = WorktreeCreationTiming.milliseconds(stopwatch.elapsed())
                 await send(
                   .createRandomWorktreeSucceeded(
                     newWorktree,
                     repositoryID: repository.id,
                     pendingID: pendingID,
-                    ownership: ownership
+                    ownership: ownership,
+                    timing: timing
                   )
                 )
                 // Coalesce copy + upstream advisories into one alert; a second
@@ -4896,7 +4916,8 @@ struct RepositoriesFeature {
         let worktree,
         let repositoryID,
         let pendingID,
-        let ownership
+        let ownership,
+        let timing
       ):
         let permit = state.licensePermits.removeValue(forKey: pendingID)
         state.cancelledPendingWorktrees.removeValue(forKey: pendingID)
@@ -4910,7 +4931,15 @@ struct RepositoriesFeature {
           }
         }
         let licenseEffect = completeLicensePermit(permit)
-        analyticsClient.capture("worktree_created", nil)
+        analyticsClient.capture(  // Fork (activity log)
+          "worktree_created",
+          [
+            "duration_ms": timing.durationMs,
+            "fetch_ms": timing.fetchMs,
+            "copy_ms": timing.copyMs,
+            "files_copied": timing.filesCopied,
+          ]
+        )
         // Capture the pending row's cargo (customization, pin intent, background
         // opt-out) BEFORE the pending drops so the bucketed Item reflects it from
         // the first paint after the swap to the real worktree.

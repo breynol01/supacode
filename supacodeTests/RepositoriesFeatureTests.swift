@@ -945,6 +945,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: initialState) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
       $0.gitClient.remoteNames = { _ in ["origin"] }
       $0.gitClient.branchInventory = { _, _ in
@@ -999,6 +1000,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: initialState) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
       $0.gitClient.remoteNames = { _ in ["origin"] }
       $0.gitClient.branchInventory = { _, _ in GitBranchInventory() }
@@ -1361,6 +1363,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isValidBranchName = { _, _ in true }
@@ -1488,6 +1491,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: initialState) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.gitClient.automaticWorktreeBaseRef = { root in
         if root.path(percentEncoded: false) == repoRootA {
           await promptLoadGate.wait()
@@ -1591,6 +1595,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.isValidBranchName = { _, _ in false }
       $0.gitClient.localBranchNames = { _ in [] }
@@ -1632,6 +1637,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.isValidBranchName = { _, _ in true }
       $0.gitClient.localBranchNames = { _ in ["main", "experiments/a", "experiments/b"] }
@@ -1670,6 +1676,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.isValidBranchName = { _, _ in true }
       $0.gitClient.localBranchNames = { _ in ["main"] }
@@ -1717,6 +1724,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.isValidBranchName = { _, _ in true }
       $0.gitClient.localBranchNames = { _ in ["main"] }
@@ -1754,6 +1762,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.isValidBranchName = { _, _ in true }
       $0.gitClient.localBranchNames = { _ in ["main"] }
@@ -1780,7 +1789,7 @@ struct RepositoriesFeatureTests {
       )
     )
     await store.receive {
-      guard case .createRandomWorktreeSucceeded(_, _, _, let ownership) = $0 else { return false }
+      guard case .createRandomWorktreeSucceeded(_, _, _, let ownership, _) = $0 else { return false }
       return ownership != .adopted
     }
     await store.finish()
@@ -1800,6 +1809,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.isValidBranchName = { _, _ in true }
       $0.gitClient.localBranchNames = { _ in ["main"] }
@@ -1824,7 +1834,7 @@ struct RepositoriesFeatureTests {
       )
     )
     await store.receive {
-      guard case .createRandomWorktreeSucceeded(_, _, _, let ownership) = $0 else { return false }
+      guard case .createRandomWorktreeSucceeded(_, _, _, let ownership, _) = $0 else { return false }
       return ownership == .adopted
     }
     await store.finish()
@@ -1838,6 +1848,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.isValidBranchName = { _, _ in true }
       $0.gitClient.localBranchNames = { _ in ["main"] }
@@ -1862,7 +1873,7 @@ struct RepositoriesFeatureTests {
       )
     )
     await store.receive {
-      guard case .createRandomWorktreeSucceeded(_, _, _, let ownership) = $0 else { return false }
+      guard case .createRandomWorktreeSucceeded(_, _, _, let ownership, _) = $0 else { return false }
       return ownership == .adopted
     }
     await store.finish()
@@ -1878,6 +1889,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.isValidBranchName = { _, _ in true }
       $0.gitClient.localBranchNames = { _ in
@@ -1923,6 +1935,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.isValidBranchName = { _, _ in true }
       $0.gitClient.localBranchNames = { _ in ["main"] }
@@ -1971,6 +1984,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.isValidBranchName = { _, _ in true }
       $0.gitClient.localBranchNames = { _ in ["main"] }
@@ -2005,6 +2019,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.isValidBranchName = { _, _ in true }
       $0.gitClient.localBranchNames = { _ in ["main", "other"] }
@@ -2041,6 +2056,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in ["main"] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -2087,6 +2103,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.analyticsClient.capture = { _, _ in }
       $0.gitClient.isValidBranchName = { _, _ in true }
@@ -2123,6 +2140,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.isValidBranchName = { _, _ in true }
       $0.gitClient.localBranchNames = { _ in ["main", "experiments/a"] }
@@ -2159,6 +2177,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.isValidBranchName = { _, _ in true }
       $0.gitClient.localBranchNames = { _ in ["main"] }
@@ -2198,6 +2217,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .constant(UUID(uuidString: "00000000-0000-0000-0000-000000000001")!)
       $0.gitClient.localBranchNames = { _ in
         try await validationClock.sleep(for: .seconds(1))
@@ -2231,6 +2251,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .constant(UUID(uuidString: "00000000-0000-0000-0000-000000000001")!)
       $0.gitClient.localBranchNames = { _ in
         try await validationClock.sleep(for: .seconds(1))
@@ -2620,6 +2641,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -2674,6 +2696,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -2717,6 +2740,139 @@ struct RepositoriesFeatureTests {
     #expect(store.state.alert == nil)
   }
 
+  @Test(.dependencies) func worktreeCreatedCaptureCarriesTiming() async {
+    let repoRoot = "/tmp/repo"
+    let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [mainWorktree])
+    let createdWorktree = makeWorktree(id: "/tmp/repo/swift-otter", name: "swift-otter", repoRoot: repoRoot)
+    let captured = LockIsolated<[String: Int]?>(nil)
+    let store = TestStore(initialState: makeState(repositories: [repository])) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.analyticsClient.capture = { event, properties in
+        guard event == "worktree_created" else { return }
+        let integers = (properties ?? [:]).compactMapValues { $0 as? Int }
+        captured.setValue(integers)
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(
+      .createRandomWorktreeSucceeded(
+        createdWorktree,
+        repositoryID: repository.id,
+        pendingID: "pending:test",
+        ownership: .adopted,
+        timing: WorktreeCreationTiming(durationMs: 11_100, fetchMs: 400, copyMs: 9_800, filesCopied: 64_000)
+      )
+    )
+
+    #expect(
+      captured.value == ["duration_ms": 11_100, "fetch_ms": 400, "copy_ms": 9_800, "files_copied": 64_000])
+  }
+
+  /// Runs a creation whose stubs advance `clock`, and returns what `worktree_created` carried.
+  private func capturedCreationTiming(
+    clock: TestClock<Duration>,
+    supaignore: SupaignoreResolution,
+    wtEvents: [(elapsed: Duration, event: GitWorktreeCreateEvent)]
+  ) async -> [String: Int]? {
+    let repoRoot = "/tmp/repo"
+    let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
+    let repository = makeRepository(id: repoRoot, worktrees: [mainWorktree])
+    @Shared(.settingsFile) var settingsFile
+    $settingsFile.withLock {
+      $0.global.promptForWorktreeCreation = false
+      $0.global.fetchOriginBeforeWorktreeCreation = true
+      $0.global.copyIgnoredOnWorktreeCreate = true
+      $0.global.copyUntrackedOnWorktreeCreate = true
+    }
+    let plan = WorktreeCopyPlan.survivors(
+      ignoredCandidates: ["a.o"], untrackedCandidates: [".env", "config"], excluded: [])
+    let captured = LockIsolated<[String: Int]?>(nil)
+    let store = TestStore(initialState: makeState(repositories: [repository])) {
+      RepositoriesFeature()
+    } withDependencies: {
+      $0.continuousClock = clock
+      $0.uuid = .incrementing
+      $0.gitClient.localBranchNames = { _ in [] }
+      $0.gitClient.isBareRepository = { _ in false }
+      $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
+      $0.gitClient.remoteNames = { _ in ["origin"] }
+      $0.gitClient.fetchRemote = { _, _ in await clock.advance(by: .milliseconds(400)) }
+      $0.gitClient.resolveSupaignore = { _, _, _, _ in supaignore }
+      $0.gitClient.worktreeCopyPlan = { _, _, _, _ in plan }
+      $0.gitClient.copyWorktreeArtifacts = { _, _, _ in
+        await clock.advance(by: .milliseconds(300))
+        return WorktreeArtifactCopier.Outcome(copied: 2, failed: 0, firstErrorDescription: nil)
+      }
+      $0.gitClient.ignoredFileCount = { _ in 5 }
+      $0.gitClient.untrackedFileCount = { _ in 2 }
+      $0.gitClient.createWorktreeStream = { _, _, _, _, _, _, _ in
+        // Pull-based, so the reducer handles each event before the clock moves again.
+        let next = LockIsolated(0)
+        return AsyncThrowingStream(unfolding: {
+          let index = next.withValue { value in
+            value += 1
+            return value - 1
+          }
+          guard index < wtEvents.count else { return nil }
+          await clock.advance(by: wtEvents[index].elapsed)
+          return wtEvents[index].event
+        })
+      }
+      $0.gitClient.worktrees = { _ in [mainWorktree] }
+      $0.analyticsClient.capture = { event, properties in
+        guard event == "worktree_created" else { return }
+        captured.setValue((properties ?? [:]).compactMapValues { $0 as? Int })
+      }
+    }
+    store.exhaustivity = .off
+
+    await store.send(.createRandomWorktreeInRepository(repository.id))
+    await store.receive(\.createRandomWorktreeSucceeded)
+    await store.finish()
+    return captured.value
+  }
+
+  @Test(.dependencies) func worktreeCreatedCaptureTimesWtCopyAfterWorktreeAdd() async {
+    let createdWorktree = makeWorktree(id: "/tmp/repo/swift-otter", name: "swift-otter", repoRoot: "/tmp/repo")
+    let captured = await capturedCreationTiming(
+      clock: TestClock(),
+      supaignore: .absent,
+      wtEvents: [
+        (.seconds(1), .outputLine(ShellStreamLine(source: .stderr, text: "copy .build"))),
+        (.milliseconds(9_800), .finished(createdWorktree)),
+      ]
+    )
+
+    // The second before `wt` announces its first copy is `git worktree add`, not copying.
+    #expect(captured == ["duration_ms": 11_200, "fetch_ms": 400, "copy_ms": 9_800, "files_copied": 7])
+  }
+
+  @Test(.dependencies) func worktreeCreatedCaptureReportsNoCopyWhenWtCopiesNothing() async {
+    let createdWorktree = makeWorktree(id: "/tmp/repo/swift-otter", name: "swift-otter", repoRoot: "/tmp/repo")
+    let captured = await capturedCreationTiming(
+      clock: TestClock(),
+      supaignore: .absent,
+      wtEvents: [(.seconds(1), .finished(createdWorktree))]
+    )
+
+    // `wt` handed back an existing worktree: the pre-run counts were never copied.
+    #expect(captured == ["duration_ms": 1_400, "fetch_ms": 400, "copy_ms": 0, "files_copied": 0])
+  }
+
+  @Test(.dependencies) func worktreeCreatedCaptureTimesSupaignoreCopy() async {
+    let createdWorktree = makeWorktree(id: "/tmp/repo/swift-otter", name: "swift-otter", repoRoot: "/tmp/repo")
+    let captured = await capturedCreationTiming(
+      clock: TestClock(),
+      supaignore: .resolved(EffectiveSupaignorePatterns("node_modules/\n")!),
+      wtEvents: [(.seconds(1), .finished(createdWorktree))]
+    )
+
+    #expect(captured == ["duration_ms": 1_700, "fetch_ms": 400, "copy_ms": 300, "files_copied": 2])
+  }
+
   @Test(.dependencies) func createWorktreeWithoutSupaignoreDelegatesCopyToWt() async {
     let repoRoot = "/tmp/repo"
     let mainWorktree = makeWorktree(id: repoRoot, name: "main", repoRoot: repoRoot)
@@ -2733,6 +2889,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -2781,6 +2938,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -2827,6 +2985,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -2879,6 +3038,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -2936,6 +3096,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -2985,6 +3146,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -3035,6 +3197,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -3079,6 +3242,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -3124,6 +3288,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -3168,6 +3333,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -3215,6 +3381,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -3262,6 +3429,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -3307,6 +3475,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -3359,6 +3528,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -3401,6 +3571,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.worktrees = { _ in
@@ -3473,6 +3644,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -3511,6 +3683,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -4153,6 +4326,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -4200,6 +4374,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isBareRepository = { _ in false }
@@ -4320,6 +4495,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
       $0.gitClient.remoteNames = { _ in ["origin"] }
@@ -4374,6 +4550,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
       $0.gitClient.remoteNames = { _ in ["origin"] }
@@ -4424,6 +4601,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: makeState(repositories: [repository])) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
       $0.gitClient.remoteNames = { _ in ["origin"] }
@@ -4486,6 +4664,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
       $0.gitClient.remoteNames = { _ in ["origin"] }
@@ -4531,6 +4710,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.automaticWorktreeBaseRef = { _ in "origin/main" }
       $0.gitClient.remoteNames = { _ in ["origin"] }
@@ -13380,6 +13560,7 @@ struct RepositoriesFeatureTests {
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.gitClient.createWorktreeStream = { _, _, _, _, _, _, _ in
         AsyncThrowingStream { continuation in
           Issue.record("createWorktreeStream must not run for folder repositories")

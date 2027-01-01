@@ -1,4 +1,5 @@
 import Foundation
+import SupacodeSettingsShared
 
 /// What sits at a worktree target before `wt` runs.
 nonisolated enum WorktreeTargetState: Equatable, Sendable {
@@ -30,6 +31,37 @@ nonisolated enum WorktreeCreationOwnership: Equatable, Sendable {
   case created(WorktreeCreationCleanupTarget)
   /// `wt` handed back a worktree that predates this creation, which a cancel must not delete.
   case adopted
+}
+
+/// Where a creation's time went, reported on `worktree_created`. Counts and durations only.
+nonisolated struct WorktreeCreationTiming: Equatable, Sendable {
+  var durationMs = 0
+  var fetchMs = 0
+  /// Copying only: from `wt`'s first `copy` line (after `git worktree add`), or the filtered copy itself.
+  var copyMs = 0
+  /// Files the copy reported, or the pre-copy listing when `wt` copies (it clones whole folders).
+  var filesCopied = 0
+
+  static func milliseconds(_ duration: Duration) -> Int {
+    let parts = duration.components
+    return Int(parts.seconds * 1000 + parts.attoseconds / 1_000_000_000_000_000)
+  }
+
+  /// Whether `line` is `wt --verbose` announcing an entry it is about to copy (stderr), with or without a counter.
+  static func isWtCopyAnnouncement(_ line: ShellStreamLine) -> Bool {
+    guard line.source == .stderr else { return false }
+    return line.text.hasPrefix("copy ") || (line.text.hasPrefix("[") && line.text.contains("] copy "))
+  }
+}
+
+/// Elapsed time on an injected clock, so tests drive it with `TestClock`.
+nonisolated struct WorktreeCreationStopwatch: Sendable {
+  let elapsed: @Sendable () -> Duration
+
+  init<C: Clock<Duration>>(_ clock: C) {
+    let start = clock.now
+    elapsed = { start.duration(to: clock.now) }
+  }
 }
 
 /// Checks that keep a worktree creation from landing on refs or folders it doesn't own.

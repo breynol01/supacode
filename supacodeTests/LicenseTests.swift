@@ -466,6 +466,7 @@ struct LicenseTests {
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0[LicenseClient.self].isEnforced = true
       $0[LicenseClient.self].authorizeCreation = { _ in throw LicenseError.licenseRequired(requirement) }
       $0[GitClientDependency.self].createWorktreeStream = { _, _, _, _, _, _, _ in
@@ -500,6 +501,7 @@ struct LicenseTests {
     let store = TestStore(initialState: state) {
       RepositoriesFeature().worktreeCreateInRepoReducer
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0[LicenseClient.self].isEnforced = true
       $0[LicenseClient.self].authorizeCreation = { resource in
         licenseCalls.withValue { $0 += 1 }

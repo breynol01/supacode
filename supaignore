@@ -2,3 +2,5 @@
 /apps/supacode.sh/.wrangler/
 /apps/supacode.sh/.next/
 /apps/supacode.sh/out/
+/build/
+/.build/DerivedData*/

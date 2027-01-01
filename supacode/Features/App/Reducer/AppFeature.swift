@@ -1607,7 +1607,7 @@ struct AppFeature {
         return .send(.license(.deactivate))
       case .license:
         return .none
-      case .repositories(.createRandomWorktreeSucceeded(let worktree, _, let pendingID, _)):
+      case .repositories(.createRandomWorktreeSucceeded(let worktree, _, let pendingID, _, _)):
         // Bind this creation's ack (matched by its pending id) to the real
         // worktree id so its first tab resolves it.
         bindWorktreeNewAck(pendingID: pendingID, to: worktree.id, state: &state)

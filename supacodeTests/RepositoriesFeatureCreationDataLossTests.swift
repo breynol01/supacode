@@ -72,6 +72,7 @@ struct RepositoriesFeatureCreationDataLossTests {
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient = .liveValue
     }
@@ -189,7 +190,7 @@ struct RepositoriesFeatureCreationDataLossTests {
     // The real `wt` output must prove ownership, or a later cancel would leak the worktree.
     await store.receive(
       { action in
-        guard case .createRandomWorktreeSucceeded(_, _, _, .created) = action else { return false }
+        guard case .createRandomWorktreeSucceeded(_, _, _, .created, _) = action else { return false }
         return true
       },
       timeout: .seconds(60)
