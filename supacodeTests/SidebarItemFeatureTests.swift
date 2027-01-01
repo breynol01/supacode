@@ -63,6 +63,25 @@ struct SidebarItemFeatureTests {
     }
   }
 
+  @Test func contextUsageEqualityGuardSkipsNoOps() async {
+    let store = TestStore(initialState: makeState(name: "feature")) {
+      SidebarItemFeature()
+    }
+    await store.send(.contextUsageChanged(42)) {
+      $0.contextUsedPercent = 42
+    }
+    // Same payload: no-op.
+    await store.send(.contextUsageChanged(42))
+    await store.send(.contextUsageChanged(nil)) {
+      $0.contextUsedPercent = nil
+    }
+  }
+
+  @Test func contextUsageNeverInvalidatesSidebarCaches() {
+    // Ticks on every agent turn, so it must not rebuild the sidebar structure.
+    #expect(SidebarItemFeature.Action.contextUsageChanged(80).cacheInvalidations.isEmpty)
+  }
+
   @Test func agentSnapshotEqualityGuardSkipsNoOps() async {
     let store = TestStore(initialState: makeState(name: "feature")) {
       SidebarItemFeature()
