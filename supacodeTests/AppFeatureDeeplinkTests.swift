@@ -2085,6 +2085,7 @@ struct AppFeatureDeeplinkTests {
     ) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
     }
     store.exhaustivity = .off
@@ -2990,6 +2991,7 @@ struct AppFeatureDeeplinkTests {
     ) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
     }
     store.exhaustivity = .off
@@ -3022,6 +3024,7 @@ struct AppFeatureDeeplinkTests {
     ) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isValidBranchName = { _, _ in true }
@@ -3076,6 +3079,7 @@ struct AppFeatureDeeplinkTests {
     ) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isValidBranchName = { _, _ in true }
@@ -3129,6 +3133,7 @@ struct AppFeatureDeeplinkTests {
     ) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isValidBranchName = { _, _ in true }
@@ -3177,6 +3182,7 @@ struct AppFeatureDeeplinkTests {
     ) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isValidBranchName = { _, _ in true }
@@ -3229,6 +3235,7 @@ struct AppFeatureDeeplinkTests {
     ) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isValidBranchName = { _, _ in true }
@@ -3281,6 +3288,7 @@ struct AppFeatureDeeplinkTests {
     ) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isValidBranchName = { _, _ in true }
@@ -3841,6 +3849,7 @@ struct AppFeatureDeeplinkTests {
     ) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.terminalClient.tabExists = { _, _ in true }
       $0.terminalClient.surfaceExists = { _, _, _ in true }
       $0.terminalClient.surfaceExistsInWorktree = { _, _ in true }

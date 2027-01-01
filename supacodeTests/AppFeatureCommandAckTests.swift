@@ -137,6 +137,7 @@ struct AppFeatureCommandAckTests {
     let store = TestStore(initialState: initial) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.terminalClient.send = { _ in }
     }
     store.exhaustivity = .off
@@ -184,6 +185,7 @@ struct AppFeatureCommandAckTests {
     let store = TestStore(initialState: initial) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.terminalClient.send = { _ in }
     }
     store.exhaustivity = .off
@@ -270,6 +272,7 @@ struct AppFeatureCommandAckTests {
     let store = TestStore(initialState: initial) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.terminalClient.send = { _ in }
     }
     store.exhaustivity = .off
@@ -302,6 +305,7 @@ struct AppFeatureCommandAckTests {
     let store = TestStore(initialState: initial) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.terminalClient.send = { _ in }
     }
     store.exhaustivity = .off
@@ -349,6 +353,7 @@ struct AppFeatureCommandAckTests {
     let store = TestStore(initialState: initial) {
       AppFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.terminalClient.send = { _ in }
       $0.gitClient.removeWorktree = { worktree, _ in worktree.workingDirectory }
     }

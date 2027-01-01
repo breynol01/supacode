@@ -56,6 +56,7 @@ struct WorktreeCreationPromptParentTests {
     let store = TestStore(initialState: initialState) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
     }
     store.exhaustivity = .off
@@ -132,6 +133,7 @@ struct WorktreeCreationPromptParentTests {
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isValidBranchName = { _, _ in true }
@@ -196,6 +198,7 @@ struct WorktreeCreationPromptParentTests {
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isValidBranchName = { _, _ in true }
@@ -250,6 +253,7 @@ struct WorktreeCreationPromptParentTests {
     let store = TestStore(initialState: state) {
       RepositoriesFeature()
     } withDependencies: {
+      $0.continuousClock = ImmediateClock()
       $0.uuid = .incrementing
       $0.gitClient.localBranchNames = { _ in [] }
       $0.gitClient.isValidBranchName = { _, _ in true }

@@ -128,6 +128,24 @@ struct GitClientSupaignoreTests {
     #expect(!plan.ignored.contains("build/app.o"))
   }
 
+  @Test func anchoredBuildOutputPatternsDropOnlyTheNamedDirectories() async throws {
+    let root = try await makeRepository()
+    defer { try? FileManager.default.removeItem(at: root) }
+    try Self.write(".build/\n", to: root, at: ".git/info/exclude")
+    try Self.write("index", to: root, at: ".build/DerivedData/index.db")
+    try Self.write("index", to: root, at: ".build/DerivedData-ios/index.db")
+    try Self.write("lib", to: root, at: ".build/ghostty/lib.a")
+    try Self.write("obj", to: root, at: "nested/build/app.o")
+
+    let plan = try await GitClient().worktreeCopyPlan(
+      for: root, copyIgnored: true, copyUntracked: false,
+      excludePatterns: "/build/\n/.build/DerivedData*/\n")
+
+    #expect(!plan.ignored.contains { $0.hasPrefix("build/") || $0.hasPrefix(".build/DerivedData") })
+    #expect(plan.ignored.contains(".build/ghostty/lib.a"))
+    #expect(plan.ignored.contains("nested/build/app.o"))
+  }
+
   @Test func planHonorsCategoryToggles() async throws {
     let root = try await makeRepository()
     defer { try? FileManager.default.removeItem(at: root) }
