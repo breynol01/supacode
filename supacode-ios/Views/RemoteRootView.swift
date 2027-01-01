@@ -47,6 +47,9 @@ struct RemoteRootView: View {
       newWorktreeStore in
       NewWorktreeView(store: newWorktreeStore)
     }
+    .sheet(item: $store.scope(state: \.destination?.voice, action: \.destination.voice)) { voiceStore in
+      VoiceSessionView(store: voiceStore)
+    }
     .alert($store.scope(state: \.destination?.alert, action: \.destination.alert))
   }
 }
@@ -81,6 +84,11 @@ struct RepositoryListView: View {
       ToolbarItem(placement: .topBarTrailing) {
         Button("Settings", systemImage: "gearshape") { store.send(.settingsTapped) }
           .help("Host, SSH key and notifications")
+      }
+      ToolbarItem(placement: .topBarTrailing) {
+        Button("New Session by Voice", systemImage: "mic") { store.send(.voiceTapped) }
+          .help("Say what to work on, and start a Claude session with it")
+          .accessibilityIdentifier("voice-session")
       }
       ToolbarItem(placement: .topBarLeading) {
         Toggle(isOn: $store.showArchived) {
