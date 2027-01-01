@@ -135,6 +135,70 @@ struct RemoteAppFeatureTests {
     #expect(RemoteAppFeature.backoffTicks(afterFailures: 9) == 9)
   }
 
+  /// #115: the first snapshot of a launch lost its channel right after connect.
+  @Test func firstSnapshotChannelFailureRetriesOnceImmediately() async {
+    let snapshots = LockIsolated(0)
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.snapshot = { _ in
+        let attempt = snapshots.withValue {
+          $0 += 1
+          return $0
+        }
+        if attempt == 1 { throw RemoteConnection.channelAlreadyClosed }
+        return Self.snapshot()
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    await store.send(.refresh)
+    await store.receive(\.snapshotResponse.failure) {
+      $0.consecutiveSnapshotFailures = 1
+      $0.pollTicksToSkip = 0
+      // Not shown as a failure: the retry is already on its way.
+      $0.connection = .connecting
+      $0.lastFailure = nil
+    }
+    await store.receive(\.refresh)
+    await store.receive(\.snapshotResponse.success) {
+      $0.connection = .connected
+      $0.consecutiveSnapshotFailures = 0
+      $0.pollTicksToSkip = 0
+    }
+    #expect(snapshots.value == 2)
+  }
+
+  @Test func repeatedChannelFailureBacksOff() async {
+    let snapshots = LockIsolated(0)
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.snapshot = { _ in
+        snapshots.withValue { $0 += 1 }
+        throw RemoteConnection.channelAlreadyClosed
+      }
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    await store.send(.refresh)
+    await store.receive(\.snapshotResponse.failure)
+    await store.receive(\.refresh)
+    await store.receive(\.snapshotResponse.failure) {
+      $0.consecutiveSnapshotFailures = 2
+      $0.pollTicksToSkip = 1
+      $0.lastFailure = .channelFailed
+      $0.connection = .failed(RemoteFailure.channelFailed.message)
+    }
+    // No third attempt until the poll comes round: one tick is skipped first.
+    await store.send(.pollTick) {
+      $0.pollTicksToSkip = 0
+    }
+    #expect(snapshots.value == 2)
+  }
+
   @Test func pollTickNeverStacksOnAnInFlightSnapshot() async {
     var state = RemoteAppFeature.State()
     state.$host.withLock { $0 = Self.host }
@@ -142,6 +206,72 @@ struct RemoteAppFeatureTests {
     let store = TestStore(initialState: state) { RemoteAppFeature() }
     // Exhaustive: a `.refresh` here would fail the test.
     await store.send(.pollTick)
+  }
+
+  @Test func leavingTheAppMidSnapshotIsNotAFailure() async {
+    let snapshots = LockIsolated(0)
+    let disconnects = LockIsolated(0)
+    let store = TestStore(initialState: RemoteAppFeature.State()) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.remoteClient.snapshot = { _ in
+        let call = snapshots.withValue {
+          $0 += 1
+          return $0
+        }
+        // The first one is still out when the app leaves the foreground.
+        if call == 1 { try await Task.never() }
+        return Self.snapshot()
+      }
+      $0.remoteClient.disconnect = { disconnects.withValue { $0 += 1 } }
+      $0.continuousClock = TestClock()
+    }
+    store.state.$host.withLock { $0 = Self.host }
+    store.exhaustivity = .off
+
+    await store.send(.refresh) { $0.snapshotInFlight = true }
+    await store.send(.scenePhaseChanged(isActive: false)) {
+      $0.isSceneActive = false
+      $0.snapshotInFlight = false
+    }
+    .finish()
+    #expect(disconnects.value == 1)
+    #expect(store.state.consecutiveSnapshotFailures == 0)
+    #expect(store.state.pollTicksToSkip == 0)
+    #expect(store.state.lastFailure == nil)
+    #expect(store.state.connection == .connecting)
+
+    await store.send(.scenePhaseChanged(isActive: true)) { $0.isSceneActive = true }
+    await store.receive(\.refresh) { $0.snapshotInFlight = true }
+    await store.receive(\.snapshotResponse.success) {
+      $0.snapshotInFlight = false
+      $0.connection = .connected
+    }
+    #expect(snapshots.value == 2)
+
+    await store.send(.scenePhaseChanged(isActive: false)).finish()
+  }
+
+  @Test func aSnapshotFailureWhileInactiveIsIgnored() async {
+    var state = RemoteAppFeature.State()
+    state.$host.withLock { $0 = Self.host }
+    state.isSceneActive = false
+    state.snapshotInFlight = true
+    state.connection = .connected
+    let store = TestStore(initialState: state) { RemoteAppFeature() }
+    // Exhaustive: no count, no backoff, no `lastFailure`, no `connection` change.
+    await store.send(.snapshotResponse(.failure(RemoteConnectionError.authenticationRejected))) {
+      $0.snapshotInFlight = false
+    }
+  }
+
+  @Test func becomingActiveWhileActiveDoesNothing() async {
+    var state = RemoteAppFeature.State()
+    state.$host.withLock { $0 = Self.host }
+    state.diagnosticsShipped = true
+    let store = TestStore(initialState: state) { RemoteAppFeature() }
+    // Exhaustive: restarting the poll would send `.refresh`.
+    await store.send(.scenePhaseChanged(isActive: true))
   }
 
   @Test func appNotAnsweringSaysSoAndShipsDiagnosticsOnce() async {
@@ -238,6 +368,7 @@ struct RemoteAppFeatureTests {
       Issue.record("auth rejection should classify as sshRejected")
     }
     #expect(RemoteFailure(URLError(.timedOut)) == .networkUnreachable)
+    #expect(RemoteFailure(RemoteConnection.channelAlreadyClosed) == .channelFailed)
     #expect(RemoteFailure.macAppNotAnswering.reachedMac)
     #expect(!RemoteFailure.networkUnreachable.reachedMac)
   }
@@ -693,6 +824,7 @@ struct RemoteAppFeatureTests {
   }
 
   @Test func pushForAClosedTabGivesUpAfterTwoSnapshots() async {
+    let events = LockIsolated<[ActivityEvent]>([])
     var state = RemoteAppFeature.State()
     state.snapshot = Self.snapshot()
     let store = TestStore(initialState: state) {
@@ -700,20 +832,25 @@ struct RemoteAppFeatureTests {
     } withDependencies: {
       $0.remoteClient.snapshot = { _ in Self.snapshot() }
       $0.continuousClock = TestClock()
+      $0.activityRecorder = ActivityRecorder { event in events.withValue { $0.append(event) } }
     }
     store.state.$host.withLock { $0 = Self.host }
     store.exhaustivity = .off
     let payload = RemotePushPayload(kind: .finished, worktreeID: Self.worktreeID, surfaceID: "GONE")
     await store.send(.pushTapped(payload)) {
-      $0.pendingOpen = .surface(worktreeID: Self.worktreeID, surfaceID: "GONE")
+      $0.pendingOpen = .surface(worktreeID: Self.worktreeID, surfaceID: "GONE", fromPush: true)
     }
     await store.receive(\.snapshotResponse.success) { $0.pendingOpenMisses = 1 }
+    #expect(events.value.map(\.event) == ["push_tapped"])
     await store.send(.refresh)
     await store.receive(\.snapshotResponse.success) {
       $0.pendingOpen = nil
       $0.banner = RemoteAppFeature.tabClosedMessage
     }
     #expect(store.state.pager == nil)
+    #expect(events.value.map(\.event) == ["push_tapped", "open_tab"])
+    #expect(events.value.last?.outcome == .failed)
+    #expect(events.value.last?.attributes == ["surface": "GONE"])
     #expect(store.state.selectedWorktreeID == Self.worktreeID)
   }
 
@@ -1360,5 +1497,66 @@ struct RemoteAppFeatureTests {
     await store.send(.linkOpened(try #require(URL(string: "supacode-remote://share"))))
     await store.finish()
     #expect(checks.value == 1)
+  }
+
+  // MARK: Leaving the foreground (#150).
+
+  @Test func leavingTheForegroundPausesTheLiveChatBeforeDisconnectingAndReturningResumesIt() async {
+    let events = LockIsolated<[String]>([])
+    var state = RemoteAppFeature.State()
+    state.pager = WorktreePagerFeature.State(
+      worktreeID: "%2Frepo%2Ffeature", worktreeName: "feature", pages: [Self.tab], selection: Self.tab.surfaceID,
+      forceChat: true)
+    let store = TestStore(initialState: state) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.continuousClock = TestClock()
+      $0.remoteClient.setDialsSuspended = { suspended in
+        events.withValue { $0.append("suspended \(suspended)") }
+      }
+      $0.remoteClient.disconnect = { events.withValue { $0.append("disconnect") } }
+      $0.remoteClient.stream = { _, _ in
+        events.withValue { $0.append("stream") }
+        return AsyncThrowingStream { _ in }
+      }
+    }
+    store.exhaustivity = .off(showSkippedAssertions: false)
+
+    await store.send(.scenePhaseChanged(isActive: false))
+    await store.receive(\.pager.presented.live.presented.chat.pause)
+    #expect(store.state.pager?.live?.chat?.isPaused == true)
+    await store.receive(\.pager.presented.live.presented.chat.sidePanel.pause)
+    #expect(store.state.pager?.live?.chat?.sidePanel.isPaused == true)
+    await store.finish()
+    #expect(events.value == ["suspended true", "disconnect"])
+
+    await store.send(.scenePhaseChanged(isActive: true))
+    await store.receive(\.pager.presented.live.presented.chat.resume)
+    #expect(store.state.pager?.live?.chat?.isPaused == false)
+    #expect(store.state.pager?.live?.chat?.isStreaming == true)
+    await store.receive(\.pager.presented.live.presented.chat.sidePanel.resume)
+    #expect(Array(events.value.prefix(3)) == ["suspended true", "disconnect", "suspended false"])
+    await store.send(.pager(.dismiss))
+  }
+
+  @Test func leavingTheForegroundPausesTheLivePanelPage() async {
+    var view = Self.tab
+    view.view = .claudeSidebar
+    var state = RemoteAppFeature.State()
+    state.pager = WorktreePagerFeature.State(
+      worktreeID: "%2Frepo%2Ffeature", worktreeName: "feature", pages: [view], selection: view.surfaceID)
+    let store = TestStore(initialState: state) {
+      RemoteAppFeature()
+    } withDependencies: {
+      $0.continuousClock = TestClock()
+    }
+    store.exhaustivity = .off(showSkippedAssertions: false)
+
+    await store.send(.scenePhaseChanged(isActive: false))
+    await store.receive(\.pager.presented.live.presented.sidePanel.pause)
+    #expect(store.state.pager?.live?.sidePanel?.isPaused == true)
+    await store.send(.scenePhaseChanged(isActive: true))
+    await store.receive(\.pager.presented.live.presented.sidePanel.resume)
+    #expect(store.state.pager?.live?.sidePanel?.isPaused == false)
   }
 }

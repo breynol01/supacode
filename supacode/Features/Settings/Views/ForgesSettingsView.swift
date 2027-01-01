@@ -44,7 +44,7 @@ final class GithubSettingsViewModel {
         state = .outdated
       case .unavailable:
         state = .unavailable
-      case .gatewayTimeout:
+      case .gatewayTimeout, .offline:
         state = .error(error.localizedDescription)
       case .commandFailed(let message):
         state = .error(message)

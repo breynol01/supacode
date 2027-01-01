@@ -36,6 +36,10 @@ struct SupacodeCLI: ParsableCommand {
       guard case .appNotAnswering = error else { exit(withError: error) }
       FileHandle.standardError.write(Data("Error: \(error.localizedDescription)\n".utf8))
       Foundation.exit(SocketClient.Error.appNotAnsweringExitCode)
+    } catch let error as CommandStepTimeout {
+      // Fork (#113): a CLI step that outran `--timeout` is the same outage to the phone.
+      FileHandle.standardError.write(Data("Error: \(error.localizedDescription)\n".utf8))
+      Foundation.exit(SocketClient.Error.appNotAnsweringExitCode)
     } catch {
       exit(withError: error)
     }

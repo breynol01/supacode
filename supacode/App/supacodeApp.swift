@@ -138,6 +138,7 @@ struct SupacodeApp: App {
   @State private var store: StoreOf<AppFeature>
 
   @MainActor init() {
+    AgentEnvironmentScrub.scrubProcessEnvironment()
     NSWindow.allowsAutomaticWindowTabbing = false
     UserDefaults.standard.set(200, forKey: "NSInitialToolTipDelay")
     // Relocate config out of `~/.supacode` into `~/.config/supacode` and move
@@ -534,6 +535,9 @@ struct SupacodeApp: App {
     } else if LangSmithQueryHandler.handles(resource) {
       // Fork (LangGraph runs): `supacode langsmith set-key`.
       LangSmithQueryHandler.handle(params: params, clientFD: clientFD, store: store)
+    } else if resource == "owner" {
+      handleOwnerQuery(
+        params: params, repos: store.repositories.repositories, clientFD: clientFD, terminalManager: terminalManager)
     } else {
       AgentHookSocketServer.sendCommandResponse(
         clientFD: clientFD, ok: false, error: "Unknown resource: \(resource)")
@@ -562,6 +566,27 @@ struct SupacodeApp: App {
       }
     }
     AgentHookSocketServer.sendQueryResponse(clientFD: clientFD, data: panes ?? [])
+  }
+
+  /// Answers which worktree owns a tab or pane token, so the CLI can address a
+  /// tab by id alone instead of assuming the focused worktree. Empty when none does.
+  private static func handleOwnerQuery(
+    params: [String: String],
+    repos: IdentifiedArrayOf<Repository>,
+    clientFD: Int32,
+    terminalManager: WorktreeTerminalManager
+  ) {
+    guard let token = params["id"].flatMap(UUID.init(uuidString:)) else {
+      AgentHookSocketServer.sendCommandResponse(
+        clientFD: clientFD, ok: false, error: "Missing or malformed id for owner lookup.")
+      return
+    }
+    let owner = repos.lazy.flatMap(\.worktrees).first { worktree in
+      terminalManager.tabExists(worktreeID: worktree.id, tabID: TabID(rawValue: token))
+        || terminalManager.paneExists(worktreeID: worktree.id, token: token)
+    }
+    let data = owner.map { [["id": WorktreeStatusQueryResponse.encoded(id: $0.id.rawValue)]] } ?? []
+    AgentHookSocketServer.sendQueryResponse(clientFD: clientFD, data: data)
   }
 
   private static func handleWorktreeStatusQuery(

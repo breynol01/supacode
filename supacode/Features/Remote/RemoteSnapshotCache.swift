@@ -21,14 +21,17 @@ nonisolated enum RemoteSnapshotCache {
   }
 
   /// The cached snapshot marked stale, encoded as the query's `data` payload;
-  /// nil before the first build.
-  static func staleReply() -> Data? {
+  /// nil before the first build. Logs nothing: the registry logs the reply's
+  /// report only when this answer is the one sent (#140).
+  static func staleReply(now: Date = Date()) -> SocketReplyRegistry.FallbackReply? {
     guard var snapshot = last.withLock({ $0 }) else { return nil }
     snapshot.staleSince = snapshot.generatedAt
-    ActivityLog.capture(
-      "remote_snapshot_served_stale",
-      ["age_ms": String(Int(Date().timeIntervalSince(snapshot.generatedAt) * 1000))])
-    return try? RemoteCoding.encoder().encode(snapshot)
+    guard let payload = try? RemoteCoding.encoder().encode(snapshot) else { return nil }
+    return SocketReplyRegistry.FallbackReply(
+      payload: payload,
+      report: SocketReplyRegistry.Report(
+        event: "remote_snapshot_served_stale",
+        properties: ["age_ms": String(Int(now.timeIntervalSince(snapshot.generatedAt) * 1000))]))
   }
 
   /// Tests only.

@@ -25,6 +25,9 @@ struct ClaudeChatFeature {
     var hasLoaded = false
     /// The `--follow` stream feeds this chat, so nothing polls.
     var isStreaming = false
+    /// The app left the foreground and closed the connection: nothing streams
+    /// or polls until `resume` (#150).
+    var isPaused = false
     var draft = ""
     /// Shown faded until the transcript echoes it.
     var pendingPrompt: String? {
@@ -138,6 +141,9 @@ struct ClaudeChatFeature {
     /// The stream stopped. `resume`: it ended cleanly after delivering (the
     /// Mac recycles followers), so start another instead of polling.
     case streamEnded(resume: Bool)
+    case pause
+    /// Back in the foreground: follows again from the current offset.
+    case resume
     case response(Result<ClaudeSessionResponse, any Error>)
     case sendTapped
     case inputFinished(prompt: String?, Result<String, any Error>)
@@ -198,9 +204,29 @@ struct ClaudeChatFeature {
         return .none
 
       case .task:
+        guard !state.isPaused else { return .none }
         return follow(&state)
 
+      case .pause:
+        guard !state.isPaused else { return .none }
+        state.isPaused = true
+        state.isStreaming = false
+        state.isSwitchingMode = false
+        return .merge(
+          .cancel(id: CancelID.polling),
+          .cancel(id: CancelID.poll),
+          .cancel(id: CancelID.mode),
+          .send(.sidePanel(.pause))
+        )
+
+      case .resume:
+        guard state.isPaused else { return .none }
+        state.isPaused = false
+        return .merge(follow(&state), .send(.sidePanel(.resume)))
+
       case .streamEnded(let resume):
+        // The disconnect ended it; falling back to polling would redial.
+        guard !state.isPaused else { return .none }
         state.isStreaming = false
         if resume { return follow(&state) }
         return .run { [clock] send in
@@ -218,7 +244,7 @@ struct ClaudeChatFeature {
       case .poll:
         // The stream already carries every change, and a poll's lines would
         // land twice.
-        guard !state.isStreaming else { return .none }
+        guard !state.isStreaming, !state.isPaused else { return .none }
         let command = state.host.commands.claudeSession(surfaceID: state.surfaceID, since: state.offset)
         let host = state.host
         return .run { send in
@@ -291,7 +317,8 @@ struct ClaudeChatFeature {
           // Only a picked free-text choice takes typed input; it answers the
           // prompt rather than starting a turn, so no optimistic bubble.
           guard state.freeTextChoice != nil, !text.isEmpty else { return .none }
-          activityRecorder("choice_answered", attributes: ["kind": "free_text"])
+          activityRecorder(
+            "choice_answered", attributes: ["kind": "free_text", "surface": ActivityEvent.shortID(state.surfaceID)])
           state.draft = ""
           state.freeTextChoice = nil
           state.isShowingPlan = false
@@ -419,7 +446,8 @@ struct ClaudeChatFeature {
           state.pendingToggles[number] = State.PendingToggle(isChecked: !checked)
           return .send(.keyTapped(key))
         }
-        activityRecorder("choice_answered", attributes: ["kind": "choice"])
+        activityRecorder(
+          "choice_answered", attributes: ["kind": "choice", "surface": ActivityEvent.shortID(state.surfaceID)])
         // Optimistically clear the card; the next poll shows what's really there.
         state.screen.choices = []
         state.screen.prompt = nil
@@ -428,7 +456,8 @@ struct ClaudeChatFeature {
 
       case .multiSelectSubmitTapped:
         guard state.screen.isMultiSelect, !state.isSubmittingMultiSelect else { return .none }
-        activityRecorder("choice_answered", attributes: ["kind": "multi_select"])
+        activityRecorder(
+          "choice_answered", attributes: ["kind": "multi_select", "surface": ActivityEvent.shortID(state.surfaceID)])
         // → opens Claude's "Review your answers" page, which replaces this
         // card (Submit answers / Cancel) on a later poll. Until then the card
         // stays, disabled, rather than vanishing and popping back.

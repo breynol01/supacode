@@ -63,13 +63,19 @@ struct RemoteDiagnosticsCLITests {
     try Data("crash".utf8).write(
       to: try Self.makeDirectory(logs.appending(path: "iPhone-1")).appending(path: "crash-x.json"))
 
+    // The only instance around accepts no connections, so the app check must
+    // fail rather than reach the test host (or a real app) or launch one.
+    let sockets = try Self.makeDirectory(home.appending(path: "sockets"))
+    let deadApp = try Self.foreignProcess()
+    defer { deadApp.terminate() }
+    try Data().write(to: sockets.appending(path: "pid-\(deadApp.processIdentifier)"))
+
     let run = try await Self.cli(
       ["remote", "doctor", "--json"],
       [
         "HOME": home.path,
         "SUPACODE_REMOTE_LOGS_DIR": logs.path,
-        // No app listens here, so the app check must fail rather than hang.
-        "SUPACODE_SOCKET_PATH": home.appending(path: "no-socket").path,
+        "SUPACODE_SOCKET_DIR": sockets.path, "SUPACODE_SOCKET_PATH": home.appending(path: "no-socket").path,
       ])
     // JSON mode always exits 0 so the phone can read the statuses.
     #expect(run.exitCode == 0, "\(run.standardError)")
@@ -86,7 +92,7 @@ struct RemoteDiagnosticsCLITests {
       ["remote", "doctor"],
       [
         "HOME": home.path, "SUPACODE_REMOTE_LOGS_DIR": logs.path,
-        "SUPACODE_SOCKET_PATH": home.appending(path: "none").path,
+        "SUPACODE_SOCKET_DIR": sockets.path, "SUPACODE_SOCKET_PATH": home.appending(path: "none").path,
       ])
     #expect(human.exitCode == 1)
     #expect(human.standardOutput.contains("✗ ~/.ssh:"))
@@ -110,6 +116,61 @@ struct RemoteDiagnosticsCLITests {
       ["remote", "snapshot", "--timeout", "1"], ["SUPACODE_SOCKET_PATH": path])
     #expect(run.exitCode == 75, "\(run.standardError)")
     #expect(run.standardError.contains("Supacode app did not answer within 6 s."))
+  }
+
+  // MARK: Fork (remote companion), #84.
+
+  /// The installed app, a dev build and a stale socket: the CLI picks the
+  /// instance in its own app bundle (here the test host) instead of refusing.
+  @Test(.timeLimit(.minutes(1)))
+  func sameBundleInstanceWinsOverAnotherLiveInstance() async throws {
+    let directory = try Self.makeDirectory(URL(filePath: "/tmp/sc-\(UUID().uuidString.prefix(8))"))
+    let listener = try Self.silentListener(path: directory.appending(path: "pid-\(getpid())").path)
+    let foreign = try Self.foreignProcess()
+    let dead = try Self.foreignProcess()
+    dead.terminate()
+    dead.waitUntilExit()
+    defer {
+      close(listener)
+      foreign.terminate()
+      try? FileManager.default.removeItem(at: directory)
+    }
+    for pid in [foreign.processIdentifier, dead.processIdentifier] {
+      try Data().write(to: directory.appending(path: "pid-\(pid)"))
+    }
+    let run = try await Self.cli(
+      ["remote", "snapshot", "--timeout", "1"],
+      ["SUPACODE_SOCKET_DIR": directory.path, "SUPACODE_SOCKET_PATH": directory.appending(path: "none").path])
+    #expect(!run.standardError.contains("Multiple Supacode instances found"), "\(run.standardError)")
+    #expect(run.exitCode == 75, "\(run.standardError)")
+    #expect(run.standardError.contains("Supacode app did not answer"))
+  }
+
+  @Test(.timeLimit(.minutes(1)))
+  func instancesOutsideTheBundleStayAmbiguous() async throws {
+    let directory = try Self.makeDirectory(URL(filePath: "/tmp/sc-\(UUID().uuidString.prefix(8))"))
+    let foreign = [try Self.foreignProcess(), try Self.foreignProcess()]
+    defer {
+      foreign.forEach { $0.terminate() }
+      try? FileManager.default.removeItem(at: directory)
+    }
+    for process in foreign {
+      try Data().write(to: directory.appending(path: "pid-\(process.processIdentifier)"))
+    }
+    let run = try await Self.cli(
+      ["remote", "snapshot", "--timeout", "1"],
+      ["SUPACODE_SOCKET_DIR": directory.path, "SUPACODE_SOCKET_PATH": directory.appending(path: "none").path])
+    #expect(run.exitCode != 0)
+    #expect(run.standardError.contains("Multiple Supacode instances found"), "\(run.standardError)")
+  }
+
+  /// A live process whose executable is outside the app bundle.
+  private static func foreignProcess() throws -> Process {
+    let process = Process()
+    process.executableURL = URL(filePath: "/bin/sleep")
+    process.arguments = ["60"]
+    try process.run()
+    return process
   }
 
   @Test func phoneReadsCarryABoundedTimeout() {

@@ -26,7 +26,12 @@ struct RemoteRootView: View {
     }
     .task { store.send(.task) }
     .onChange(of: scenePhase) { _, phase in
-      store.send(.scenePhaseChanged(isActive: phase == .active))
+      // `.inactive` (app switcher, Notification Center) keeps the connection.
+      switch phase {
+      case .active: store.send(.scenePhaseChanged(isActive: true))
+      case .background: store.send(.scenePhaseChanged(isActive: false))
+      default: break
+      }
     }
     // Fork (remote upload): the Share Extension opens the app when it is done;
     // already on screen (Split View), the scene phase doesn't change.

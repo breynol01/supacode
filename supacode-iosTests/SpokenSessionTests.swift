@@ -33,8 +33,11 @@ struct SpokenSessionTests {
     try await withDependencies {
       $0.defaultFileStorage = .inMemory
       $0.defaultAppStorage = .inMemory
-      $0.remoteClient.run = { command, _ in try run(command) }
-      $0.remoteClient.snapshot = { _ in
+      // Siri runs with the app in the background: only the exempt calls may dial (#150).
+      $0.remoteClient.run = { _, _ in throw RemoteConnectionError.dialsSuspended }
+      $0.remoteClient.snapshot = { _ in throw RemoteConnectionError.dialsSuspended }
+      $0.remoteClient.runInBackground = { command, _ in try run(command) }
+      $0.remoteClient.snapshotInBackground = { _ in
         guard let mac else { throw RemoteConnectionError.authenticationRejected }
         return Self.snapshot(mac)
       }
