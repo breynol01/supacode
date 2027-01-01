@@ -5,5 +5,10 @@
 	<!-- Xcode rewrites this to "production" when exporting for TestFlight/App Store. -->
 	<key>aps-environment</key>
 	<string>development</string>
+	<!-- Fork (remote upload): shared with the Share Extension. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>$(SUPACODE_REMOTE_APP_GROUP)</string>
+	</array>
 </dict>
 </plist>
