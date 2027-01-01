@@ -2,6 +2,7 @@ import AppKit
 import ComposableArchitecture
 import SupacodeFeatures
 import SupacodeSettingsShared
+import SupacodeUI
 import SwiftUI
 
 /// Single inspector column whose content switches on the active pane.
@@ -54,6 +55,7 @@ struct WorktreeStatusInspectorContainer: View {
         // view keeps the store polling (for the toolbar badge), so this doesn't.
         if let panel = appStore?.scope(state: \.claudePanel, action: \.claudePanel) {
           SidePanelView(store: panel, drivesPolling: false)
+            .environment(\.emailDraftOpener, EmailDraftMacOpener.opener)
         } else {
           ContentUnavailableView(
             "No Claude Code session", systemImage: "checklist",
