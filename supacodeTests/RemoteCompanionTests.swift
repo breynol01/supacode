@@ -148,6 +148,24 @@ struct RemoteCompanionTests {
     #expect(line == "'supacode' 'repo' 'worktree-new' '-r' '%2Frepo' '--fetch' '--background'")
   }
 
+  // Fork (quick worktree).
+  @Test func quickWorktreeUsesRandomAndTypesIntoTheFocusedTab() {
+    let builder = RemoteCommandBuilder(cliPath: "supacode")
+    #expect(
+      builder.newWorktree(.init(repositoryID: "%2Frepo", branch: nil, base: nil, fetch: true, pin: false, random: true))
+        == "'supacode' 'repo' 'worktree-new' '-r' '%2Frepo' '--random' '--fetch' '--background'"
+    )
+    // A typed branch wins: `--random` and `--branch` are mutually exclusive in the CLI.
+    #expect(
+      builder.newWorktree(.init(repositoryID: "R", branch: "feat", base: nil, fetch: false, pin: false, random: true))
+        == "'supacode' 'repo' 'worktree-new' '-r' 'R' '--branch' 'feat' '--background'"
+    )
+    #expect(
+      builder.sendToFocusedTab(worktreeID: "%2Frepo%2Fwt", text: "claude --permission-mode plan")
+        == "'supacode' 'tab' 'send' '-w' '%2Frepo%2Fwt' '-i' 'claude --permission-mode plan' '--background'"
+    )
+  }
+
   private static func decodeBase64URL(_ value: String) -> Data? {
     var base64 = value.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/")
     while base64.count % 4 != 0 { base64 += "=" }

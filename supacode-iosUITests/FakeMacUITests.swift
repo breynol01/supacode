@@ -65,8 +65,23 @@ final class FakeMacUITests: XCTestCase {
     XCTAssertLessThan(agentTab.frame.minY, shell.frame.minY, "the agent tab should come first")
   }
 
-  func testCreateWorktreeOpensIt() {
+  /// Fork (quick worktree): with quick create on (the default) one tap on "+"
+  /// makes a randomly named worktree, types `claude --permission-mode plan`
+  /// into its first tab, and opens that tab as chat with the keyboard up.
+  func testPlusStartsClaudeInPlanModeInOneTap() {
     app.buttons["New Worktree"].firstMatch.tap()
+    XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 10), "chat composer never got the keyboard")
+    let sent = app.descendants(matching: .any)
+      .matching(NSPredicate(format: "label CONTAINS %@", "sent: claude --permission-mode plan")).firstMatch
+    XCTAssertTrue(sent.waitForExistence(timeout: 5), "the start command never reached the new worktree's first tab")
+  }
+
+  /// A long press on "+" still offers the full sheet.
+  func testCreateWorktreeOpensIt() {
+    app.buttons["New Worktree"].firstMatch.press(forDuration: 1.0)
+    let options = app.buttons["new-worktree-options"]
+    XCTAssertTrue(options.waitForExistence(timeout: 5), "press and hold never offered the sheet")
+    options.tap()
     let branch = app.textFields["Branch name (blank for a random name)"]
     XCTAssertTrue(branch.waitForExistence(timeout: 5))
     branch.tap()
