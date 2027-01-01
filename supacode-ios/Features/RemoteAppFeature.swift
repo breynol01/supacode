@@ -12,6 +12,10 @@ struct RemoteAppFeature {
     case connecting
     case connected
     case failed(String)
+
+    var isFailed: Bool {
+      if case .failed = self { true } else { false }
+    }
   }
 
   @ObservableState
@@ -45,6 +49,16 @@ struct RemoteAppFeature {
     @Shared(.quickWorktreeStartCommand) var quickWorktreeStartCommand
     /// Reports and breadcrumbs go to the Mac once per foreground session.
     var diagnosticsShipped = false
+    /// Fork (remote hardening): the last snapshot failure, classified (#103).
+    var lastFailure: RemoteFailure?
+    /// Snapshot failures in a row; spaces out the polls (#102).
+    var consecutiveSnapshotFailures = 0
+    /// Poll ticks left to skip before the next snapshot.
+    var pollTicksToSkip = 0
+    /// A snapshot is out: a poll tick never stacks a second one on it.
+    var snapshotInFlight = false
+    /// When diagnostics last went to the Mac from a failed poll (#104).
+    var failureDiagnosticsShippedAt: Date?
     /// Fork (remote upload): what the Share Extension saved, until the chat
     /// it is for is on screen.
     var pendingShares: IdentifiedArrayOf<RemoteSharedItems> = []
@@ -90,6 +104,13 @@ struct RemoteAppFeature {
       return lastUpdated
     }
 
+    /// Fork (remote hardening): the Mac answered from its cache because its
+    /// main thread was busy; the data dates from this time (#101).
+    var busySince: Date? {
+      guard case .connected = connection else { return nil }
+      return snapshot?.staleSince
+    }
+
     var attentionCount: Int {
       snapshot?.repositories.flatMap(\.worktrees).filter(\.needsAttention).count ?? 0
     }
@@ -107,6 +128,8 @@ struct RemoteAppFeature {
     case task
     case scenePhaseChanged(isActive: Bool)
     case refresh
+    /// Fork (remote hardening): the poll timer; refreshes unless backing off.
+    case pollTick
     case snapshotResponse(Result<RemoteSnapshot, any Error>)
     case selectWorktree(String?)
     case toggleGroup(name: String)
@@ -156,9 +179,22 @@ struct RemoteAppFeature {
   @Dependency(\.shareInboxClient) var shareInboxClient
   @Dependency(\.continuousClock) var clock
   @Dependency(\.uuid) var uuid
+  @Dependency(\.date.now) var now
   @Dependency(\.activityRecorder) var activityRecorder  // Fork (activity log)
 
   static let pollInterval: Duration = .seconds(3)
+  /// Fork (remote hardening): poll ticks skipped after the Nth failure in a
+  /// row, so retries come 3, 6, 12, then every 30 s (#102).
+  static func backoffTicks(afterFailures failures: Int) -> Int {
+    switch failures {
+    case ...1: 0
+    case 2: 1
+    case 3: 3
+    default: 9
+    }
+  }
+  /// Diagnostics ship at most this often while polls keep failing (#104).
+  static let failureDiagnosticsInterval: TimeInterval = 10 * 60
   /// How long a push tap waits for its tab before saying it's gone.
   static let pendingOpenTimeout: Duration = .seconds(15)
   static let tabClosedMessage = "That tab is no longer open on your Mac."
@@ -202,6 +238,7 @@ struct RemoteAppFeature {
           )
         }
         state.diagnosticsShipped = false
+        state.pollTicksToSkip = 0
         return state.host.isComplete ? .merge(startPolling(&state), checkSharedItems()) : .none
 
       case .refresh:
@@ -209,13 +246,26 @@ struct RemoteAppFeature {
         // Keep a failure on screen while retrying; flipping back to "connecting"
         // every poll hid why it failed behind an endless spinner.
         if state.snapshot == nil, state.connection == .idle { state.connection = .connecting }
+        state.snapshotInFlight = true
         let host = state.host
         return .run { send in
           await send(.snapshotResponse(Result { try await remoteClient.snapshot(host) }))
         }
         .cancellable(id: CancelID.snapshot, cancelInFlight: true)
 
+      case .pollTick:
+        guard state.host.isComplete, !state.snapshotInFlight else { return .none }
+        guard state.pollTicksToSkip == 0 else {
+          state.pollTicksToSkip -= 1
+          return .none
+        }
+        return .send(.refresh)
+
       case .snapshotResponse(.success(let snapshot)):
+        state.snapshotInFlight = false
+        state.consecutiveSnapshotFailures = 0
+        state.pollTicksToSkip = 0
+        state.lastFailure = nil
         if state.connection != .connected {
           DiagnosticsStore.log("app", "connected to \(snapshot.hostName) (protocol \(snapshot.protocolVersion))")
         }
@@ -243,12 +293,19 @@ struct RemoteAppFeature {
         )
 
       case .snapshotResponse(.failure(let error)):
-        let message = error.localizedDescription
-        if state.connection != .failed(message) {
-          DiagnosticsStore.log("app", "snapshot failed: \(message)", level: .warning)
+        state.snapshotInFlight = false
+        let failure = RemoteFailure(error)
+        state.consecutiveSnapshotFailures += 1
+        state.pollTicksToSkip = Self.backoffTicks(afterFailures: state.consecutiveSnapshotFailures)
+        if state.lastFailure != failure {
+          // `String(reflecting:)`: NIOSSH's errors are structs whose
+          // `localizedDescription` is only "NIOSSHError error 1".
+          DiagnosticsStore.log(
+            "app", "snapshot failed (\(failure.kind)): \(String(reflecting: error))", level: .warning)
         }
-        state.connection = .failed(message)
-        return .none
+        state.lastFailure = failure
+        state.connection = .failed(failure.message)
+        return shipDiagnosticsAfterFailure(&state, failure)
 
       case .diagnosticsShipped(let count):
         if count > 0 { DiagnosticsStore.log("diagnostics", "sent \(count) file(s) to the Mac") }
@@ -458,7 +515,7 @@ struct RemoteAppFeature {
     .run { [clock] send in
       await send(.refresh)
       for await _ in clock.timer(interval: Self.pollInterval) {
-        await send(.refresh)
+        await send(.pollTick)
       }
     }
     .cancellable(id: CancelID.polling, cancelInFlight: true)
@@ -483,6 +540,28 @@ struct RemoteAppFeature {
   private func shipDiagnosticsIfNeeded(_ state: inout State) -> Effect<Action> {
     guard !state.diagnosticsShipped else { return .none }
     state.diagnosticsShipped = true
+    let host = state.host
+    return .run { [diagnosticsShipper, remoteClient] send in
+      let count = await diagnosticsShipper.ship(device: UIDeviceInfo.folderName, commands: host.commands) {
+        _ = try await remoteClient.run($0, host)
+      }
+      await send(.diagnosticsShipped(count))
+    }
+  }
+
+  /// Fork (remote hardening): a failed poll that still reached the Mac over SSH
+  /// ships diagnostics anyway: the upload writes files and never needs the app,
+  /// so it works while the app is the thing failing (#104).
+  private func shipDiagnosticsAfterFailure(_ state: inout State, _ failure: RemoteFailure) -> Effect<Action> {
+    guard failure.reachedMac else { return .none }
+    let now = now
+    if let last = state.failureDiagnosticsShippedAt,
+      now.timeIntervalSince(last) < Self.failureDiagnosticsInterval
+    {
+      return .none
+    }
+    state.failureDiagnosticsShippedAt = now
+    DiagnosticsStore.log("diagnostics", "shipping after a failed poll (\(failure.kind))")
     let host = state.host
     return .run { [diagnosticsShipper, remoteClient] send in
       let count = await diagnosticsShipper.ship(device: UIDeviceInfo.folderName, commands: host.commands) {
