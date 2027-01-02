@@ -99,4 +99,16 @@ actor SharedConnection<Key: Equatable & Sendable, Value: Sendable> {
     await abandoned.cancel()
     if let dropped { await close(dropped) }
   }
+
+  /// Drops the connection only if it is still the one the caller used, so
+  /// several commands failing on it drop it once and never close the one
+  /// dialed after it (#177). No dial is under way while a value is live.
+  func dropIfCurrent(
+    _ isCurrent: @Sendable (Value) -> Bool, close: @Sendable (Value) async -> Void = { _ in }
+  ) async -> Bool {
+    guard let dropped = live?.value, isCurrent(dropped) else { return false }
+    live = nil
+    await close(dropped)
+    return true
+  }
 }
