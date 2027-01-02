@@ -32,7 +32,7 @@ enum RemoteFailure: Equatable, Sendable {
       case .notConfigured: self = .notConfigured
       case .authenticationRejected: self = .sshRejected(error.localizedDescription)
       case .commandFailed(Self.appNotAnsweringExitCode, _), .timedOut: self = .macAppNotAnswering
-      case .dialsSuspended: self = .channelFailed
+      case .dialsSuspended, .channelOpenRejected: self = .channelFailed
       case .commandFailed, .unsupportedMac: self = .commandError(error.localizedDescription)
       }
     case SSHClientError.allAuthenticationOptionsFailed:

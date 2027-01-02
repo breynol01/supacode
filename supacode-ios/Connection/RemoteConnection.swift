@@ -16,6 +16,9 @@ enum RemoteConnectionError: LocalizedError, Equatable {
   /// Fork (remote hardening): the app is out of the foreground and closed the
   /// connection itself; nothing redials until it is back (#150).
   case dialsSuspended
+  /// Fork (harness fixes): sshd refused to open another channel on a live
+  /// connection, as it does at `MaxSessions` (#177).
+  case channelOpenRejected(reason: String)
 
   var errorDescription: String? {
     switch self {
@@ -32,6 +35,8 @@ enum RemoteConnectionError: LocalizedError, Equatable {
       "The Mac didn't finish the command within \(seconds) s."
     case .dialsSuspended:
       "Supacode Remote is in the background. It reconnects when you come back."
+    case .channelOpenRejected(let reason):
+      "The Mac refused to open another SSH channel (\(reason))."
     }
   }
 }
@@ -72,9 +77,61 @@ actor RemoteConnection {
     }
   }
 
+  /// What one exec channel reports, in order.
+  enum ExecEvent: Sendable {
+    case stdout(Data)
+    case stderr(Data)
+    case exit(Int)
+    /// The inbound stream ran to its end; nothing more is coming.
+    case inboundEnded
+  }
+
+  /// Runs one exec channel and closes it before returning, including when the
+  /// task is cancelled (#177).
+  typealias Exec = @Sendable (_ command: String, _ receive: @Sendable (ExecEvent) -> Void) async throws -> Void
+
   struct Connected: Sendable {
-    let client: SSHClient
+    /// Nil only for a stub.
+    let client: SSHClient?
     let host: String
+    /// Tells this connection from the one dialed after it (#177).
+    let id = UUID()
+    private let stub: Stub?
+
+    /// Stands in for SSH in tests.
+    struct Stub: Sendable {
+      var isConnected: @Sendable () -> Bool = { true }
+      var close: @Sendable () async -> Void = {}
+      var exec: Exec
+    }
+
+    init(client: SSHClient, host: String) {
+      self.client = client
+      self.host = host
+      stub = nil
+    }
+
+    init(stub: Stub, host: String) {
+      client = nil
+      self.host = host
+      self.stub = stub
+    }
+
+    var isConnected: Bool {
+      client?.isConnected ?? stub?.isConnected() ?? false
+    }
+
+    func close() async {
+      if let client { try? await client.close() } else { await stub?.close() }
+    }
+
+    func exec(_ command: String, receive: @Sendable (ExecEvent) -> Void) async throws {
+      if let client {
+        try await RemoteConnection.liveExec(command, on: client, receive: receive)
+      } else {
+        try await stub?.exec(command, receive)
+      }
+    }
   }
 
   /// The address the live connection used (primary or fallback).
@@ -107,10 +164,16 @@ actor RemoteConnection {
   /// Returns a live client for `config`, dialing if needed.
   /// `dialsWhileSuspended`: for callers that can't be a leftover poll.
   func client(for config: HostConfig, dialsWhileSuspended: Bool = false) async throws -> SSHClient {
+    let connected = try await connected(for: config, dialsWhileSuspended: dialsWhileSuspended)
+    guard let client = connected.client else { throw RemoteConnectionError.notConfigured }
+    return client
+  }
+
+  private func connected(for config: HostConfig, dialsWhileSuspended: Bool = false) async throws -> Connected {
     guard config.isComplete else { throw RemoteConnectionError.notConfigured }
     // A live connection is always fine to use; only a new dial is gated.
-    if let connected = await connection.liveValue(for: config, isLive: { $0.client.isConnected }) {
-      return connected.client
+    if let connected = await connection.liveValue(for: config, isLive: { $0.isConnected }) {
+      return connected
     }
     guard dialsWhileSuspended || !dialsSuspended.withLock({ $0 }) else {
       throw RemoteConnectionError.dialsSuspended
@@ -119,12 +182,12 @@ actor RemoteConnection {
     let preferred = lastConnected.host(for: config)
     do {
       let connected = try await connection.value(
-        for: config, staleAfter: Self.dialStaleAfter(config), isLive: { $0.client.isConnected },
-        close: { try? await $0.client.close() },
+        for: config, staleAfter: Self.dialStaleAfter(config), isLive: { $0.isConnected },
+        close: { await $0.close() },
         dial: { try await dialer(config, preferred) }
       )
       lastConnected.record(connected.host, for: config)
-      return connected.client
+      return connected
     } catch {
       if !(error is CancellationError) { lastConnected.clear() }
       throw error
@@ -377,17 +440,23 @@ actor RemoteConnection {
   func run(
     _ command: String, config: HostConfig, deadline: Duration = commandDeadline, dialsWhileSuspended: Bool = false
   ) async throws -> Data {
-    let client = try await client(for: config, dialsWhileSuspended: dialsWhileSuspended)
-    let work = Task { try await Self.exec(command, on: client) }
+    let connected = try await connected(for: config, dialsWhileSuspended: dialsWhileSuspended)
+    let work = Task { try await Self.exec(command, on: connected) }
     let timer = Task {
       try await Task.sleep(for: deadline)
       work.cancel()
     }
     defer { timer.cancel() }
-    let output = try await withTaskCancellationHandler {
-      try await work.value
-    } onCancel: {
-      work.cancel()
+    let output: ExecOutput
+    do {
+      output = try await withTaskCancellationHandler {
+        try await work.value
+      } onCancel: {
+        work.cancel()
+      }
+    } catch {
+      await redialAfterRejectedOpen(error, on: connected)
+      throw error
     }
     if output.cancelled {
       // Cancelled from outside (a newer poll replaced this one): not a timeout.
@@ -400,12 +469,24 @@ actor RemoteConnection {
     if let failure = output.exitCode {
       // The command words only: arguments can carry a typed prompt.
       DiagnosticsStore.log("ssh", "command exited \(failure): \(Self.commandSummary(command))", level: .warning)
-      let message = String(decoding: output.stderr, as: UTF8.self)
-        .trimmingCharacters(in: .whitespacesAndNewlines)
-        .replacingOccurrences(of: "Error: ", with: "")
-      throw RemoteConnectionError.commandFailed(exitCode: failure, message: message)
+      throw RemoteConnectionError.commandFailed(exitCode: failure, message: output.failureMessage)
     }
     return output.stdout
+  }
+
+  /// Fork (harness fixes): a rejected channel open on a connection that still
+  /// reports itself connected means its sessions are used up, and reusing it
+  /// fails every command. Drops it so the next call redials; the identity
+  /// check keeps several failing commands from dropping a fresh one (#177).
+  private func redialAfterRejectedOpen(_ error: any Error, on connected: Connected) async {
+    guard let error = error as? RemoteConnectionError, case .channelOpenRejected(let reason) = error,
+      connected.isConnected
+    else { return }
+    let dropped = await connection.dropIfCurrent({ $0.id == connected.id }, close: { await $0.close() })
+    guard dropped else { return }
+    DiagnosticsStore.log(
+      "ssh", "the Mac refused a channel (\(reason)); dropped the connection, the next command redials",
+      level: .warning)
   }
 
   struct ExecOutput: Sendable {
@@ -417,6 +498,34 @@ actor RemoteConnection {
     /// The inbound stream ran to its end (with or without an exit status), so
     /// nothing more was coming on this channel.
     var inboundEnded = false
+
+    mutating func record(_ event: ExecEvent, cancelled: Bool) {
+      switch event {
+      case .stdout(let data): stdout.append(data)
+      case .stderr(let data): stderr.append(data)
+      case .exit(let code): exitCode = code
+      case .inboundEnded:
+        inboundEnded = true
+        self.cancelled = cancelled
+      }
+    }
+
+    /// Removes and returns the complete lines read so far.
+    mutating func takeLines() -> [String] {
+      var lines: [String] = []
+      while let newline = stdout.firstIndex(of: 0x0A) {
+        lines.append(String(decoding: stdout[..<newline], as: UTF8.self))
+        stdout.removeSubrange(...newline)
+      }
+      return lines
+    }
+
+    /// The CLI's error message, from stderr.
+    var failureMessage: String {
+      String(decoding: stderr, as: UTF8.self)
+        .trimmingCharacters(in: .whitespacesAndNewlines)
+        .replacingOccurrences(of: "Error: ", with: "")
+    }
   }
 
   /// What `withExec` throws when sshd closed the channel before it did.
@@ -435,14 +544,25 @@ actor RemoteConnection {
   /// including when cancellation ends the read early. When the command ran to
   /// the end, sshd has usually closed the channel already, so that close
   /// throws `ChannelError.alreadyClosed`: the output is complete by then, so
-  /// it is not a failure.
-  private static func exec(_ command: String, on client: SSHClient) async throws -> ExecOutput {
-    var output = ExecOutput()
+  /// it is not a failure. With `onLine`, stdout is handed over a line at a
+  /// time as it arrives instead of being collected.
+  private static func exec(
+    _ command: String, on connected: Connected, onLine: (@Sendable (String) -> Void)? = nil
+  ) async throws -> ExecOutput {
+    let collected = OSAllocatedUnfairLock(initialState: ExecOutput())
     do {
-      try await runExec(command, on: client, into: &output)
-    } catch let error where execCompleted(output, despite: error) {
-      // The command's own close beat ours; see above.
+      try await connected.exec(command) { event in
+        let cancelled = Task.isCancelled
+        let lines = collected.withLock { output -> [String] in
+          output.record(event, cancelled: cancelled)
+          return onLine == nil ? [] : output.takeLines()
+        }
+        if let onLine { lines.forEach(onLine) }
+      }
     } catch {
+      let output = collected.withLock { $0 }
+      // The command's own close beat ours; see above.
+      if execCompleted(output, despite: error) { return output }
       if RemoteFailure(error) == .channelFailed {
         // Tells "the command failed fast" from "the channel dropped" (#115).
         let exit = output.exitCode.map(String.init) ?? "none"
@@ -454,45 +574,70 @@ actor RemoteConnection {
       }
       throw error
     }
-    return output
+    return collected.withLock { $0 }
   }
 
-  private static func runExec(_ command: String, on client: SSHClient, into output: inout ExecOutput) async throws {
-    try await client.withExec(command) { inbound, _ in
-      do {
-        for try await chunk in inbound {
-          switch chunk {
-          case .stdout(let buffer): output.stdout.append(contentsOf: buffer.readableBytesView)
-          case .stderr(let buffer): output.stderr.append(contentsOf: buffer.readableBytesView)
+  /// The live `Exec`. A refused channel open is rethrown as
+  /// `channelOpenRejected`, so `redialAfterRejectedOpen` can tell it from a
+  /// channel that broke later (#177).
+  fileprivate static func liveExec(
+    _ command: String, on client: SSHClient, receive: @Sendable (ExecEvent) -> Void
+  ) async throws {
+    do {
+      try await client.withExec(command) { inbound, _ in
+        do {
+          for try await chunk in inbound {
+            switch chunk {
+            case .stdout(let buffer): receive(.stdout(Data(buffer.readableBytesView)))
+            case .stderr(let buffer): receive(.stderr(Data(buffer.readableBytesView)))
+            }
           }
+        } catch let error as SSHClient.CommandFailed {
+          receive(.exit(error.exitCode))
         }
-      } catch let error as SSHClient.CommandFailed {
-        output.exitCode = error.exitCode
+        receive(.inboundEnded)
       }
-      output.inboundEnded = true
-      output.cancelled = Task.isCancelled
+    } catch let error as NIOSSHError where error.type == .channelSetupRejected {
+      throw RemoteConnectionError.channelOpenRejected(reason: String(describing: error))
     }
   }
 
   /// Runs a long-lived command and yields its stdout a line at a time, as it
   /// arrives. Ends when the command exits (throwing on a non-zero exit) or the
-  /// connection drops; stops reading when the consumer stops.
+  /// connection drops. Fork (harness fixes): when the consumer stops, the
+  /// channel is closed, so sshd ends the command instead of keeping its
+  /// session until the command gives up by itself (#177).
   nonisolated func lines(_ command: String, config: HostConfig) -> AsyncThrowingStream<String, any Error> {
     AsyncThrowingStream { continuation in
       let task = Task {
+        let summary = Self.commandSummary(command)
+        let connected: Connected
         do {
-          let client = try await self.client(for: config)
-          let streams = try await client.executeCommandPair(command)
-          var buffer = Data()
-          for try await chunk in streams.stdout {
-            buffer.append(contentsOf: chunk.readableBytesView)
-            while let newline = buffer.firstIndex(of: 0x0A) {
-              continuation.yield(String(decoding: buffer[..<newline], as: UTF8.self))
-              buffer.removeSubrange(...newline)
-            }
-          }
-          continuation.finish()
+          connected = try await self.connected(for: config)
         } catch {
+          continuation.finish(throwing: error)
+          return
+        }
+        DiagnosticsStore.log("ssh", "stream started: \(summary)")
+        do {
+          let output = try await Self.exec(command, on: connected) { continuation.yield($0) }
+          if let failure = output.exitCode {
+            DiagnosticsStore.log("ssh", "stream stopped (exit \(failure)): \(summary)", level: .warning)
+            continuation.finish(
+              throwing: RemoteConnectionError.commandFailed(exitCode: failure, message: output.failureMessage))
+          } else {
+            let reason = output.cancelled || Task.isCancelled ? "cancelled" : "finished"
+            DiagnosticsStore.log("ssh", "stream stopped (\(reason)): \(summary)")
+            continuation.finish()
+          }
+        } catch {
+          if Task.isCancelled {
+            DiagnosticsStore.log("ssh", "stream stopped (cancelled): \(summary)")
+          } else {
+            DiagnosticsStore.log(
+              "ssh", "stream stopped (\(String(describing: error))): \(summary)", level: .warning)
+          }
+          await self.redialAfterRejectedOpen(error, on: connected)
           continuation.finish(throwing: error)
         }
       }
@@ -501,6 +646,6 @@ actor RemoteConnection {
   }
 
   func disconnect() async {
-    await connection.drop { try? await $0.client.close() }
+    await connection.drop { await $0.close() }
   }
 }

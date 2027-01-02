@@ -540,6 +540,30 @@ struct RemoteConnectionTests {
     #expect(await connection.current == 2)
   }
 
+  /// #177: commands that failed on one connection drop it once, and a late
+  /// one never closes the connection dialed after it.
+  @Test func anIdentityCheckedDropOnlyDropsTheConnectionTheCallerUsed() async throws {
+    let connection = SharedConnection<String, Int>()
+    let closed = LockIsolated<[Int]>([])
+    let next = LockIsolated(0)
+    let close: @Sendable (Int) async -> Void = { value in closed.withValue { $0.append(value) } }
+    let connect: @Sendable () async throws -> Int = {
+      try await connection.value(for: "mac", isLive: { _ in true }) {
+        next.withValue {
+          $0 += 1
+          return $0
+        }
+      }
+    }
+    #expect(try await connect() == 1)
+    #expect(await connection.dropIfCurrent({ $0 == 1 }, close: close))
+    #expect(await !connection.dropIfCurrent({ $0 == 1 }, close: close))
+    #expect(try await connect() == 2)
+    #expect(await !connection.dropIfCurrent({ $0 == 1 }, close: close))
+    #expect(closed.value == [1])
+    #expect(await connection.current == 2)
+  }
+
   @Test func aDialThatFinishesAfterTheDropIsClosedNotStored() async throws {
     let connection = SharedConnection<String, Int>()
     let closed = LockIsolated<[Int]>([])
